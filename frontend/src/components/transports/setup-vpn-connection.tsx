@@ -21,6 +21,7 @@ import { queryKeys } from "@/api/query-keys"
 import { selectConfig } from "@/api/selectors"
 import { OperationErrorMessage } from "@/components/shared/operation-error-message"
 import { UpsertCloseContext } from "@/components/shared/upsert-page-context"
+import { showNativeLinkError } from "@/components/transports/native-import-notification"
 import { NativeMutationRecovery } from "@/components/transports/native-mutation-recovery"
 import { SingBoxSetupOffer } from "@/components/transports/sing-box-setup-offer"
 import { TransportConfigForm } from "@/components/transports/transport-config-dialog"
@@ -110,7 +111,10 @@ export function SetupVpnConnection({
     onCreated(transport.tag, transport.display_name ?? transport.tag)
   }
 
-  const save = async (transport: TransportSpec): Promise<boolean> => {
+  const save = async (
+    transport: TransportSpec,
+    reportError = showNativeLinkError
+  ): Promise<boolean> => {
     if (saving.current) return false
     if (
       transport.type !== "native" &&
@@ -126,9 +130,7 @@ export function SetupVpnConnection({
       finish(transport)
       return true
     } catch (error) {
-      toast.error(<OperationErrorMessage error={error} />, {
-        id: NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID,
-      })
+      reportError(<OperationErrorMessage error={error} />)
       return false
     } finally {
       saving.current = false
@@ -136,7 +138,8 @@ export function SetupVpnConnection({
   }
 
   const completeIdentity = async (
-    identity: NativeWireGuardImportedIdentity
+    identity: NativeWireGuardImportedIdentity,
+    reportError = showNativeLinkError
   ): Promise<boolean | undefined> => {
     rememberNativeWireGuardImportedIdentity(identity)
     if (offerNativeWireGuardImportCompletion(identity)) return true
@@ -164,19 +167,19 @@ export function SetupVpnConnection({
       active.outbounds ?? []
     )
     if (state === "conflict") {
-      toast.error(t("transports.nativeImport.panelLinkCreationFailed"), {
-        id: NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID,
-      })
+      reportError(t("transports.nativeImport.panelLinkCreationFailed"))
       return false
     }
     if (state === "complete") {
       finish(transport)
       return true
     }
-    return save(transport)
+    return save(transport, reportError)
   }
 
-  const reconnect = async (): Promise<boolean | undefined> => {
+  const reconnect = async (
+    reportError = showNativeLinkError
+  ): Promise<boolean | undefined> => {
     const plan = readStagedNativeWireGuardImportCompletion()
     if (!plan) return false
     const [inventoryResult, transports] = await Promise.all([
@@ -198,7 +201,7 @@ export function SetupVpnConnection({
         .filter((item) => item.type === "native" && item.tag !== plan.tag)
         .map((item) => item.interface)
     )
-    return identity ? completeIdentity(identity) : undefined
+    return identity ? completeIdentity(identity, reportError) : undefined
   }
 
   const refresh = async () => {

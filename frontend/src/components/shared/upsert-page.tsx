@@ -117,7 +117,7 @@ export function UpsertPage({
 
   const discardDialog = (
     <Dialog onOpenChange={setDiscardDialogOpen} open={discardDialogOpen}>
-      <DialogContent showCloseButton={false}>
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("common.unsavedChanges.title")}</DialogTitle>
           <DialogDescription>
@@ -160,8 +160,11 @@ export function UpsertPage({
           }}
           open
         >
-          <DialogContent className="grid max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-h-[calc(100dvh-0.75rem)] max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:border-x-0 max-sm:border-b-0 sm:max-w-4xl">
-            <DialogHeader className="border-b px-5 py-4 pr-12">
+          <DialogContent
+            closeDisabled={mutationPending}
+            className="grid max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-h-[calc(100dvh-0.75rem)] max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:border-x-0 max-sm:border-b-0 sm:max-w-4xl"
+          >
+            <DialogHeader className="border-b px-5 py-4 pr-14">
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0 space-y-1">
                   <DialogTitle className="text-xl leading-7">

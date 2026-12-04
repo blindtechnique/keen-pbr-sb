@@ -5,7 +5,8 @@ import {
 } from "@tanstack/react-query"
 import type { ComponentProps } from "react"
 import { createRoot } from "react-dom/client"
-import { StrategiesEditor } from "@/pages/nfqws-page"
+import { NfqwsPage, StrategiesEditor } from "@/pages/nfqws-page"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { initI18n } from "@/i18n"
 
 const client = new QueryClient({
@@ -36,6 +37,8 @@ localStorage.setItem("language", "ru")
 await initI18n()
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>
-    <Fixture />
+    <TooltipProvider>
+      {location.search === "?profiles" ? <NfqwsPage /> : <Fixture />}
+    </TooltipProvider>
   </QueryClientProvider>
 )

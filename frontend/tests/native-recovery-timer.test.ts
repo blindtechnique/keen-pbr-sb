@@ -35,5 +35,5 @@ test("a clean native WAL cannot erase the unfinished panel completion plan", asy
     source.indexOf("const recoverDelete")
   )
   expect(completionWorker).not.toContain("postNdmsNativeImportRecoveryOnce")
-  expect(completionWorker).toContain("onImportNoWork?.()")
+  expect(completionWorker).toContain("onImportNoWork?.(")
 })

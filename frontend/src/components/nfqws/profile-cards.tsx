@@ -37,7 +37,7 @@ export function NfqwsProfileCards({
   if (profiles.length === 0) return null
 
   return (
-    <ul className="grid gap-3 lg:grid-cols-3">
+    <ul className="grid gap-6 lg:grid-cols-3 lg:gap-8">
       {profiles.map((profile) => (
         <ProfileCard
           key={profile.name}
@@ -70,9 +70,9 @@ function ProfileCard({
   const hasDomainPools = summary.pools.some((pool) => pool.domains.length > 0)
 
   return (
-    <li className="flex min-w-0 flex-col gap-3 rounded-xl border p-4">
+    <li className="flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="text-sm font-semibold">
+        <span className="text-base font-semibold">
           {t(`nfqws.profiles.tier.${profile.tier}`)}
         </span>
         {profile.tier === "balanced" ? (

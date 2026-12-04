@@ -69,8 +69,24 @@ async function run() {
         "История переключения стратегий",
         "Конструктор стратегии",
         "Что изменилось после обновления",
-      ])
-        await page.locator("summary").filter({ hasText: name }).first().click()
+      ]) {
+        const summary = page
+          .locator("summary")
+          .filter({ hasText: name })
+          .first()
+        await summary.click()
+        assert.ok(
+          await summary.evaluate((el) => {
+            const box = getComputedStyle(el.parentElement)
+            return (
+              box.borderWidth === "0px" &&
+              box.boxShadow === "none" &&
+              getComputedStyle(el.querySelector("svg")).rotate === "90deg"
+            )
+          }),
+          name + " should expand without a frame"
+        )
+      }
       await page.getByText("Выбрать для установки").click()
       assert.equal(await page.locator("#choice").textContent(), "1.5.1")
       assert.match(await page.locator("ol").innerText(), /#1 → #2/)
@@ -98,6 +114,59 @@ async function run() {
           content: "local\nadd.two\n",
         },
       ])
+      await page.getByText("Открыть форму").click()
+      const dialog = page.getByRole("dialog", { name: /Изменение параметров/ })
+      const close = dialog.getByRole("button", { name: "Закрыть диалог" })
+      await close.waitFor()
+      const bounds = await close.evaluate((el) => ({
+        width: el.offsetWidth,
+        titleRight: el.parentElement.querySelector("h2").getBoundingClientRect()
+          .right,
+        left: el.getBoundingClientRect().left,
+      }))
+      assert.ok(
+        bounds.width >= 40 && bounds.titleRight <= bounds.left,
+        "dialog title and close control: " + JSON.stringify(bounds)
+      )
+      await close.click()
+      await dialog.waitFor({ state: "hidden" })
+      await page.getByText("Открыть форму").click()
+      await dialog.getByRole("textbox").fill("draft")
+      await close.click()
+      const discard = page.getByRole("dialog", { name: "Отменить изменения?" })
+      await discard.getByRole("button", { name: "Закрыть диалог" }).click()
+      assert.equal(await dialog.getByRole("textbox").inputValue(), "draft")
+      await close.click()
+      await discard.getByRole("button", { name: "Не сохранять" }).click()
+      await dialog.waitFor({ state: "hidden" })
+      for (const label of ["Показать ошибку", "Показать успех"]) {
+        await page.getByText(label).click()
+        const notification = page.locator("[data-sonner-toast]")
+        const dismiss = notification.getByRole("button", { name: "Закрыть" })
+        await dismiss.waitFor()
+        assert.ok(
+          await dismiss.evaluate((el) => {
+            const button = el.getBoundingClientRect()
+            const bounds = el.parentElement.getBoundingClientRect()
+            return (
+              el.offsetWidth >= 40 &&
+              button.right <= bounds.right &&
+              button.top >= bounds.top &&
+              button.bottom <= bounds.bottom &&
+              [
+                ...el.parentElement.querySelectorAll(
+                  "[data-content], [data-button]"
+                ),
+              ].every(
+                (item) => item.getBoundingClientRect().right <= button.left
+              )
+            )
+          }),
+          "notification must leave room for dismissal"
+        )
+        await dismiss.click()
+        await notification.waitFor({ state: "detached" })
+      }
       assert.ok(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth
@@ -109,7 +178,7 @@ async function run() {
       console.log(
         "PASS",
         width,
-        "versions, activity, catalog draft, undo, selective save"
+        "flat tools, versions, activity, draft, save, dialog and toast dismissal"
       )
     }
   } finally {

@@ -191,10 +191,7 @@ export function LogDiagnosticsTools({
           }
         }}
       >
-        <DialogContent
-          className="grid max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-4 overflow-hidden sm:max-w-4xl"
-          showCloseButton={false}
-        >
+        <DialogContent className="grid max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-4 overflow-hidden sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle>{labels.logDialogTitle}</DialogTitle>
             <DialogDescription>{labels.logDialogDescription}</DialogDescription>
@@ -248,7 +245,7 @@ export function LogDiagnosticsTools({
           }
         }}
       >
-        <DialogContent showCloseButton={!diagnosticsLoading}>
+        <DialogContent closeDisabled={diagnosticsLoading}>
           <DialogHeader>
             <DialogTitle>{labels.diagnosticsDialogTitle}</DialogTitle>
             <DialogDescription>

@@ -34,6 +34,70 @@ const status = {
     pools: {},
   },
 }
+async function checkProfiles(browser, origin) {
+  const profiles = ["01 safe", "02 balanced", "03 max"].map((name) => ({
+    name,
+    builtin: true,
+    overridden: false,
+    content: fs.readFileSync(
+      path.resolve(
+        __dirname,
+        "../../../packages/keenetic/keen-pbr/files/opt/usr/share/keen-pbr/nfqws-strategies",
+        name,
+        "nfqws2.conf"
+      ),
+      "utf8"
+    ),
+  }))
+  for (const width of [360, 1280]) {
+    const page = await browser.newPage({ viewport: { width, height: 940 } })
+    page.setDefaultTimeout(6000)
+    const errors = []
+    page.on("pageerror", (error) => errors.push(error.message))
+    await page.route("**/*", (route) => {
+      const req = route.request()
+      const url = new URL(req.url())
+      if (url.origin !== origin) return route.abort()
+      if (url.pathname !== "/api/nfqws") return route.continue()
+      if (req.method() === "GET")
+        return route.fulfill({
+          json: {
+            ...status,
+            version: "1.5.2",
+            active_strategy: profiles[1].name,
+            strategies: profiles,
+          },
+        })
+      const action = req.postDataJSON().action
+      if (action === "read_file")
+        return route.fulfill({ json: { content: profiles[1].content } })
+      if (action === "check_update")
+        return route.fulfill({ json: { available: false } })
+      errors.push("unexpected action: " + action)
+      return route.abort()
+    })
+    await page.goto(origin + "/?profiles")
+    const version = page.getByText("Выбрать версию nfqws2", { exact: true })
+    await version.waitFor()
+    for (const title of ["Безопасный", "Сбалансированный", "Максимальный"]) {
+      const profile = page.getByText(title, { exact: true }).first()
+      await profile.waitFor()
+      const box = await profile.boundingBox()
+      assert.ok(box.y < (await version.boundingBox()).y)
+    }
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth
+      )
+    )
+    assert.deepEqual(errors, [])
+    await page.screenshot({
+      path: path.join(output, "nfqws-profiles-" + width + ".png"),
+    })
+    await page.close()
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   if (req.url === "/api/nfqws") {
     res.setHeader("Content-Type", "application/json")
@@ -90,6 +154,7 @@ const server = http.createServer(async (req, res) => {
       }
     })
     await page.goto(`http://127.0.0.1:${server.address().port}`)
+    await checkProfiles(browser, new URL(page.url()).origin)
     await page
       .getByRole("button", { name: "Новая стратегия", exact: true })
       .click()

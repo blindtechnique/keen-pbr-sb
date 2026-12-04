@@ -368,6 +368,23 @@ struct RuntimeFirewallOperationContext final {
     // fact so a later failure cannot be mislabeled as a clean no-mutation
     // result. The legacy field name is retained for daemon_core compatibility.
     bool preapply_commit_observed{false};
+
+    // Only an unfinished pre-apply may keep the request's writer. Firmware
+    // notifications require a fresh observation *after* the handoff, never
+    // another pass over an already verified generation.
+    bool retry_preapply(bool shutdown) const noexcept {
+        return !shutdown && !worker_succeeded && !worker_commit_ambiguous &&
+               successor_mode != SuccessorMode::none &&
+               runtime_firewall_start_retry_available(queued_claim.attempt);
+    }
+
+    bool preapply_requires_full_refresh() const noexcept {
+        // A retry may have absorbed a catalog/event from a preceding attempt.
+        return queued_claim.attempt != 0U || preapply_commit_observed ||
+               worker_commit_ambiguous || force_successor ||
+               completion.rerun_requested || completion.next_prepared_catalog;
+    }
+
     // The owner exhausted all bounded pre-worker transport attempts after a
     // foreground successor had already left its previous terminal context.
     // A synthetic owned terminal returns this lifecycle to Daemon so START

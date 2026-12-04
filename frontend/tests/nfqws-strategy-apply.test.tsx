@@ -40,6 +40,7 @@ async function renderStrategies(
       <QueryClientProvider client={client}>
         <I18nextProvider i18n={i18n}>
           <StrategiesEditor
+            serviceControls={<div>service-controls</div>}
             onDirtyChange={() => undefined}
             refresh={() => undefined}
             runOperation={async () => true}
@@ -70,6 +71,26 @@ async function renderStrategies(
 }
 
 describe("nfqws strategy table apply button", () => {
+  test("all three primary strategies precede service controls and history", async () => {
+    const strategies = ["Безопасный", "Обычный", "Максимальный"].map(
+      (name) => ({
+        name,
+        builtin: true,
+        overridden: false,
+        content: `# keen-pbr-sb · профиль «${name}»\nNFQWS_ARGS=''`,
+      })
+    )
+    const html = await renderStrategies("ru", "Обычный", strategies)
+    const controls = html.indexOf("service-controls")
+    expect(controls).toBeGreaterThan(0)
+    for (const title of Object.values(ruTranslation.nfqws.profiles.tier)) {
+      expect(html.slice(0, controls)).toContain(title)
+    }
+    expect(html.indexOf(ruTranslation.nfqws.studio.activity)).toBeGreaterThan(
+      controls
+    )
+  })
+
   test.each(["ru", "en"] as const)(
     "the active stock, legacy and custom rows cannot be reapplied in %s",
     async (language) => {

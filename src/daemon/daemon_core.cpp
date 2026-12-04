@@ -12253,35 +12253,15 @@ void Daemon::drain_runtime_firewall_terminal(
         };
 
     const auto complete_finalized_preapply =
-        [this, &context, &state, shutdown](
+        [this, &context, shutdown](
             RuntimeFirewallOperationOwner::
                 PreownedContinuationFinalizationPermit&& permit,
             RuntimeFirewallOperationOwner::TerminalFinalizationProof&& proof,
             RuntimeFirewallLifecycleTerminal terminal,
             OwnedSnatRecovery successor_recovery) noexcept {
-            auto successor_mode = context->successor_mode;
-            const bool completion_requests_successor =
-                runtime_firewall_terminal_requests_successor(
-                    terminal.commit_ambiguous,
-                    context->completion.rerun_requested,
-                    context->force_successor,
-                    state.suppress_coordinator_rerun);
-            const bool successor_requested = !shutdown &&
-                !terminal.commit_ambiguous &&
-                (successor_mode !=
-                     RuntimeFirewallOperationContext::SuccessorMode::none ||
-                 completion_requests_successor);
-            if (successor_requested) {
-                if (successor_mode ==
-                    RuntimeFirewallOperationContext::SuccessorMode::none) {
-                    successor_mode =
-                        RuntimeFirewallOperationContext::SuccessorMode::
-                            defer_same_attempt;
-                }
+            if (context->retry_preapply(shutdown)) {
                 const auto successor_generation =
-                    context->successor_runtime_generation != 0U
-                    ? context->successor_runtime_generation
-                    : context->queued_claim.runtime_generation;
+                    context->queued_claim.runtime_generation;
                 if (runtime_firewall_lifecycle_generation_is_current(
                         context->lifecycle_kind,
                         successor_generation)) {
@@ -12289,8 +12269,9 @@ void Daemon::drain_runtime_firewall_terminal(
                     const bool retained =
                         runtime_firewall_owner_->retain_pending_successor(
                             context,
-                            successor_mode,
-                            context->successor_attempt,
+                            RuntimeFirewallOperationContext::SuccessorMode::
+                                reschedule_retry,
+                            context->queued_claim.attempt,
                             successor_generation,
                             std::move(successor_recovery),
                             {},
@@ -12332,11 +12313,19 @@ void Daemon::drain_runtime_firewall_terminal(
                     RuntimeFirewallLifecycleOutcome::not_verified;
             }
 
+            bool full_refresh = context->preapply_requires_full_refresh();
+            const auto& recovery = context->completion.snat_recovery;
+            const bool exact_recovery = recovery.requested ||
+                recovery.missing_observed || recovery.cleanup_snapshot.has_value();
+            if (!shutdown && !terminal.commit_ambiguous && exact_recovery) {
+                try {
+                    (void)runtime_firewall_retry_.retain_recovery(recovery);
+                } catch (...) {
+                    full_refresh = true;
+                }
+            }
             const bool refresh_after_return =
-                terminal.commit_ambiguous || terminal.committed ||
-                context->completion.snat_recovery.requested;
-            const bool full_refresh = terminal.commit_ambiguous ||
-                terminal.committed || context->completion.rerun_requested;
+                !shutdown && (full_refresh || exact_recovery);
             const bool completed =
                 runtime_firewall_owner_->complete_preowned_continuation(
                     std::move(permit),
@@ -12801,7 +12790,6 @@ void Daemon::drain_runtime_firewall_terminal(
                 ? RuntimeFirewallOperationContext::SuccessorMode::
                       reschedule_retry
                 : RuntimeFirewallOperationContext::SuccessorMode::none;
-            state.suppress_coordinator_rerun = true;
         }
 
         if (!drain->begin_worker_control(runtime_firewall_retry_)) return;

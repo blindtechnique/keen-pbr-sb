@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 
 import { cn } from "@/lib/utils"
-import { IconButtonWithTooltip } from "@/components/shared/icon-button-with-tooltip"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
 
@@ -44,10 +43,10 @@ function DialogOverlay({
 function DialogContent({
   className,
   children,
-  showCloseButton = true,
+  closeDisabled = false,
   ...props
 }: DialogPrimitive.Popup.Props & {
-  showCloseButton?: boolean
+  closeDisabled?: boolean
 }) {
   const { t } = useTranslation()
 
@@ -63,21 +62,15 @@ function DialogContent({
         {...props}
       >
         {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close
-            data-slot="dialog-close"
-            render={
-              <IconButtonWithTooltip
-                className="absolute top-2 right-2"
-                label={t("common.chrome.closeDialog")}
-                size="icon-sm"
-                variant="ghost"
-              />
-            }
-          >
-            <XIcon />
-          </DialogPrimitive.Close>
-        )}
+        <DialogPrimitive.Close
+          data-slot="dialog-close"
+          aria-label={t("common.chrome.closeDialog")}
+          title={t("common.chrome.closeDialog")}
+          disabled={closeDisabled}
+          className="absolute top-2 right-2 z-10 inline-flex size-10 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <XIcon aria-hidden="true" className="size-5" />
+        </DialogPrimitive.Close>
       </DialogPrimitive.Popup>
     </DialogPortal>
   )
@@ -87,7 +80,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2", className)}
+      className={cn("flex min-w-0 flex-col gap-2 pr-9 wrap-anywhere", className)}
       {...props}
     />
   )

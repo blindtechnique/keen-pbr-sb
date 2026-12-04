@@ -1071,6 +1071,18 @@ TEST_CASE("runtime firewall config preapply returns the exact lease after retiri
     CHECK(context->retained_mutation_lease->token() == token);
     CHECK(context->preowned_terminal_continuation);
 
+    // A firmware rebuild arriving after verification is background work.
+    // It must not restart pre-apply while save-config holds the only writer.
+    context->worker_succeeded = true;
+    context->successor_mode = RuntimeFirewallOperationContext::SuccessorMode::none;
+    harness.owner->defer(0U, 77U, {}, true, OwnedSnatRecovery{true, true});
+    CHECK(context->force_successor);
+    CHECK(context->trailing_snat_recovery.missing_observed);
+    CHECK(context->successor_mode ==
+          RuntimeFirewallOperationContext::SuccessorMode::none);
+    CHECK_FALSE(context->retry_preapply(false));
+    CHECK(context->preapply_requires_full_refresh());
+
     auto finalization_permit = harness.owner->
         prepare_preowned_continuation_finalization(context);
     REQUIRE(finalization_permit.has_value());
@@ -2010,7 +2022,30 @@ TEST_CASE("runtime firewall config preapply rejection returns its exact continua
     CHECK_FALSE(admission.active().has_value());
 }
 
-TEST_CASE("runtime firewall config preapply defer keeps one token and exact domain transaction") {
+TEST_CASE("runtime firewall config preapply only retries unfinished work within the foreground budget") {
+    RuntimeFirewallOperationContext context;
+    context.lifecycle_kind = RuntimeFirewallLifecycleKind::config_preapply;
+    context.completion.rerun_requested = true;
+    CHECK(context.preapply_requires_full_refresh());
+    CHECK_FALSE(context.retry_preapply(false));
+
+    context.successor_mode =
+        RuntimeFirewallOperationContext::SuccessorMode::defer_same_attempt;
+    CHECK(context.retry_preapply(false));
+    CHECK_FALSE(context.retry_preapply(true));
+    context.worker_commit_ambiguous = true;
+    CHECK_FALSE(context.retry_preapply(false));
+    context.worker_commit_ambiguous = false;
+    context.worker_succeeded = true;
+    CHECK_FALSE(context.retry_preapply(false));
+    context.worker_succeeded = false;
+    context.completion.rerun_requested = false;
+    context.queued_claim.attempt = kRuntimeFirewallStartBoundedRetryCount;
+    CHECK_FALSE(context.retry_preapply(false));
+    CHECK(context.preapply_requires_full_refresh());
+}
+
+TEST_CASE("runtime firewall config preapply retry keeps the writer but consumes a fresh worker result") {
     OwnerHarness harness;
     harness.create_owner();
     RuntimeMutationAdmission admission;
@@ -2020,16 +2055,7 @@ TEST_CASE("runtime firewall config preapply defer keeps one token and exact doma
     auto* const exact_lease = lease.get();
     const auto token = lease->token();
     const auto first_domain = std::make_shared<TestDomainState>();
-    const auto exact_transaction =
-        std::make_shared<TestConfigTransactionProbe>();
-    exact_transaction->operation_serial = 5109U;
-    const ConfigTerminalOperationIdentity exact_identity{
-        ConfigTerminalOperationKind::config_preapply,
-        /*operation_serial=*/5109U,
-        /*base_runtime_generation=*/76U,
-        /*target_runtime_generation=*/77U};
-    first_domain->config_transaction = exact_transaction;
-    first_domain->config_identity = exact_identity;
+    first_domain->core_publication.prepared = true;
     std::size_t continuation_calls{0U};
     RuntimeFirewallOperationOwner::MutationLeasePtr returned_lease;
 
@@ -2068,7 +2094,7 @@ TEST_CASE("runtime firewall config preapply defer keeps one token and exact doma
     REQUIRE(harness.owner->retain_pending_successor(
         completed,
         RuntimeFirewallOperationContext::SuccessorMode::
-            defer_same_attempt,
+            reschedule_retry,
         /*attempt=*/0U,
         /*runtime_generation=*/77U,
         std::move(completion.snat_recovery),
@@ -2081,13 +2107,7 @@ TEST_CASE("runtime firewall config preapply defer keeps one token and exact doma
 
     const auto* pending = harness.owner->pending_successor_state();
     REQUIRE(pending != nullptr);
-    CHECK(pending->domain_state == first_domain);
-    const auto retained_domain =
-        std::dynamic_pointer_cast<TestDomainState>(
-            pending->domain_state);
-    REQUIRE(retained_domain);
-    CHECK(retained_domain->config_transaction == exact_transaction);
-    CHECK(retained_domain->config_identity == exact_identity);
+    CHECK_FALSE(pending->domain_state);
     REQUIRE(pending->retained_mutation_lease);
     CHECK(pending->retained_mutation_lease.get() == exact_lease);
     CHECK(pending->retained_mutation_lease->token() == token);
@@ -2096,31 +2116,37 @@ TEST_CASE("runtime firewall config preapply defer keeps one token and exact doma
     auto pending_watchdog = harness.timer_with_label(
         "runtime-firewall-terminal-watchdog").callback;
 
+    // A simultaneous firmware event must not reset the retry counter,
+    // even if scheduling fails and the watchdog has to take over.
     harness.throw_oneshot_schedule = true;
-    CHECK_FALSE(harness.owner->launch_pending_successor());
+    CHECK_THROWS_WITH(
+        harness.owner->defer(0U, 77U, {}, true, OwnedSnatRecovery{true, true}),
+        "oneshot schedule failed");
     CHECK_FALSE(harness.owner->active_context());
     pending = harness.owner->pending_successor_state();
     REQUIRE(pending != nullptr);
-    CHECK(pending->domain_state == first_domain);
+    CHECK(pending->domain_state != first_domain);
     REQUIRE(pending->retained_mutation_lease);
     CHECK(pending->retained_mutation_lease.get() == exact_lease);
     CHECK(pending->retained_mutation_lease->token() == token);
     CHECK(pending->preowned_terminal_continuation);
     CHECK(continuation_calls == 0U);
 
+    CHECK(pending->mode ==
+          RuntimeFirewallOperationContext::SuccessorMode::reschedule_retry);
+    CHECK(pending->snat_recovery.missing_observed);
     harness.throw_oneshot_schedule = false;
     REQUIRE(pending_watchdog);
     pending_watchdog();
     CHECK_FALSE(harness.owner->pending_successor());
     const auto successor = harness.owner->active_context();
     REQUIRE(successor);
-    CHECK(successor->domain_state == first_domain);
+    CHECK(successor->domain_state != first_domain);
     const auto successor_domain =
         std::dynamic_pointer_cast<TestDomainState>(
             successor->domain_state);
     REQUIRE(successor_domain);
-    CHECK(successor_domain->config_transaction == exact_transaction);
-    CHECK(successor_domain->config_identity == exact_identity);
+    CHECK_FALSE(successor_domain->core_publication.prepared);
     REQUIRE(successor->retained_mutation_lease);
     CHECK(successor->retained_mutation_lease.get() == exact_lease);
     CHECK(successor->retained_mutation_lease->token() == token);
@@ -2128,11 +2154,12 @@ TEST_CASE("runtime firewall config preapply defer keeps one token and exact doma
     CHECK(successor->preapply_commit_observed);
     CHECK(continuation_calls == 0U);
 
-    auto& admission_retry = harness.timer_with_label(
-        "runtime-firewall-admission-retry");
-    REQUIRE(admission_retry.callback);
-    admission_retry.callback();
+    auto& worker_retry = harness.timer_with_label(
+        "runtime-firewall-retry");
+    REQUIRE(worker_retry.callback);
+    worker_retry.callback();
     CHECK(harness.dispatch_calls == 2);
+    CHECK(harness.dispatched_claim.attempt == 1U);
     completion =
         harness.coordinator.terminate_operation_for_resnapshot(
             harness.dispatched_claim,

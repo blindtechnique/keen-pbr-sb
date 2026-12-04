@@ -111,7 +111,7 @@ export function RestoreDialog({ open, onOpenChange }: ManagedDialogProps) {
     >
       <DialogContent
         className="overflow-hidden max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-h-[calc(100dvh-0.75rem)] max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:border-x-0 max-sm:border-b-0 sm:max-w-[640px]"
-        showCloseButton={!busy}
+        closeDisabled={busy}
       >
         <DialogHeader>
           <DialogTitle>

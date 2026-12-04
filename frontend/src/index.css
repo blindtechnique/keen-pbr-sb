@@ -631,6 +631,37 @@
   }
 }
 
+/* Keep dismissal inside the notification, clear of the text and retry action. */
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]:has([data-close-button]) {
+  padding-inline-end: 3rem;
+  flex-wrap: wrap;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-content] {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]
+  [data-close-button] {
+  inset: 0.25rem 0.25rem auto auto;
+  width: 2.5rem;
+  height: 2.5rem;
+  transform: none;
+  border: 0;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: inherit;
+}
+
+[data-sonner-toaster] [data-close-button] svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
 /* Deliberately outside every @layer.
  *
  * The menu button carries `hover:bg-sidebar-accent` as a Tailwind utility, and

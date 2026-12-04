@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
+import { ChevronRightIcon } from "lucide-react"
 import { nfqwsAction } from "@/api/nfqws"
 import { Button } from "@/components/ui/button"
 import { parseNfqwsConfig, type NfqwsConfigForm } from "@/lib/nfqws-config"
@@ -15,8 +16,17 @@ import {
   type Preset,
 } from "@/lib/nfqws-studio"
 
-const box =
-  "min-w-0 space-y-3 rounded-md border p-3 text-sm [&_summary]:cursor-pointer [&_summary]:font-medium"
+const disclosure =
+  "min-w-0 space-y-3 text-sm [&_summary]:cursor-pointer [&_summary]:font-medium [&>p]:text-muted-foreground"
+
+function ToolTitle({ children }: { children: string }) {
+  return (
+    <summary className="flex min-h-10 list-none items-center gap-2 text-primary hover:underline focus-visible:outline-ring [&::-webkit-details-marker]:hidden [[open]>&>svg]:rotate-90">
+      <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0" />
+      {children}
+    </summary>
+  )
+}
 const select =
   "w-full min-w-0 rounded-md border bg-background px-2 py-2 text-sm"
 const pre =
@@ -52,8 +62,11 @@ export function Versions({
     versions.find((r) => r.sha256 === choice) ??
     (!choice ? versions.find((r) => !r.prerelease) : undefined)
   return (
-    <details className={box} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>{t("nfqws.studio.versions")}</summary>
+    <details
+      className={disclosure}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <ToolTitle>{t("nfqws.studio.versions")}</ToolTitle>
       <p>{t("nfqws.studio.versionHint")}</p>
       {q.error && <p role="alert">{String(q.error)}</p>}
       <select
@@ -114,8 +127,8 @@ export function ActivityPanel({ events = [] }: { events?: Activity[] }) {
     detector_success: t("nfqws.studio.success"),
   }
   return (
-    <details className={box}>
-      <summary>{t("nfqws.studio.activity")}</summary>
+    <details className={disclosure}>
+      <ToolTitle>{t("nfqws.studio.activity")}</ToolTitle>
       <p>{t("nfqws.studio.activityHint")}</p>
       {!events.length && <p>{t("nfqws.studio.noEvents")}</p>}
       <ol className="divide-y">
@@ -168,7 +181,7 @@ function ListMerge({ item, done }: { item: Comparison; done: () => void }) {
     }
   }
   return (
-    <details className={box}>
+    <details className={disclosure}>
       <summary>
         {item.name} · +{diff.add.length}
       </summary>
@@ -306,8 +319,11 @@ export function Studio({
   const missing = neededLists(candidate).filter((n) => !files.includes(n))
   return (
     <>
-      <details className={box} onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary>{t("nfqws.studio.builder")}</summary>
+      <details
+        className={disclosure}
+        onToggle={(e) => setOpen(e.currentTarget.open)}
+      >
+        <ToolTitle>{t("nfqws.studio.builder")}</ToolTitle>
         <p>{t("nfqws.studio.builderHint")}</p>
         {!compatible && <p>{t("nfqws.studio.requires")}</p>}
         {catalog.error && <p role="alert">{String(catalog.error)}</p>}
@@ -383,10 +399,10 @@ export function Studio({
         </div>
       </details>
       <details
-        className={box}
+        className={disclosure}
         onToggle={(e) => setCompare(e.currentTarget.open)}
       >
-        <summary>{t("nfqws.studio.compare")}</summary>
+        <ToolTitle>{t("nfqws.studio.compare")}</ToolTitle>
         <p>{t("nfqws.studio.compareHint")}</p>
         <Button
           type="button"
@@ -413,7 +429,7 @@ export function Studio({
               (Object.keys(currentFields) as (keyof NfqwsConfigForm)[])
                 .filter((key) => currentFields[key] !== updateFields[key])
                 .map((key) => (
-                  <details className={box} key={key}>
+                  <details className={disclosure} key={key}>
                     <summary>{key}</summary>
                     <div className="grid min-w-0 gap-2 lg:grid-cols-2">
                       <div className="min-w-0">

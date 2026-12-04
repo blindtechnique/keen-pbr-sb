@@ -73,10 +73,23 @@ async function run() {
     const text = await page.locator("body").innerText()
     assert.ok(text.includes("MaxHandshakeAttempts") && text.includes("22-30"))
     assert.ok(!text.includes(key(1)) && !text.includes(key(2)))
+    await page.getByText("Проверить привязку").click()
+    // The import form owns completion until the operator closes or reloads it.
+    // Resume only the persisted link plan, without the uploaded file.
+    await page.reload()
+    const notice = page.locator("[data-sonner-toast]")
+    await notice
+      .getByText("Тест: сохранение маршрута не подтверждено")
+      .waitFor({
+        timeout: 15000,
+      })
+    assert.match(await notice.innerText(), /Заново импортировать VPN не нужно/)
+    await notice.getByRole("button", { name: "Повторить" }).click()
+    await page.getByText("2:test-link:nwg4").waitFor({ timeout: 15000 })
     assert.deepEqual(errors, [])
     assert.deepEqual(writes, [])
     console.log(
-      "PASS AWG3 field on line 19, ranges, hidden keys, no submission"
+      "PASS AWG3 line 19, ranges, hidden keys, link error and retry with the same identity, no submission"
     )
   } finally {
     await browser.close()
