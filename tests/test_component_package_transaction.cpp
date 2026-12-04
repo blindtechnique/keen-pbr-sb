@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "../src/update/component_package_transaction.hpp"
+#include "../src/update/nfqws_releases.hpp"
 #include "../src/crypto/sha256.hpp"
 
 #include <zlib.h>
@@ -129,6 +130,51 @@ ComponentPackageOptions options_for(const TempRoot& root) {
 }
 
 } // namespace
+
+TEST_CASE("nfqws version choices bind uploaded assets to the repository, version and architecture") {
+    const std::string filename = "nfqws2-keenetic_1.5.2_aarch64-3.10.ipk";
+    nlohmann::json asset{{"name", filename}, {"state", "uploaded"}, {"size", 5},
+        {"digest", "sha256:" + digest_of("bytes")},
+        {"browser_download_url", "https://github.com/nfqws/nfqws2-keenetic/releases/download/v1.5.2/" + filename}};
+    const auto choices = [&](const std::string& arch) {
+        return nfqws_release_choices(nlohmann::json::array({{
+            {"tag_name", "v1.5.2"}, {"draft", false}, {"assets", nlohmann::json::array({asset})}
+        }}), arch);
+    };
+    REQUIRE(choices("aarch64-3.10").size() == 1);
+    CHECK(choices("mips-3.4").empty());
+    CHECK_THROWS(choices("unknown"));
+    for (const auto& item : std::vector<std::pair<std::string, nlohmann::json>>{
+             {"digest", nullptr}, {"digest", "sha256:bad"}, {"size", 0},
+             {"state", "open"}, {"browser_download_url", "https://example.org/file.ipk"}}) {
+        const auto saved = asset;
+        asset[item.first] = item.second;
+        CHECK(choices("aarch64-3.10").empty());
+        asset = saved;
+    }
+}
+
+TEST_CASE("selected IPK is verified before install and only a downgrade uses force-downgrade") {
+    for (const std::string installed : {"1.5.0", "1.5.2"}) {
+        TempRoot root;
+        FakeOpkg opkg;
+        ComponentIpkStore store(root.path / "components", "nfqws2-keenetic");
+        ComponentPackageTransaction txn(options_for(root), store, opkg.runner());
+        FeedPackageEntry target{"nfqws2-keenetic", "1.5.1", "nfqws2-keenetic_1.5.1_mips-3.4.ipk",
+                                5, digest_of("bytes")};
+        CHECK_THROWS(txn.prepare_selected(installed, target, "other"));
+        CHECK_FALSE(txn.prepare_selected(target.version, target, "bytes").candidate_verified);
+        CHECK(opkg.commands.empty());
+        const auto prepared = txn.prepare_selected(installed, target, "bytes");
+        REQUIRE(prepared.candidate_verified);
+        CHECK(txn.install_candidate().exit_code == 0);
+        REQUIRE(opkg.commands.size() == 1);
+        auto expected = std::vector<std::string>{"/opt/bin/opkg", "install"};
+        if (installed == "1.5.2") expected.push_back("--force-downgrade");
+        expected.push_back(store.ipk_path(IpkSlot::candidate).string());
+        CHECK(opkg.commands.front() == expected);
+    }
+}
 
 TEST_CASE("an up-to-date install retains its exact ipk while the feed serves it") {
     TempRoot root;

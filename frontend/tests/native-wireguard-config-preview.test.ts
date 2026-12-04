@@ -7,6 +7,67 @@ const PUBLIC_KEY = `${"B".repeat(42)}A=`
 const PRESHARED_KEY = `${"C".repeat(42)}A=`
 const SECOND_PUBLIC_KEY = `${"D".repeat(42)}A=`
 
+test("AWG3 exports keep all seven interface options private in preview", () => {
+  const secret = Buffer.alloc(32, 91).toString("base64")
+  const fields = {
+    HeaderProtectionKey: secret,
+    ContentPaddingAddition: "10-100",
+    RekeyAfterTime: "105-120",
+    RekeyTimeout: "3-5",
+    RejectAfterTime: "170-190",
+    KeepaliveTimeout: "8-12",
+    MaxHandshakeAttempts: "16-20",
+  }
+  const extra = Object.entries(fields)
+    .map(([k, v]) => k + " = " + v)
+    .join("\n")
+  const result = parseNativeWireGuardConfigPreview(
+    nativeConfig({ interfaceExtra: extra })
+  )
+  expect(result.ok).toBe(true)
+  if (!result.ok) return
+  expect(result.preview.amnezia_parameter_names.slice(-7)).toEqual(
+    Object.keys(fields)
+  )
+  expect(JSON.stringify(result)).not.toContain(secret)
+  const ranged = parseNativeWireGuardConfigPreview(
+    nativeConfig({
+      interfaceExtra: extra + "\nRandomTrailers = true\nDisableCookies = false",
+      peers: [peerConfig({ extra: "PersistentKeepalive = 22-30" })],
+    })
+  )
+  expect(ranged.ok && ranged.preview.persistent_keepalive).toBe("22-30")
+  expect(
+    parseNativeWireGuardConfigPreview(
+      nativeConfig({
+        peers: [peerConfig({ extra: "PersistentKeepalive = 22-30" })],
+      })
+    ).ok
+  ).toBe(false)
+  expect(
+    parseNativeWireGuardConfigPreview(
+      nativeConfig({ interfaceExtra: extra + "\nDisableCookies = maybe" })
+    ).ok
+  ).toBe(false)
+  for (const bad of ["4-1", "3-4-5", "4294967296", "-1", "1.5", ""]) {
+    expect(
+      parseNativeWireGuardConfigPreview(
+        nativeConfig({ interfaceExtra: "RekeyTimeout = " + bad })
+      ).ok
+    ).toBe(false)
+  }
+  expect(
+    parseNativeWireGuardConfigPreview(
+      nativeConfig({ interfaceExtra: "HeaderProtectionKey = bad" })
+    ).ok
+  ).toBe(false)
+  expect(
+    parseNativeWireGuardConfigPreview(
+      nativeConfig({ peers: [peerConfig({ extra })] })
+    ).ok
+  ).toBe(false)
+})
+
 function indexedPublicKey(index: number): string {
   return Buffer.alloc(32, index).toString("base64")
 }

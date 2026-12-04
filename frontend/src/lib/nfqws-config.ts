@@ -107,12 +107,21 @@ export function formatNfqwsConfig(
             ? "1"
             : "0"
           : String(value)
+    // Indent continuation lines even for pasted catalog entries. The
+    // package-owned reporter also uses the canonical BASE_ARGS indentation.
+    const formatted = raw.replace(
+      /\n[ \t]*/g,
+      "\n" + " ".repeat(key.length + 2)
+    )
     const rendered =
-      raw.includes("\n") || raw.includes(" ") || raw === ""
-        ? `"${raw.replaceAll('"', '\\"')}"`
-        : raw
+      formatted.includes("\n") || formatted.includes(" ") || formatted === ""
+        ? `"${formatted.replaceAll('"', '\\"')}"`
+        : formatted
     const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    const pattern = new RegExp(`^${escaped}=.*(?:\\n[ \\t]+.*)*`, "m")
+    const pattern = new RegExp(
+      `^${escaped}=(?:"(?:[^"\\\\]|\\\\.)*"|'[^']*'|[^\\n]*)`,
+      "m"
+    )
     if (pattern.test(result))
       result = result.replace(pattern, () => `${key}=${rendered}`)
     else result += `${result.endsWith("\n") ? "" : "\n"}${key}=${rendered}\n`

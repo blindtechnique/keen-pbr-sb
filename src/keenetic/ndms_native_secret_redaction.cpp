@@ -87,7 +87,10 @@ bool ndms_key_could_name_a_secret(const std::string& key) {
                    [](const unsigned char ch) {
                        return static_cast<char>(std::tolower(ch));
                    });
-    return lowered.find("private") != std::string::npos ||
+    lowered.erase(std::remove_if(lowered.begin(), lowered.end(),
+        [](char c) { return c == '-' || c == '_'; }), lowered.end());
+    return lowered.find("headerprotectionkey") != std::string::npos ||
+           lowered.find("private") != std::string::npos ||
            lowered.find("preshared") != std::string::npos ||
            lowered.find("secret") != std::string::npos;
 }

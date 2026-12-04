@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <sys/stat.h>
@@ -18,6 +19,29 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr NfqwsProcessGeneration kGeneration{321, 987654};
+
+TEST_CASE("video accounting uses original client and reply bytes; stale and ambiguous samples fail closed") {
+    const std::string row = "ipv4 2 udp 17 60 src=192.0.2.5 dst=192.0.2.10 sport=5555 dport=443 packets=41 bytes=8192 "
+        "src=192.0.2.10 dst=198.51.100.4 sport=443 dport=4567 packets=1422 bytes=1734949 [ASSURED]\n";
+    const auto sample = [](std::string rows, int now=100) {
+        std::istringstream watch("100 42-123\n7 192.0.2.5 5555 192.0.2.10\n");
+        std::istringstream table(rows);
+        return sample_video_counters(watch,table,now);
+    };
+    CHECK(sample(row) == "42-123 100\n7 41 1734949\n");
+    CHECK(sample(row+row) == "42-123 100\n");
+    std::istringstream reused("100 42-123\n7 192.0.2.5 5555 192.0.2.10\n"
+                              "8 192.0.2.5 5555 192.0.2.11\n"
+                              "9 192.0.2.5 5555 192.0.2.11\n");
+    std::istringstream table(row);
+    CHECK(sample_video_counters(reused, table, 100) == "42-123 100\n7 41 1734949\n");
+    CHECK(sample(row,106).empty());
+    CHECK(sample(row.substr(0,row.find("bytes=1734949"))) == "42-123 100\n");
+    std::istringstream watch("100 42-123\n1 2001:db8::1 77 2001:db8::2\n");
+    std::istringstream ipv6("ipv6 10 udp 17 60 src=2001:db8:0::1 dst=2001:db8::2 sport=77 dport=443 packets=5 bytes=1 "
+        "src=2001:db8::2 dst=2001:db8::1 sport=443 dport=77 packets=15 bytes=9874\n");
+    CHECK(sample_video_counters(watch,ipv6,100) == "42-123 100\n1 5 9874\n");
+}
 
 std::string snapshot(std::uint64_t sequence,
                      std::int64_t observed_at,

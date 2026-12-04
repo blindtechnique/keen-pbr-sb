@@ -1436,7 +1436,7 @@ namespace api {
         std::vector<NdmsVpnServerService> services;
     };
 
-    enum class NfqwsActionRequestAction : int { APPLY_STRATEGY, CAPTURE_RESTORE_POINT, CHECK_UPDATE, CHECK_URL, CLEAR_LOG, CREATE_FILE, DELETE_FILE, DELETE_STRATEGY, IMPORT_BUNDLE, IMPORT_LISTS, INSTALL, READ_FILE, RESTORE_COMPONENT, SAVE_FILE, SAVE_FILES, SAVE_STRATEGY, SERVICE, UPGRADE };
+    enum class NfqwsActionRequestAction : int { APPLY_STRATEGY, CAPTURE_RESTORE_POINT, CHECK_UPDATE, CHECK_URL, CLEAR_LOG, COMPARE_DEFAULTS, CREATE_FILE, DELETE_FILE, DELETE_STRATEGY, IMPORT_BUNDLE, IMPORT_LISTS, INSTALL, INSTALL_VERSION, LIST_VERSIONS, READ_FILE, RESTORE_COMPONENT, SAVE_FILE, SAVE_FILES, SAVE_STRATEGY, SERVICE, UPGRADE, UPGRADE_VERSION };
 
     enum class NfqwsActionRequestCategory : int { CONFIG, LIST, LOG, LUA };
 
@@ -1457,11 +1457,14 @@ namespace api {
         std::optional<NfqwsActionRequestCategory> category;
         std::optional<Command> command;
         std::optional<std::string> content;
+        std::optional<std::string> expected;
         std::optional<Files> files;
         std::optional<bool> force;
         std::optional<std::string> name;
         std::optional<bool> restart;
+        std::optional<std::string> sha256;
         std::optional<std::string> url;
+        std::optional<std::string> version;
     };
 
     struct NfqwsActionResult {
@@ -6732,11 +6735,14 @@ namespace api {
         x.category = get_stack_optional<NfqwsActionRequestCategory>(j, "category");
         x.command = get_stack_optional<Command>(j, "command");
         x.content = get_stack_optional<std::string>(j, "content");
+        x.expected = get_stack_optional<std::string>(j, "expected");
         x.files = get_stack_optional<std::variant<std::vector<NfqwsFileEntryElement>, std::map<std::string, nlohmann::json>>>(j, "files");
         x.force = get_stack_optional<bool>(j, "force");
         x.name = get_stack_optional<std::string>(j, "name");
         x.restart = get_stack_optional<bool>(j, "restart");
+        x.sha256 = get_stack_optional<std::string>(j, "sha256");
         x.url = get_stack_optional<std::string>(j, "url");
+        x.version = get_stack_optional<std::string>(j, "version");
     }
 
     inline void to_json(json & j, const NfqwsActionRequest & x) {
@@ -6745,11 +6751,14 @@ namespace api {
         j["category"] = x.category;
         j["command"] = x.command;
         j["content"] = x.content;
+        j["expected"] = x.expected;
         j["files"] = x.files;
         j["force"] = x.force;
         j["name"] = x.name;
         j["restart"] = x.restart;
+        j["sha256"] = x.sha256;
         j["url"] = x.url;
+        j["version"] = x.version;
     }
 
     inline void from_json(const json & j, NfqwsActionResult& x) {
@@ -11280,12 +11289,15 @@ namespace api {
             {"check_update", NfqwsActionRequestAction::CHECK_UPDATE},
             {"check_url", NfqwsActionRequestAction::CHECK_URL},
             {"clear_log", NfqwsActionRequestAction::CLEAR_LOG},
+            {"compare_defaults", NfqwsActionRequestAction::COMPARE_DEFAULTS},
             {"create_file", NfqwsActionRequestAction::CREATE_FILE},
             {"delete_file", NfqwsActionRequestAction::DELETE_FILE},
             {"delete_strategy", NfqwsActionRequestAction::DELETE_STRATEGY},
             {"import_bundle", NfqwsActionRequestAction::IMPORT_BUNDLE},
             {"import_lists", NfqwsActionRequestAction::IMPORT_LISTS},
             {"install", NfqwsActionRequestAction::INSTALL},
+            {"install_version", NfqwsActionRequestAction::INSTALL_VERSION},
+            {"list_versions", NfqwsActionRequestAction::LIST_VERSIONS},
             {"read_file", NfqwsActionRequestAction::READ_FILE},
             {"restore_component", NfqwsActionRequestAction::RESTORE_COMPONENT},
             {"save_file", NfqwsActionRequestAction::SAVE_FILE},
@@ -11293,6 +11305,7 @@ namespace api {
             {"save_strategy", NfqwsActionRequestAction::SAVE_STRATEGY},
             {"service", NfqwsActionRequestAction::SERVICE},
             {"upgrade", NfqwsActionRequestAction::UPGRADE},
+            {"upgrade_version", NfqwsActionRequestAction::UPGRADE_VERSION},
         };
         auto iter = enumValues.find(j.get<std::string>());
         if (iter != enumValues.end()) {
@@ -11308,12 +11321,15 @@ namespace api {
             case NfqwsActionRequestAction::CHECK_UPDATE: j = "check_update"; break;
             case NfqwsActionRequestAction::CHECK_URL: j = "check_url"; break;
             case NfqwsActionRequestAction::CLEAR_LOG: j = "clear_log"; break;
+            case NfqwsActionRequestAction::COMPARE_DEFAULTS: j = "compare_defaults"; break;
             case NfqwsActionRequestAction::CREATE_FILE: j = "create_file"; break;
             case NfqwsActionRequestAction::DELETE_FILE: j = "delete_file"; break;
             case NfqwsActionRequestAction::DELETE_STRATEGY: j = "delete_strategy"; break;
             case NfqwsActionRequestAction::IMPORT_BUNDLE: j = "import_bundle"; break;
             case NfqwsActionRequestAction::IMPORT_LISTS: j = "import_lists"; break;
             case NfqwsActionRequestAction::INSTALL: j = "install"; break;
+            case NfqwsActionRequestAction::INSTALL_VERSION: j = "install_version"; break;
+            case NfqwsActionRequestAction::LIST_VERSIONS: j = "list_versions"; break;
             case NfqwsActionRequestAction::READ_FILE: j = "read_file"; break;
             case NfqwsActionRequestAction::RESTORE_COMPONENT: j = "restore_component"; break;
             case NfqwsActionRequestAction::SAVE_FILE: j = "save_file"; break;
@@ -11321,6 +11337,7 @@ namespace api {
             case NfqwsActionRequestAction::SAVE_STRATEGY: j = "save_strategy"; break;
             case NfqwsActionRequestAction::SERVICE: j = "service"; break;
             case NfqwsActionRequestAction::UPGRADE: j = "upgrade"; break;
+            case NfqwsActionRequestAction::UPGRADE_VERSION: j = "upgrade_version"; break;
             default: throw std::runtime_error("Unexpected value in enumeration \"NfqwsActionRequestAction\": " + std::to_string(static_cast<int>(x)));
         }
     }

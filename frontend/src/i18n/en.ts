@@ -716,6 +716,54 @@ export const enTranslation = {
     retry: "Retry",
   },
   nfqws: {
+    studio: {
+      versions: "Choose nfqws2 version",
+      versionHint:
+        "Last 10 GitHub releases for this router. A stable version is selected by default. Downgrades are supported.",
+      preview: "prerelease",
+      reload: "Refresh",
+      selectVersion: "Select for installation",
+      confirm:
+        "Install {{version}} from GitHub? The service will restart. Check strategy compatibility before downgrading.",
+      attempt: "Attempt",
+      growth: "Sustained incoming traffic",
+      small: "Repeated requests, little incoming data",
+      unknown: "Insufficient data",
+      failure: "Detector reported failure",
+      success: "Detector reported success",
+      activity: "Strategy switching history",
+      activityHint:
+        "Up to 32 recent events for this process. An arrow marks a switch. Traffic growth does not confirm playback.",
+      noEvents:
+        "No events. Activate a profile with diagnostics and generate traffic.",
+      localOnly: "Only in your list — kept unchanged",
+      clear: "Clear selection",
+      all: "Select all additions",
+      append: "Append without restarting",
+      builder: "Strategy builder",
+      builderHint:
+        "Choose each block independently. Custom appends after existing Discord, DNS and YouTube rules. Earlier matches take priority. Expand changed fields to compare. Save settings to write to the router.",
+      requires: "The catalog requires nfqws2-keenetic 1.5.1 or newer.",
+      keep: "Keep current",
+      incoming: "From update (-opkg)",
+      localFile: "Current file",
+      fullFiles: "Both complete files",
+      more: "Show more",
+      take: "Select in the builder above",
+      picked: "Selected in the builder",
+      stock: "Stock nfqws2",
+      conflict: "Check options and port ranges:",
+      missing: "Missing lists to add on save:",
+      draft: "Use in draft",
+      undo: "Undo selection",
+      compare: "Changes after update",
+      compareHint:
+        "Compare with -opkg files. Lists are saved separately and only on request. Restart the service to apply.",
+      noChanges: "No differing -opkg files.",
+      compareConfig:
+        "Current file first, then incoming. Choose From update in the builder for each desired block.",
+      stale: "Save drafts and reload before merging.",
+    },
     showArgs: "Show the launch line",
     hideArgs: "Hide",
     argsSummary: "{{count}} arguments, {{chars}} characters",
@@ -945,6 +993,8 @@ export const enTranslation = {
       ver7MoreAggressive: "Version 7 — More aggressive",
       ver8MostAggressive: "Version 8 — Most aggressive",
     },
+    modernStrategies: "Strategies for nfqws2-keenetic 1.5.2",
+    rollbackStrategies: "Switch manually. To roll back, apply the previous strategy below. Save a separate copy of your active configuration first if you customized it.",
     customStrategiesTitle: "Custom and edited strategies",
     legacyShow: "Show legacy presets ({{count}})",
     legacyHide: "Hide legacy presets",
@@ -1234,9 +1284,11 @@ export const enTranslation = {
     routerUnavailable:
       "The service could not verify the account through Keenetic. Check that the router web interface is available.",
     settingsChanged: "Sign-in settings changed. Reload this page.",
-    sessionLimit: "The session limit was reached. Sign out of the panel on another device or wait.",
+    sessionLimit:
+      "The session limit was reached. Sign out of the panel on another device or wait.",
     busy: "The sign-in service is busy. Try again shortly.",
-    loginFailed: "Sign-in failed (HTTP {{status}}). Check the service log for details.",
+    loginFailed:
+      "Sign-in failed (HTTP {{status}}). Check the service log for details.",
     unavailable: "The authentication service is unavailable.",
     unavailableTitle: "Unable to verify access",
     protectedTransportTitle: "Use local access or HTTPS",

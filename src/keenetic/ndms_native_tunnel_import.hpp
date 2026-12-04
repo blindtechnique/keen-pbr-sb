@@ -5,6 +5,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace keen_pbr3 {
@@ -104,6 +105,9 @@ struct NdmsNativeTunnelImportAwgParameters {
     std::optional<std::string> i3;
     std::optional<std::string> i4;
     std::optional<std::string> i5;
+    std::optional<NdmsNativeTunnelImportSecret> header_protection_key;
+    // Only canonical, allow-listed AWG3 non-secret fields, in wire order.
+    std::vector<std::pair<std::string, std::string>> extended_fields;
 };
 
 struct NdmsNativeTunnelImportPeer {
@@ -114,6 +118,7 @@ struct NdmsNativeTunnelImportPeer {
     std::uint16_t endpoint_port{0};
     std::vector<std::string> allowed_ips;
     std::optional<std::uint16_t> persistent_keepalive;
+    std::optional<std::string> awg_keepalive;
 };
 
 struct NdmsNativeTunnelImport {
@@ -142,6 +147,7 @@ struct NdmsNativeTunnelImportPreview {
     std::optional<std::string> endpoint_host;
     std::optional<std::uint16_t> endpoint_port;
     std::optional<std::uint16_t> persistent_keepalive;
+    std::optional<std::string> awg_keepalive;
     std::optional<std::uint16_t> listen_port;
     std::optional<std::uint32_t> mtu;
     std::vector<std::string> amnezia_parameter_names;

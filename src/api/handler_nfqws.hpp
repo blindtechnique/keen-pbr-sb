@@ -220,6 +220,9 @@ struct NfqwsRetentionBackfillHooks {
 };
 
 #ifdef KEEN_PBR3_TESTING
+std::string preserve_nfqws_strategy_for_testing(const std::string& content,
+                                               const std::string& directory);
+
 // Runs the production delete against directories the test owns, so the rule
 // that decides whether a tombstone is written is exercised rather than
 // restated.

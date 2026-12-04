@@ -7,6 +7,14 @@
 namespace keen_pbr3 {
 
 namespace {
+TEST_CASE("AWG3 header protection material is secret in every RCI spelling") {
+    for (const auto* name : {"HeaderProtectionKey","header-protection-key","header_protection_key"}) {
+        CHECK(ndms_key_could_name_a_secret(name));
+        const auto safe = redact_ndms_secret_material(nlohmann::json{{name,"synthetic-secret"}}, "Wireguard1");
+        CHECK(safe.dump().find("synthetic-secret") == std::string::npos);
+    }
+}
+
 
 // The measured shape of show/rc/interface/Wireguard0, with the peer's
 // preshared-key kept: that is the value the redactor exists to handle.

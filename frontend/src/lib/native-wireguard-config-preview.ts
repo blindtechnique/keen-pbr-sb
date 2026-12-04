@@ -13,7 +13,7 @@ export interface NativeWireGuardImportPreview {
   /** Host only; userinfo is never accepted and secret fields are never copied. */
   readonly endpoint_host?: string
   readonly endpoint_port?: number
-  readonly persistent_keepalive?: number
+  readonly persistent_keepalive?: number | string
   readonly listen_port?: number
   readonly mtu?: number
   /** Parameter names only, never values. */
@@ -53,7 +53,21 @@ type ParsedSection = {
   readonly fields: Map<string, string>
 }
 
+const AWG3_RANGES = [
+  "ContentPaddingAddition",
+  "RekeyAfterTime",
+  "RekeyTimeout",
+  "RejectAfterTime",
+  "KeepaliveTimeout",
+  "MaxHandshakeAttempts",
+] as const
+const AWG3_FLAGS = ["RandomTrailers", "DisableCookies"]
+const AWG3_FIELDS = [
+  "headerprotectionkey",
+  ...[...AWG3_RANGES, ...AWG3_FLAGS].map(asciiLower),
+]
 const INTERFACE_FIELDS = new Set([
+  ...AWG3_FIELDS,
   "privatekey",
   "address",
   "dns",
@@ -84,6 +98,7 @@ const PEER_FIELDS = new Set([
   "persistentkeepalive",
 ])
 const AWG_FIELDS = new Set([
+  ...AWG3_FIELDS,
   "jc",
   "jmin",
   "jmax",
@@ -287,7 +302,7 @@ export function parseNativeWireGuardConfigPreview(
   let presharedKeyCount = 0
   const publicKeys = new Set<string>()
   let onlyEndpoint: { readonly host: string; readonly port: number } | undefined
-  let onlyPersistentKeepalive: number | undefined
+  let onlyPersistentKeepalive: number | string | undefined
   for (const peer of peers) {
     const publicKey = requiredField(peer.fields, "publickey")
     if (publicKey === undefined) {
@@ -333,13 +348,15 @@ export function parseNativeWireGuardConfigPreview(
       presharedKeyCount += 1
     }
 
-    let persistentKeepalive: number | undefined
+    let persistentKeepalive: number | string | undefined
     if (peer.fields.has("persistentkeepalive")) {
-      persistentKeepalive = parseInteger(
-        peer.fields.get("persistentkeepalive")!,
-        0,
-        65_535
-      )
+      const value = peer.fields.get("persistentkeepalive")!
+      persistentKeepalive =
+        awg.value &&
+        (value.includes("-") || value === "(off)") &&
+        validAwgRange(value)
+          ? value
+          : parseInteger(value, 0, 65_535)
       if (persistentKeepalive === undefined) {
         return { ok: false, code: "invalid_field" }
       }
@@ -653,7 +670,37 @@ function validateAmneziaFields(
   for (const name of ["I1", "I2", "I3", "I4", "I5"] as const) {
     if (fields.has(asciiLower(name))) names.push(name)
   }
+  const protection = fields.get("headerprotectionkey")
+  if (protection !== undefined) {
+    if (!isWireGuardKey(protection)) return { ok: false, code: "invalid_field" }
+    names.push("HeaderProtectionKey")
+  }
+  for (const name of AWG3_RANGES) {
+    const value = fields.get(asciiLower(name))
+    if (value === undefined) continue
+    if (!validAwgRange(value)) return { ok: false, code: "invalid_field" }
+    names.push(name)
+  }
+  for (const name of AWG3_FLAGS) {
+    const value = fields.get(asciiLower(name))
+    if (value === undefined) continue
+    if (!["true", "false", "1", "0"].includes(value))
+      return { ok: false, code: "invalid_field" }
+    names.push(name)
+  }
   return { ok: true, value: names }
+}
+
+function validAwgRange(value: string) {
+  if (value === "(off)") return true
+  const match = /^(\d+)(?:-(\d+))?$/.exec(value)
+  if (!match) return false
+  const low = parseInteger(match[1], 0, UINT32_MAX)
+  return (
+    low !== undefined &&
+    (match[2] === undefined ||
+      parseInteger(match[2], low, UINT32_MAX) !== undefined)
+  )
 }
 
 function isWireGuardKey(value: string): boolean {

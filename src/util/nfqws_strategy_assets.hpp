@@ -29,6 +29,15 @@ inspect_nfqws_strategy_assets(
     const std::filesystem::path& source_directory,
     const std::filesystem::path& destination_directory);
 
+// Mixed/custom profiles can reference packaged blobs from multiple manifests.
+// Only known regular .bin files in the package directory are eligible.
+std::vector<NfqwsStrategyAssetVerificationPath> inspect_mixed_nfqws_assets(
+    const std::string& content, const std::filesystem::path& source,
+    const std::filesystem::path& destination);
+NfqwsStrategyAssetSync sync_mixed_nfqws_assets(
+    const std::string& content, const std::filesystem::path& source,
+    const std::filesystem::path& destination);
+
 // Installs only assets named by the manifest. Existing regular files are
 // preserved verbatim so package updates never overwrite nfqws2 or user data.
 NfqwsStrategyAssetSync sync_nfqws_strategy_assets(

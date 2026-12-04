@@ -7187,7 +7187,7 @@ Note the step-up window, because it is not what a per-operation confirmation wou
 
 Per-action request and response bodies are not described here yet; this documents the envelope, the action set and the failures they share.
 
- * @summary One endpoint, eighteen nfqws2 actions
+ * @summary nfqws2 package, strategy, comparison and file actions
  */
 export type postNfqwsResponse200 = {
   data: NfqwsActionResult
@@ -7283,7 +7283,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type PostNfqwsMutationError = ErrorResponse
 
     /**
- * @summary One endpoint, eighteen nfqws2 actions
+ * @summary nfqws2 package, strategy, comparison and file actions
  */
 export const usePostNfqws = <TError = ErrorResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postNfqws>>, TError,{data: NfqwsActionRequest}, TContext>, request?: SecondParameter<typeof apiFetch>}

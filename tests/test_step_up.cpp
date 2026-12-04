@@ -139,6 +139,9 @@ TEST_CASE("the package and access operations require a step-up") {
     CHECK(requires_step_up("POST", "/api/system/naive-component"));
     CHECK_FALSE(requires_step_up("POST", "/api/transports/sing-box/install"));
     CHECK(requires_step_up("POST", "/api/nfqws", "install"));
+    CHECK(requires_step_up("POST", "/api/nfqws", "install_version"));
+    CHECK(requires_step_up("POST", "/api/nfqws", "upgrade_version"));
+    CHECK_FALSE(requires_step_up("POST", "/api/nfqws", "list_versions"));
     CHECK(requires_step_up("POST", "/api/nfqws", "restore_component"));
     CHECK(requires_step_up("POST", "/api/backup/restore"));
     CHECK(requires_step_up("POST", "/api/backup/rollback"));
@@ -288,8 +291,8 @@ TEST_CASE("every protected nfqws action is an existing handler action") {
         "delete_file",  "clear_log",       "service",       "upgrade",
         "save_strategy", "apply_strategy", "save_files",    "delete_strategy",
         "import_lists", "import_bundle",   "check_url",     "restore_component",
-        "install",
-        "capture_restore_point",
+        "install",       "install_version", "upgrade_version",
+        "list_versions", "compare_defaults", "capture_restore_point",
     };
     for (const auto& entry : step_up_protected_actions()) {
         const auto route = std::find_if(

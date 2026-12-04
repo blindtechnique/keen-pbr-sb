@@ -823,6 +823,12 @@ def legacy_dns_config(text):
 
 
 def main():
+    if sys.argv[1:2] == ["--modern"]:
+        from nfqws_152 import render
+        base = Path(__file__).resolve().parents[1] / "packages/keenetic/keen-pbr/files/opt/usr/share/keen-pbr/nfqws-strategies"
+        render(base, sys.argv[2] if len(sys.argv) > 2 else base,
+               [*PROFILES, *LEGACY_DNS_PROFILES], wrap, YT_DOMAINS + "," + GV_DOMAINS)
+        return
     if sys.argv[1:] == ["--sync-legacy-dns"]:
         base = (Path(__file__).resolve().parents[1] /
                 "packages/keenetic/keen-pbr/files/opt/usr/share/keen-pbr/nfqws-strategies")

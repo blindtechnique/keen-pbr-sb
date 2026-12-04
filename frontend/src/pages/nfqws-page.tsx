@@ -27,6 +27,14 @@ import { toast } from "sonner"
 
 import { KeenPencilIcon, KeenTrashIcon } from "@/components/shared/keen-icons"
 import { NfqwsProfileCards } from "@/components/nfqws/profile-cards"
+import {
+  ActivityPanel,
+  Studio,
+  Versions,
+  type Activity,
+  type Release,
+} from "@/components/nfqws/studio"
+import { neededLists, listSources } from "@/lib/nfqws-studio"
 import { NfqwsLegacyStrategies } from "@/components/nfqws/legacy-strategies"
 import { NfqwsValidationErrorMessage } from "@/components/nfqws/validation-error-message"
 import {
@@ -184,7 +192,7 @@ type Status = {
   files: NfqwsFile[]
   strategies: Strategy[]
   active_strategy: string
-  rotator_state: NfqwsRotatorState
+  rotator_state: NfqwsRotatorState & { events?: Activity[] }
   // Optional so a page talking to an older backend degrades to "nothing to
   // say" rather than to a confident wrong answer.
   transaction_state?: string
@@ -265,6 +273,7 @@ export function NfqwsPage() {
   const [filesCategory, setFilesCategory] = useState<"list" | "lua">("list")
   const [upgradeOpen, setUpgradeOpen] = useState(false)
   const [installOpen, setInstallOpen] = useState(false)
+  const [release, setRelease] = useState<Release>()
   const [restoreOpen, setRestoreOpen] = useState(false)
   // The component update already captures its restore point. Downloading a
   // separate secret-bearing archive is optional and may ask for a password.
@@ -377,7 +386,14 @@ export function NfqwsPage() {
     }
     const completed = await runOperation(
       t("nfqws.upgrade"),
-      () => nfqwsAction({ action: "upgrade" }),
+      () =>
+        release
+          ? nfqwsAction({
+              action: "upgrade_version",
+              version: release.version,
+              sha256: release.sha256,
+            })
+          : nfqwsAction({ action: "upgrade" }),
       t("nfqws.operationCompleted"),
       t("nfqws.operationFailed")
     )
@@ -400,7 +416,16 @@ export function NfqwsPage() {
     setInstallOpen(false)
     await runOperation(
       t("nfqws.install"),
-      () => nfqwsAction({ action: "install" }),
+      () =>
+        nfqwsAction(
+          release
+            ? {
+                action: "install_version",
+                version: release.version,
+                sha256: release.sha256,
+              }
+            : { action: "install" }
+        ),
       t("nfqws.operationCompleted"),
       t("nfqws.operationFailed")
     )
@@ -631,10 +656,33 @@ export function NfqwsPage() {
             status.transaction_state !== undefined &&
             status.transaction_state !== "none"
           }
-          onInstall={() => setInstallOpen(true)}
+          onInstall={() => {
+            setRelease(undefined)
+            setInstallOpen(true)
+          }}
         />
       ) : null}
 
+      {!query.isLoading && (
+        <Versions
+          current={status?.version}
+          blocked={
+            operation.pending ||
+            configScopeDirty ||
+            listDraftCount > 0 ||
+            !!(
+              status?.transaction_state && status.transaction_state !== "none"
+            ) ||
+            (status?.installed === true &&
+              status.upgrade_capability?.available === false)
+          }
+          choose={(r) => {
+            setRelease(r)
+            if (status?.installed) setUpgradeOpen(true)
+            else setInstallOpen(true)
+          }}
+        />
+      )}
       {status?.installed ? (
         <>
           <NfqwsSection
@@ -837,7 +885,10 @@ export function NfqwsPage() {
                         <Button
                           className="h-auto min-h-8 w-full py-1 leading-tight whitespace-normal sm:h-8 sm:w-auto sm:py-0 sm:whitespace-nowrap"
                           disabled={!upgradeButton.enabled}
-                          onClick={() => setUpgradeOpen(true)}
+                          onClick={() => {
+                            setRelease(undefined)
+                            setUpgradeOpen(true)
+                          }}
                           variant="outline"
                         >
                           <DownloadIcon />
@@ -904,9 +955,13 @@ export function NfqwsPage() {
             <SettingsEditor
               key={`settings-${backupRevision}`}
               onDirtyChange={setConfigDirty}
+              blockLists={listDraftCount > 0}
               status={status}
               refresh={() => void query.refetch()}
             />
+          ) : null}
+          {tab === "strategies" ? (
+            <ActivityPanel events={status.rotator_state?.events} />
           ) : null}
           {tab === "strategies" ? (
             <StrategiesEditor
@@ -968,7 +1023,8 @@ export function NfqwsPage() {
           <NfqwsUpgradeDialog
             capability={status.upgrade_capability}
             downloadBackup={downloadUpgradeBackup}
-            latest={updateQuery.data?.latest}
+            latest={release?.version ?? updateQuery.data?.latest}
+            selected={release}
             onDownloadBackupChange={setDownloadUpgradeBackup}
             onOpenChange={setUpgradeOpen}
             onUpgrade={() => void runUpgrade()}
@@ -1007,7 +1063,11 @@ export function NfqwsPage() {
       />
       <NfqwsConfirmDialog
         confirmLabel={t("nfqws.install")}
-        description={t("nfqws.installConfirmDescription")}
+        description={
+          release
+            ? t("nfqws.studio.confirm", { version: release.filename })
+            : t("nfqws.installConfirmDescription")
+        }
         destructive={false}
         onConfirm={() => void runInstall()}
         onOpenChange={setInstallOpen}
@@ -1237,6 +1297,7 @@ function NfqwsBackupDialog({
 }
 
 function NfqwsUpgradeDialog({
+  selected,
   capability,
   downloadBackup,
   latest,
@@ -1246,6 +1307,7 @@ function NfqwsUpgradeDialog({
   open,
 }: {
   capability?: NfqwsUpgradeCapability
+  selected?: Release
   downloadBackup: boolean
   latest?: string
   onDownloadBackupChange: (checked: boolean) => void
@@ -1263,7 +1325,11 @@ function NfqwsUpgradeDialog({
         <DialogHeader>
           <DialogTitle>{t("nfqws.upgradeConfirmTitle")}</DialogTitle>
           <DialogDescription>
-            {t("nfqws.upgradeConfirmDescription", { version: latest ?? "—" })}
+            {selected
+              ? t("nfqws.studio.confirm", { version: selected.filename })
+              : t("nfqws.upgradeConfirmDescription", {
+                  version: latest ?? "—",
+                })}
           </DialogDescription>
         </DialogHeader>
         <Alert>
@@ -1414,6 +1480,7 @@ async function readFile(file: NfqwsFile) {
 }
 
 function SettingsEditor({
+  blockLists,
   onDirtyChange,
   status,
   refresh,
@@ -1421,6 +1488,7 @@ function SettingsEditor({
   onDirtyChange: (dirty: boolean) => void
   status: Status
   refresh: () => void
+  blockLists: boolean
 }) {
   const { t } = useTranslation()
   const file = status.files.find(
@@ -1508,10 +1576,23 @@ function SettingsEditor({
     try {
       if (configDirty) {
         const nextSource = formatNfqwsConfig(source, form)
+        for (const name of neededLists(form)) {
+          if (
+            status.files.some((f) => f.category === "list" && f.name === name)
+          )
+            continue
+          await nfqwsAction({
+            action: "create_file",
+            category: "list",
+            name,
+            content: (await listSources[name]()).default,
+          })
+        }
         await nfqwsAction({
           action: "save_file",
           category: "config",
           name: file.name,
+          expected: source,
           content: nextSource,
         })
         setSource(nextSource)
@@ -1606,6 +1687,16 @@ function SettingsEditor({
       <SectionHeading
         description={t("nfqws.settingsDescription")}
         title={t("nfqws.settingsTitle")}
+      />
+      <Studio
+        form={settingsForm}
+        source={source}
+        change={setForm}
+        refresh={refresh}
+        version={status.version}
+        strategies={status.strategies}
+        files={status.files.map((f) => f.name)}
+        blockLists={blockLists || connectivityDirty}
       />
 
       {/* Настройки разложены по смыслу, а не в порядке строк в файле: сначала
@@ -2032,7 +2123,18 @@ export function StrategiesEditor({
       return tierOrder || left.name.localeCompare(right.name)
     })
   const profileNames = new Set(managedProfiles.map((profile) => profile.name))
+  const modernNames = new Set(
+    status.strategies
+      .filter(
+        (item) =>
+          item.builtin &&
+          item.name.startsWith("1.5.2 ") &&
+          !profileNames.has(item.name)
+      )
+      .map((item) => item.name)
+  )
   const legacyNames = names.filter((name) => {
+    if (modernNames.has(name)) return false
     const item = status.strategies.find((candidate) => candidate.name === name)
     const hasChangedDraft =
       item !== undefined &&
@@ -2054,7 +2156,8 @@ export function StrategiesEditor({
   })
   const legacySet = new Set(legacyNames)
   const customNames = names.filter(
-    (name) => !profileNames.has(name) && !legacySet.has(name)
+    (name) =>
+      !profileNames.has(name) && !legacySet.has(name) && !modernNames.has(name)
   )
   const displayStrategyName = (name: string | null): string => {
     if (!name) return ""
@@ -2239,6 +2342,25 @@ export function StrategiesEditor({
         />
       ) : (
         <div className="space-y-5">
+          {modernNames.size > 0 ? (
+            <section className="space-y-2">
+              <SectionHeading
+                size="compact"
+                title={t("nfqws.modernStrategies")}
+              />
+              <p className="text-sm text-muted-foreground">
+                {t("nfqws.rollbackStrategies")}
+              </p>
+              <DataTable
+                columnClassNames={strategyColumnClassNames}
+                headers={strategyHeaders}
+                narrowColumns={[1, 2]}
+                rows={names
+                  .filter((name) => modernNames.has(name))
+                  .map(strategyRow)}
+              />
+            </section>
+          ) : null}
           <NfqwsProfileCards
             onApply={(name) => {
               setSelected(name)

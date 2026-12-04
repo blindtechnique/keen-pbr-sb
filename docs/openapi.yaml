@@ -2345,7 +2345,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/NfqwsStatus"
     post:
-      summary: One endpoint, eighteen nfqws2 actions
+      summary: nfqws2 package, strategy, comparison and file actions
       description: >
         Dispatches on `action`. The set is closed and listed below, and it is
         worth knowing that this is one route rather than seventeen: it mixes
@@ -4188,7 +4188,12 @@ components:
         batch-saved. Names are validated; a bad one is a 400, not a path.
 
 
-        **Step-up.** `install` and `restore_component` need a live grant.
+        **Step-up.** `install`, `install_version`, `upgrade_version` and
+        `restore_component` need a live grant. A version selection uses the
+        official architecture-specific GitHub asset, not a client URL. The
+        server checks version, size and digest again before installation.
+        `list_versions` returns versions with sha256 and prerelease flags.
+        `compare_defaults` returns current and incoming config/list pairs.
         The rest do not, because guarding the whole path once put a password
         prompt in front of opening a list. `upgrade` is deliberately not
         among them: it installs a file this daemon verified against the feed
@@ -4214,7 +4219,7 @@ components:
         action:
           type: string
           description: >
-            `install` and `restore_component` require a live step-up grant;
+            `install`, both version selections and `restore_component` require a live step-up grant;
             the rest, `upgrade` and `capture_restore_point` included, do
             not.
           enum:
@@ -4223,12 +4228,15 @@ components:
             - check_update
             - check_url
             - clear_log
+            - compare_defaults
             - create_file
             - delete_file
             - delete_strategy
             - import_bundle
             - import_lists
             - install
+            - install_version
+            - list_versions
             - read_file
             - restore_component
             - save_file
@@ -4236,6 +4244,16 @@ components:
             - save_strategy
             - service
             - upgrade
+            - upgrade_version
+        version:
+          type: string
+          description: Exact version returned by list_versions, for an explicit package selection.
+        sha256:
+          type: string
+          description: Expected release asset digest from list_versions.
+        expected:
+          type: string
+          description: Optional exact previous file contents. Reject stale save_file edits with 409.
         category:
           type: string
           description: >

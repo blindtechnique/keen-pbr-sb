@@ -173,12 +173,11 @@ bool install_missing_asset(const fs::path& source, const fs::path& target) {
 
 } // namespace
 
-std::vector<NfqwsStrategyAssetVerificationPath>
-inspect_nfqws_strategy_assets(
-    const fs::path& manifest,
+static std::vector<NfqwsStrategyAssetVerificationPath>
+inspect_names(
+    const std::vector<std::string>& names,
     const fs::path& source_directory,
     const fs::path& destination_directory) {
-    const auto names = read_manifest(manifest);
     std::vector<NfqwsStrategyAssetVerificationPath> result;
     result.reserve(names.size());
     for (const auto& name : names) {
@@ -212,11 +211,10 @@ inspect_nfqws_strategy_assets(
     return result;
 }
 
-NfqwsStrategyAssetSync sync_nfqws_strategy_assets(
-    const fs::path& manifest,
+static NfqwsStrategyAssetSync sync_names(
+    const std::vector<std::string>& names,
     const fs::path& source_directory,
     const fs::path& destination_directory) {
-    const auto names = read_manifest(manifest);
     NfqwsStrategyAssetSync result;
     if (names.empty()) return result;
 
@@ -247,6 +245,43 @@ NfqwsStrategyAssetSync sync_nfqws_strategy_assets(
         }
     }
     return result;
+}
+
+std::vector<NfqwsStrategyAssetVerificationPath> inspect_nfqws_strategy_assets(
+    const fs::path& manifest, const fs::path& source, const fs::path& dest) {
+    return inspect_names(read_manifest(manifest), source, dest);
+}
+
+NfqwsStrategyAssetSync sync_nfqws_strategy_assets(
+    const fs::path& manifest, const fs::path& source, const fs::path& dest) {
+    return sync_names(read_manifest(manifest), source, dest);
+}
+
+static std::vector<std::string> referenced_blobs(const std::string& text,
+                                                const fs::path& source,
+                                                const fs::path& dest) {
+    std::vector<std::string> names;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(source, ec)) {
+        const auto name = entry.path().filename().string();
+        if (entry.path().extension() != ".bin" || !valid_asset_name(name)) continue;
+        const auto needle = ":@" + (dest / name).string();
+        const auto at = text.find(needle);
+        if (at == std::string::npos) continue;
+        const auto end = at + needle.size();
+        if (end == text.size() || std::string(" \t\r\n\"'").find(text[end]) != std::string::npos)
+            names.push_back(name);
+    }
+    return names;
+}
+
+std::vector<NfqwsStrategyAssetVerificationPath> inspect_mixed_nfqws_assets(
+    const std::string& text, const fs::path& source, const fs::path& dest) {
+    return inspect_names(referenced_blobs(text,source,dest),source,dest);
+}
+NfqwsStrategyAssetSync sync_mixed_nfqws_assets(
+    const std::string& text, const fs::path& source, const fs::path& dest) {
+    return sync_names(referenced_blobs(text,source,dest),source,dest);
 }
 
 } // namespace keen_pbr3

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iosfwd>
 #include <map>
 #include <optional>
 #include <string>
@@ -9,6 +10,11 @@
 #include <vector>
 
 namespace keen_pbr3 {
+
+std::string sample_video_counters(std::istream& requests, std::istream& conntrack,
+                                  std::int64_t now);
+void publish_video_counters() noexcept;
+std::string read_rotator_activity(const std::string& directory);
 
 inline constexpr std::size_t kMaxNfqwsRotatorSnapshotSize = 128U * 1024U;
 inline constexpr std::size_t kMaxNfqwsRotatorPools = 64U;

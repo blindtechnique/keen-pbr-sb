@@ -811,6 +811,7 @@ private:
     }
     void wipe_secrets() noexcept {
         wipe(interface, "privatekey");
+        wipe(interface, "headerprotectionkey");
         for (auto& peer : peers) wipe(peer, "presharedkey");
     }
 };
@@ -823,13 +824,24 @@ bool dangerous_directive(const std::string& key) {
     return dangerous.find(key) != dangerous.end();
 }
 
+constexpr std::array<const char*, 6> awg3_ranges{{
+    "ContentPaddingAddition", "RekeyAfterTime", "RekeyTimeout",
+    "RejectAfterTime", "KeepaliveTimeout", "MaxHandshakeAttempts",
+}};
+
+bool awg3_field(const std::string& key) {
+    return key == "headerprotectionkey" || key == "randomtrailers" || key == "disablecookies" ||
+        std::any_of(awg3_ranges.begin(), awg3_ranges.end(),
+                    [&](const char* name) { return ascii_lower(name) == key; });
+}
+
 bool allowed_interface_field(const std::string& key) {
     static const std::set<std::string> allowed{
         "address", "listenport", "privatekey", "dns", "mtu",
         "jc", "jmin", "jmax", "s1", "s2", "s3", "s4",
         "h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5",
     };
-    return allowed.find(key) != allowed.end();
+    return allowed.find(key) != allowed.end() || awg3_field(key);
 }
 
 bool allowed_peer_field(const std::string& key) {
@@ -1163,21 +1175,28 @@ std::string take_secret_field(FieldMap& fields, const char* key) {
     return value;
 }
 
+void validate_awg_range(const std::string& value) {
+    if (value == "(off)") return;
+    const auto dash = value.find('-');
+    const auto limit = std::numeric_limits<std::uint32_t>::max();
+    const auto low = parse_decimal(value.substr(0, dash), 0U, limit);
+    if (dash != std::string::npos)
+        (void)parse_decimal(value.substr(dash + 1), low, limit);
+}
+
 std::optional<NdmsNativeTunnelImportAwgParameters> parse_awg(
-    const FieldMap& fields) {
-    static const std::array<const char*, 22> names{
+    FieldMap& fields) {
+    static const std::array<const char*, 16> names{
         "jc", "jmin", "jmax", "s1", "s2", "s3", "s4",
         "h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5",
-        // Padding keeps the array declaration visually grouped; empty entries
-        // are ignored below and are not accepted as fields.
-        "", "", "", "", "", "",
     };
     const bool present = std::any_of(
         names.begin(), names.end(),
         [&](const char* name) {
             return *name != '\0' && fields.find(name) != fields.end();
         });
-    if (!present) return std::nullopt;
+    if (!present && std::none_of(fields.begin(), fields.end(),
+            [](const auto& field) { return awg3_field(field.first); })) return std::nullopt;
 
     const auto numeric = [&](const char* name) {
         const auto field = fields.find(name);
@@ -1236,6 +1255,26 @@ std::optional<NdmsNativeTunnelImportAwgParameters> parse_awg(
     awg.i3 = optional_text("i3");
     awg.i4 = optional_text("i4");
     awg.i5 = optional_text("i5");
+    if (fields.count("headerprotectionkey")) {
+        auto key = take_secret_field(fields, "headerprotectionkey");
+        WipeStringGuard guard(key);
+        awg.header_protection_key.emplace(std::move(key));
+    }
+    for (const auto* name : awg3_ranges) {
+        const auto it = fields.find(ascii_lower(name));
+        if (it == fields.end()) continue;
+        const auto& value = it->second;
+        validate_awg_range(value);
+        awg.extended_fields.emplace_back(name, value);
+    }
+    for (const auto* name : {"RandomTrailers", "DisableCookies"}) {
+        const auto it = fields.find(ascii_lower(name));
+        if (it == fields.end()) continue;
+        const auto& value = it->second;
+        if (value != "true" && value != "false" && value != "1" && value != "0")
+            fail(NdmsNativeTunnelImportErrorCode::invalid_field);
+        awg.extended_fields.emplace_back(name, value);
+    }
 
     // Jc, junk sizing, packet padding, magic headers and CPS signatures are
     // independent switches across AWG 1.0, 1.5 and 2.0. In particular Jc=0
@@ -1308,10 +1347,16 @@ NdmsNativeTunnelImport parse_conf(
             secure_wipe(raw);
         }
         std::optional<std::uint16_t> persistent_keepalive;
+        std::optional<std::string> awg_keepalive;
         if (const auto value = optional_nonempty_field(
                 fields, "persistentkeepalive")) {
-            persistent_keepalive = static_cast<std::uint16_t>(
-                parse_decimal(*value, 0U, 65535U));
+            if (awg && (value->find('-') != std::string::npos || *value == "(off)")) {
+                validate_awg_range(*value);
+                awg_keepalive = *value;
+            } else {
+                persistent_keepalive = static_cast<std::uint16_t>(
+                    parse_decimal(*value, 0U, 65535U));
+            }
         }
         peers.push_back(NdmsNativeTunnelImportPeer{
             public_key,
@@ -1321,6 +1366,7 @@ NdmsNativeTunnelImport parse_conf(
             endpoint.port,
             std::move(allowed_ips),
             persistent_keepalive,
+            std::move(awg_keepalive),
         });
     }
 
@@ -1409,6 +1455,10 @@ std::string build_revision(const NdmsNativeTunnelImport& input) {
             {"i4", optional_string_json(awg.i4)},
             {"i5", optional_string_json(awg.i5)},
         };
+        if (awg.header_protection_key)
+            canonical["awg"]["header_protection_key_sha256"] = awg.header_protection_key->sha256();
+        for (const auto& item : awg.extended_fields)
+            canonical["awg"][item.first] = item.second;
     } else {
         canonical["awg"] = nullptr;
     }
@@ -1425,7 +1475,7 @@ std::string build_revision(const NdmsNativeTunnelImport& input) {
             {"persistent_keepalive",
              peer.persistent_keepalive
                  ? nlohmann::json(*peer.persistent_keepalive)
-                 : nlohmann::json(nullptr)},
+                 : optional_string_json(peer.awg_keepalive)},
         });
     }
     return "ndms-native-import-v1-" + Sha256::hex(canonical.dump());
@@ -1576,6 +1626,7 @@ build_ndms_native_tunnel_import_preview(
         preview.endpoint_port = input.peers.front().endpoint_port;
         preview.persistent_keepalive =
             input.peers.front().persistent_keepalive;
+        preview.awg_keepalive = input.peers.front().awg_keepalive;
     }
     preview.listen_port = input.listen_port;
     preview.mtu = input.mtu;
@@ -1591,6 +1642,10 @@ build_ndms_native_tunnel_import_preview(
         if (input.awg->i3) preview.amnezia_parameter_names.push_back("I3");
         if (input.awg->i4) preview.amnezia_parameter_names.push_back("I4");
         if (input.awg->i5) preview.amnezia_parameter_names.push_back("I5");
+        if (input.awg->header_protection_key)
+            preview.amnezia_parameter_names.push_back("HeaderProtectionKey");
+        for (const auto& item : input.awg->extended_fields)
+            preview.amnezia_parameter_names.push_back(item.first);
     }
     preview.revision = build_revision(input);
     return preview;

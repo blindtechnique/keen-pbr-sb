@@ -47,6 +47,7 @@
 #include "../dns/dns_query_log_maintenance.hpp"
 #include "../log/file_sink.hpp"
 #include "../log/nfqws_log_maintenance.hpp"
+#include "../util/nfqws_rotator_state.hpp"
 #ifdef WITH_API
 #include "../config/subscription_refresh.hpp"
 #include "../api/handler_transports.hpp"
@@ -15258,6 +15259,19 @@ void Daemon::run() {
     // failed timerfd/epoll registration leaves no partial task to duplicate.
     try {
         const auto maintenance_pending = std::make_shared<std::atomic<bool>>(false);
+#ifdef WITH_API
+        const auto video_busy = std::make_shared<std::atomic<bool>>(false);
+        scheduler_->schedule_repeating(std::chrono::seconds{1}, [this, video_busy]() {
+            struct stat watch{};
+            if (::lstat("/var/run/keen-pbr-nfqws/video-watch", &watch) != 0 ||
+                !S_ISREG(watch.st_mode) || std::time(nullptr) - watch.st_mtime > 5 ||
+                video_busy->exchange(true)) return;
+            if (!blocking_executor_.try_post("nfqws-video-sample", [video_busy]() {
+                publish_video_counters();
+                video_busy->store(false);
+            })) video_busy->store(false);
+        }, "nfqws-video-sample");
+#endif
         scheduler_->schedule_repeating(
             DNS_QUERY_LOG_MAINTENANCE_INTERVAL,
             [this, maintenance_pending]() {

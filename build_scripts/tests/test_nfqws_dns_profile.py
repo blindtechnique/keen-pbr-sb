@@ -23,7 +23,9 @@ class EncryptedDnsProfiles(unittest.TestCase):
             "default (nfqws2 1.3.1)": "b994f88b865d9a42275f8201f9ec55f2b22b16d8ac3942d0c71f677de4d1b7c5",
         }
         self.assertEqual({p.name for p in SHARE.iterdir() if p.is_dir()},
-                         {*PROFILES, *GEN["LEGACY_DNS_PROFILES"], *vendor})
+                         {*PROFILES, *GEN["LEGACY_DNS_PROFILES"], *vendor,
+                          *("1.5.2 " + name.replace("aggresive", "aggressive")
+                            for name in (*PROFILES, *GEN["LEGACY_DNS_PROFILES"]))})
         for name, digest in vendor.items():
             self.assertEqual(hashlib.sha256((SHARE / name / "nfqws2.conf").read_bytes()).hexdigest(), digest)
         for name in GEN["LEGACY_DNS_PROFILES"]:
