@@ -159,6 +159,17 @@ df -h /opt /tmp</code></pre>
       <li>Для <b>отдельных сайтов</b> выберите сервисы в мастере и завершите применение. Мастер создаст списки, правила и необходимые DNS-настройки. Остальные сервисы можно добавить позже из каталога.</li>
     </ol>
     <p>Если VPN нужен <b>всему устройству по IPv4</b>, после создания подключения перейдите к следующему шагу. Выбирать все каталоги сайтов не нужно. Если используете только nfqws2, настройте его раздел отдельно — создавать фиктивный VPN не требуется.</p>
+    <details class="guide-details" id="web-password">
+      <summary>Внутренний пароль панели в новых сборках</summary>
+      <p>Если вы выбрали вход через Keenetic, можно добавить второй способ входа с правами администратора панели. Пароли роутера и Entware не изменятся. Нужна сборка с командой <code>web-password</code>. Если её пока нет в Latest, проверьте <a href="https://github.com/blindtechnique/keen-pbr-sb/releases">описания выпусков</a>.</p>
+      <p>При работающем сервисе войдите по SSH в Entware как <code>root</code> и выполните:</p>
+      <div class="term">
+        <div class="term__bar"><span class="term__ttl">Задать пароль панели</span><button class="term__copy" type="button" data-copy-target="cmd-password" aria-label="Скопировать команду задания пароля панели">Скопировать</button></div>
+        <pre><code id="cmd-password">keen-pbr web-password set</code></pre>
+      </div>
+      <p>Дважды введите новый пароль длиной от 12 символов. При вводе символы не отображаются. Обновите страницу входа, выберите <b>«Пароль keen-pbr»</b> и введите его без имени пользователя. Для подтверждения важных действий используйте этот же пароль.</p>
+      <p>Пароль сохраняется после перезагрузки. Чтобы сменить забытый пароль, повторите команду. Проверить состояние: <code>keen-pbr web-password status</code>. Отключить дополнительный вход: <code>keen-pbr web-password remove</code>. Изменение пароля или отключение этого способа завершает текущие сеансы панели.</p>
+    </details>
   </section>
 
   <section class="guide__section" id="device-vpn" aria-labelledby="device-vpn-title">
@@ -193,12 +204,21 @@ df -h /opt /tmp</code></pre>
     <span class="eyebrow">Для уже установленной панели</span>
     <h2 id="update-title">Как обновляться дальше</h2>
     <p>Сначала скачайте резервную копию. Откройте <b>«Настройки → Обслуживание»</b>, выберите <b>Stable (main)</b>, сохраните канал, проверьте обновления и подтвердите нужный выпуск. Смена канала не устанавливает пакет сама. Если установленная Alpha новее Stable, панель не делает понижение версии.</p>
-    <p>Для обновления по SSH до текущего выпуска main <b>3.3.2-20260922161337</b> после подготовки HTTPS:</p>
+    <p>Для обновления по SSH подготовьте curl и сертификаты, как в шаге 3. Команда сама узнаёт тег текущего <a href="https://github.com/blindtechnique/keen-pbr-sb/releases/latest">Stable/Latest</a> и скачивает установщик и пакет одного выпуска. Подставлять номер версии не нужно.</p>
     <div class="term">
-      <div class="term__bar"><span class="term__ttl">На роутере · обновление до указанного выпуска</span><button class="term__copy" type="button" data-copy-target="cmd-update" aria-label="Скопировать обновление до версии 3.3.2-20260922161337">Скопировать</button></div>
-      <pre><code id="cmd-update">curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o /tmp/keen-pbr-main-20260922161337.sh https://github.com/blindtechnique/keen-pbr-sb/releases/download/v3.3.2-20260922161337/install.sh &amp;&amp; TMPDIR=/tmp KEEN_PBR_INSTALL_LANGUAGE=ru KEEN_PBR_UPDATE_RELEASE_TAG=v3.3.2-20260922161337 sh /tmp/keen-pbr-main-20260922161337.sh --update</code></pre>
+      <div class="term__bar"><span class="term__ttl">Обновление до Latest</span><button class="term__copy" type="button" data-copy-target="cmd-update" aria-label="Скопировать команду обновления до Latest">Скопировать</button></div>
+      <pre><code id="cmd-update">(
+  set -eu
+  kpbr_release=$(curl -fLsS --connect-timeout 15 --max-time 60 --retry 2 https://api.github.com/repos/blindtechnique/keen-pbr-sb/releases/latest)
+  kpbr_tag=$(printf '%s\n' "$kpbr_release" | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+  printf '%s\n' "$kpbr_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{14}$' || { echo 'Не удалось определить Stable/Latest; обновление не запущено.'; exit 1; }
+  installer=$(mktemp /tmp/keen-pbr-update.XXXXXX)
+  trap 'rm -f "$installer"' 0
+  curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o "$installer" "https://github.com/blindtechnique/keen-pbr-sb/releases/download/$kpbr_tag/install.sh"
+  TMPDIR=/tmp KEEN_PBR_INSTALL_LANGUAGE=ru KEEN_PBR_UPDATE_RELEASE_TAG="$kpbr_tag" sh "$installer" --update
+)</code></pre>
     </div>
-    <p>Это команда для точной версии, не автоматический выбор будущего Latest. Для следующих выпусков используйте проверку обновлений в панели или команду из их описания. <code>--update</code> сохраняет настройки и не повторяет вопросы первой установки. Самостоятельно sing-box и nfqws2 она не обновляет.</p>
+    <p>Пока Beta помечена как Pre-release, она не попадает в обычную установку и обновления Stable. Режим <code>--update</code> сохраняет настройки, не повторяет вопросы первой установки и не обновляет sing-box или nfqws2.</p>
     <div class="guide-note"><b>Связь с панелью может временно пропасть.</b> Не запускайте повторное обновление, пока первое не завершилось. Установщик проверяет диск и RAM до замены пакета. Если места не хватает, он сообщает нужный и доступный объёмы; не обходите эту проверку и не удаляйте текущую резервную копию вручную.</div>
     <p>Для Alpha используйте <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#установка-alpha">актуальные команды ветки Alpha</a>. Оба канала проверяют подписи; недоступность Alpha не означает автоматического перехода на main.</p>
   </section>
@@ -225,6 +245,7 @@ df -h /opt /tmp</code></pre>
     <details class="guide-details">
       <summary>После установки панель не открывается или пароль не подходит</summary>
       <p>Дождитесь завершения установщика и откройте именно <code>http://адрес-роутера:12121</code>, не HTTPS и не адрес другого шлюза. Если порт меняли, используйте свой. Проверьте выбранный способ входа: пароль администратора роутера и пароль root Entware — разные. При неудаче сохраните последние строки установщика; не сбрасывайте Keenetic и не удаляйте Entware.</p>
+      <p>Если Keenetic принимает пароль, а панель нет, в новых сборках можно <a href="#web-password">задать внутренний пароль через SSH</a>.</p>
     </details>
     <details class="guide-details">
       <summary>Сайт открывается, но нужный VPN не используется</summary>
