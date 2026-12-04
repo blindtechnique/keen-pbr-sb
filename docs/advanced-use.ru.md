@@ -22,13 +22,23 @@ curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o /tmp/keen-pbr-install.
 
 Сначала скачайте резервную копию настроек. В **«Настройки → Обслуживание»** проверьте выбранный канал Stable/Alpha, запросите обновления и подтвердите конкретный выпуск. Сохранение канала не устанавливает пакет. Панель не выполняет понижение версии.
 
-Для обновления по SSH до основного выпуска **3.3.2-20260922161337** используйте точный тег:
+Для обновления по SSH до **текущего Stable/Latest** команда сначала определяет тег, затем скачивает установщик и выбирает пакет из одного выпуска. Если GitHub не вернул подходящий тег, установка не начнётся.
 
 ```sh
-curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o /tmp/keen-pbr-main-20260922161337.sh https://github.com/blindtechnique/keen-pbr-sb/releases/download/v3.3.2-20260922161337/install.sh && TMPDIR=/tmp KEEN_PBR_INSTALL_LANGUAGE=ru KEEN_PBR_UPDATE_RELEASE_TAG=v3.3.2-20260922161337 sh /tmp/keen-pbr-main-20260922161337.sh --update
+(
+  set -eu
+  kpbr_tag=$(curl -fLsS --connect-timeout 15 --max-time 60 --retry 2 https://api.github.com/repos/blindtechnique/keen-pbr-sb/releases/latest | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+  printf '%s\n' "$kpbr_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{14}$' || { echo 'Не удалось определить Stable/Latest; обновление не запущено.'; exit 1; }
+  installer=$(mktemp /tmp/keen-pbr-update.XXXXXX)
+  trap 'rm -f "$installer"' 0
+  curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o "$installer" "https://github.com/blindtechnique/keen-pbr-sb/releases/download/$kpbr_tag/install.sh"
+  TMPDIR=/tmp KEEN_PBR_INSTALL_LANGUAGE=ru KEEN_PBR_UPDATE_RELEASE_TAG="$kpbr_tag" sh "$installer" --update
+)
 ```
 
-Эта команда закреплена за указанной сборкой, не за будущим Latest. Не используйте её для понижения более новой установки. Команда обновления последней Alpha находится в [README Alpha](https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#обновление).
+Beta появится в этом канале только после публикации как Latest. Для последней Alpha используйте [команду её канала](https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#обновление).
+
+Если вход через Keenetic недоступен, но есть доступ `root` к Entware, в сборках с `web-password` можно [задать отдельный пароль панели](content/docs/cli.ru.md#отдельный-пароль-веб-панели). Пароль роутера при этом не меняется.
 
 `--update` сохраняет конфигурацию без повторной настройки авторизации, DNS и дополнительных компонентов. Дождитесь результата: панель может временно потерять связь, второй установщик параллельно запускать нельзя. При нехватке диска или RAM следуйте сообщению проверки места; не удаляйте вручную текущий IPK отката и каталоги recovery/rescue. [Разбор типичных ошибок](https://blindtechnique.github.io/keen-pbr-sb/install.html#troubleshooting).
 

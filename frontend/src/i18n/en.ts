@@ -1193,6 +1193,19 @@ export const enTranslation = {
     title: "Sign in to keen-pbr-sb",
     description: "Authenticate to open routing management.",
     otherManagement: "Open internet access",
+    loginMethod: "Sign-in method",
+    routerLogin: "Keenetic",
+    primaryLogin: "Return to the primary sign-in method",
+    internalPassword: "keen-pbr password",
+    invalidInternalPassword: "Incorrect keen-pbr password.",
+    internalRemoved:
+      "The additional keen-pbr password has been disabled. Return to the primary sign-in method.",
+    internalEnabled:
+      "The separate keen-pbr password is also enabled. In the Entware terminal, run keen-pbr web-password set to change it or keen-pbr web-password remove to disable it.",
+    internalWillRemove:
+      "Saving this change will remove the additional keen-pbr password.",
+    internalHint:
+      "Enter the separate panel password set with keen-pbr web-password set. No username is needed.",
     username: "Username",
     password: "Password",
     showPassword: "Show password",
@@ -1203,6 +1216,27 @@ export const enTranslation = {
     signingIn: "Signing in…",
     signOut: "Sign out",
     invalidCredentials: "Invalid username or password.",
+    routerRejected:
+      "Keenetic rejected the service sign-in request (HTTP 401). Check whether this account can sign in to the router web interface.",
+    routerNdw4Unavailable:
+      "The router offers NDW4 without NDW2. This version of keen-pbr does not support that sign-in method. The password was not checked.",
+    routerNdw2Rejected:
+      "Keenetic rejected NDW2 sign-in (HTTP 401). The router also offers NDW4, which this version of keen-pbr does not support. This alone does not mean the password is wrong.",
+    routerNotConfirmed:
+      "Keenetic did not confirm sign-in through the service. This does not necessarily mean the password is wrong.",
+    routerForbidden:
+      "Keenetic denied access (HTTP 403). Check the account permissions in the router web interface.",
+    routerLimited: "Keenetic temporarily limited sign-in (HTTP 429).",
+    loginLimited: "Too many sign-in attempts. Wait before trying again.",
+    retryInSeconds: "Try again in {{seconds}} s.",
+    routerUnexpected:
+      "Keenetic returned an unexpected response. The keen-pbr log contains the sign-in stage and HTTP status.",
+    routerUnavailable:
+      "The service could not verify the account through Keenetic. Check that the router web interface is available.",
+    settingsChanged: "Sign-in settings changed. Reload this page.",
+    sessionLimit: "The session limit was reached. Sign out of the panel on another device or wait.",
+    busy: "The sign-in service is busy. Try again shortly.",
+    loginFailed: "Sign-in failed (HTTP {{status}}). Check the service log for details.",
     unavailable: "The authentication service is unavailable.",
     unavailableTitle: "Unable to verify access",
     protectedTransportTitle: "Use local access or HTTPS",

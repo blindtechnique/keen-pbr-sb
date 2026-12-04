@@ -18,7 +18,7 @@ AuthSessionRegistry::AuthSessionRegistry(const std::size_t capacity)
 
 void AuthSessionRegistry::remove_expired_locked(const Clock::time_point now) {
     for (auto it = sessions_.begin(); it != sessions_.end();) {
-        if (it->second <= now) {
+        if (it->second.expires <= now) {
             it = sessions_.erase(it);
         } else {
             ++it;
@@ -28,22 +28,30 @@ void AuthSessionRegistry::remove_expired_locked(const Clock::time_point now) {
 
 bool AuthSessionRegistry::insert(const std::string& token,
                                  const std::chrono::seconds ttl,
-                                 const Clock::time_point now) {
+                                 const Clock::time_point now,
+                                 const bool internal) {
     if (token.empty() || ttl <= std::chrono::seconds::zero()) {
         return false;
     }
     std::lock_guard lock(mutex_);
     remove_expired_locked(now);
     if (sessions_.size() >= capacity_) return false;
-    return sessions_.emplace(token, now + ttl).second;
+    return sessions_.emplace(token, Session{now + ttl, internal}).second;
 }
 
 bool AuthSessionRegistry::contains(const std::string& token,
                                    const Clock::time_point now) {
-    if (token.empty()) return false;
+    return internal_login(token, now).has_value();
+}
+
+std::optional<bool> AuthSessionRegistry::internal_login(
+    const std::string& token, const Clock::time_point now) {
+    if (token.empty()) return std::nullopt;
     std::lock_guard lock(mutex_);
     remove_expired_locked(now);
-    return sessions_.find(token) != sessions_.end();
+    const auto found = sessions_.find(token);
+    if (found == sessions_.end()) return std::nullopt;
+    return found->second.internal;
 }
 
 void AuthSessionRegistry::erase(const std::string& token) {

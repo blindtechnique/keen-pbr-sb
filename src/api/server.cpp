@@ -41,7 +41,6 @@
 #include <vector>
 #include <nlohmann/json.hpp>
 #include <fcntl.h>
-#include <sys/random.h>
 #include <unistd.h>
 #include <utility>
 
@@ -587,6 +586,9 @@ struct WebAuthConfig {
     // password bytes would make a legacy plaintext password beginning with the
     // PBKDF2 marker impossible to use.
     bool local_password_derived{false};
+    // Only provisioned explicitly by root. Never infer a second login
+    // from leftover primary credentials or try it after a router rejection.
+    std::string internal_password_hash;
     std::chrono::seconds session_ttl{std::chrono::hours(24 * 7)};
     // The firmware's brute-force policy, read once alongside endpoint
     // discovery. Empty means the read failed, which keeps the conservative
@@ -627,6 +629,8 @@ std::filesystem::path web_auth_config_path() {
                : std::filesystem::path{"/opt/etc/keen-pbr/auth.json"};
 }
 
+WebAuthConfig parse_web_auth_config(const nlohmann::json& document);
+
 WebAuthConfig load_web_auth_config() {
     const std::filesystem::path path = web_auth_config_path();
 
@@ -650,7 +654,15 @@ WebAuthConfig load_web_auth_config() {
         return misconfigured_web_auth("cannot read auth.json");
     }
     try {
-        const auto document = nlohmann::json::parse(input);
+        return parse_web_auth_config(nlohmann::json::parse(input));
+    } catch (const std::exception&) {
+        // JSON parse exceptions may include part of the credential.
+        return misconfigured_web_auth("auth.json is invalid");
+    }
+}
+
+WebAuthConfig parse_web_auth_config(const nlohmann::json& document) {
+    try {
         WebAuthConfig config;
         config.enabled = document.value("enabled", false);
         config.provider = document.value("provider", std::string{"local"});
@@ -691,6 +703,16 @@ WebAuthConfig load_web_auth_config() {
             config.local_password_derived = true;
         }
         if (config.uses_router_account()) {
+            if (config.enabled && document.contains("internal_password_hash")) {
+                const auto& value = document.at("internal_password_hash");
+                if (value.is_string() &&
+                    local_password_hash_encoded(value.get_ref<const std::string&>())) {
+                    config.internal_password_hash = value.get<std::string>();
+                } else {
+                    Logger::instance().warn(
+                        "Invalid internal password hash; secondary login disabled");
+                }
+            }
             if (config.keenetic_endpoint_mode != "auto" &&
                 config.keenetic_endpoint_mode != "manual") {
                 if (config.enabled) {
@@ -737,10 +759,8 @@ WebAuthConfig load_web_auth_config() {
                 "local authentication is enabled without credentials");
         }
         return config;
-    } catch (const std::exception& error) {
-        Logger::instance().error(
-            "Failed to parse auth.json: {}", error.what());
-        return misconfigured_web_auth("auth.json is invalid");
+    } catch (const std::exception&) {
+        return misconfigured_web_auth("auth.json contains invalid settings");
     }
 }
 
@@ -755,54 +775,6 @@ bool constant_time_equal(const std::string& left, const std::string& right) {
     return difference == 0;
 }
 
-std::optional<std::string> random_session_token() {
-    std::array<unsigned char, 32> bytes{};
-    std::size_t offset = 0;
-    bool use_urandom = false;
-
-    while (offset < bytes.size()) {
-        const auto received = ::getrandom(
-            bytes.data() + offset, bytes.size() - offset, 0);
-        if (received > 0) {
-            offset += static_cast<std::size_t>(received);
-            continue;
-        }
-        if (received < 0 && errno == EINTR) continue;
-        if (received < 0 && errno == ENOSYS) {
-            use_urandom = true;
-            break;
-        }
-        return std::nullopt;
-    }
-
-    if (use_urandom) {
-        const int descriptor =
-            ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-        if (descriptor < 0) return std::nullopt;
-        offset = 0;
-        while (offset < bytes.size()) {
-            const auto received = ::read(
-                descriptor, bytes.data() + offset,
-                bytes.size() - offset);
-            if (received > 0) {
-                offset += static_cast<std::size_t>(received);
-                continue;
-            }
-            if (received < 0 && errno == EINTR) continue;
-            (void)::close(descriptor);
-            return std::nullopt;
-        }
-        if (::close(descriptor) != 0) return std::nullopt;
-    }
-
-    static constexpr char hex[] = "0123456789abcdef";
-    std::string token(bytes.size() * 2, '0');
-    for (std::size_t index = 0; index < bytes.size(); ++index) {
-        token[index * 2] = hex[bytes[index] >> 4U];
-        token[index * 2 + 1] = hex[bytes[index] & 0x0fU];
-    }
-    return token;
-}
 
 std::string cookie_value(const httplib::Request& request, const std::string& name) {
     const auto cookie = request.get_header_value("Cookie");
@@ -1144,6 +1116,65 @@ struct ApiServer::Impl {
         }
     }
 
+    struct AuthWriteResult {
+        bool durable{true};
+        bool misconfigured{false};
+    };
+
+    // Both the protected HTTP settings form and root CLI serialize on
+    // auth_update_mutex. Once rename succeeds, disk wins even if fsync fails.
+    AuthWriteResult publish_auth(const nlohmann::json& document,
+                                 bool stage_disable = false) {
+        if (auth_publication_in_progress.load(std::memory_order_acquire)) {
+            throw std::runtime_error("previous auth publication incomplete");
+        }
+        ScopedAuthPublicationLatch publication(auth_publication_in_progress);
+        AtomicFileWriteOptions options;
+        options.default_file_mode = 0600;
+        options.file_mode = static_cast<mode_t>(0600);
+        bool committed = false;
+        options.committed_result = &committed;
+#ifdef KEEN_PBR3_TESTING
+        configure_auth_settings_write_fault(options);
+#endif
+        AuthWriteResult result;
+        try {
+            write_file_atomically(web_auth_config_path().string(),
+                                  document.dump() + "\n", options);
+        } catch (const AtomicFileWriteError& error) {
+            if (!committed && !error.committed()) throw;
+            result.durable = false;
+        } catch (...) {
+            if (!committed) throw;
+            result.durable = false;
+        }
+        publication.mark_disk_published();
+        if (!result.durable) {
+            Logger::instance().warn(
+                "auth.json was published but directory sync was not confirmed");
+        }
+#ifdef KEEN_PBR3_TESTING
+        invoke_auth_settings_publication_hook(
+            AuthSettingsPublicationStage::disk_published);
+#endif
+        auto replacement = load_web_auth_config();
+        result.misconfigured = replacement.misconfigured;
+        // Disabling authentication must wait for restart to retire existing
+        // connections. Retire the optional secondary credential immediately.
+        if (stage_disable && !result.misconfigured) {
+            replacement = auth_snapshot();
+            replacement.internal_password_hash.clear();
+        }
+        replace_auth(std::move(replacement));
+#ifdef KEEN_PBR3_TESTING
+        invoke_auth_settings_publication_hook(
+            AuthSettingsPublicationStage::runtime_published);
+#endif
+        revoke_auth_sessions();
+        publication.complete();
+        return result;
+    }
+
     void close_authenticated_streams_locked() noexcept {
         for (auto& handler : auth_revocation_handlers) {
             try {
@@ -1241,7 +1272,7 @@ struct ApiServer::Impl {
         const std::string& username,
         const std::string& password) noexcept {
         try {
-            const auto salt = random_session_token();
+            const auto salt = random_auth_hex();
             std::string derived =
                 salt ? encode_local_password_hash(
                            password, *salt, kLocalPasswordHashIterations)
@@ -1413,17 +1444,39 @@ struct ApiServer::Impl {
             permit->record_forwarded_failure();
         }
         if (!outcome.keenetic.authenticated) {
-            // A retired port or a restarting web service can answer HTTP
-            // without issuing any challenge. No password was checked there;
-            // do not charge that infrastructure failure as a bad login.
-            outcome.status = outcome.keenetic.reachable &&
-                                     outcome.keenetic.endpoint_verified
-                                 ? 401 : 503;
-            outcome.body = nlohmann::json{
-                {"error", outcome.keenetic.error.empty()
-                              ? "invalid credentials"
-                              : outcome.keenetic.error}}
-                               .dump();
+            const auto& router = outcome.keenetic;
+            // Never include the user, request, firmware body, or response headers.
+            Logger::instance().warn(
+                "Keenetic auth failed: stage={} http_status={} ndw4_offered={}",
+                router.endpoint_verified ? "login" : "challenge",
+                router.router_status, router.ndw4_offered);
+            outcome.status = 503;
+            const char* code = "keenetic_auth_unavailable";
+            const char* message = "router authentication is unavailable";
+            if (router.method_unavailable) {
+                code = "keenetic_auth_ndw4_unavailable";
+                message = "router offers NDW4 without NDW2; this service does not support NDW4";
+            } else if (router.router_status == 429) {
+                outcome.status = 429;
+                outcome.retry_after_seconds = router.retry_after_seconds;
+                code = "keenetic_auth_limited";
+                message = "router temporarily limited sign-in";
+            } else if (router.router_status == 403) {
+                outcome.status = 403;
+                code = "keenetic_auth_forbidden";
+                message = "router denied access";
+            } else if (router.endpoint_verified && router.router_status == 401) {
+                outcome.status = 401;
+                code = router.ndw4_offered ? "keenetic_auth_ndw2_rejected"
+                                           : "keenetic_auth_rejected";
+                message = router.ndw4_offered
+                              ? "router rejected NDW2 and also offers unsupported NDW4"
+                              : "router rejected the sign-in request";
+            } else if (router.router_status != 0 && router.router_status < 500) {
+                code = "keenetic_auth_protocol";
+                message = "unexpected router authentication response";
+            }
+            outcome.body = nlohmann::json{{"error", message}, {"code", code}}.dump();
             return outcome;
         }
 
@@ -1440,12 +1493,23 @@ struct ApiServer::Impl {
     CredentialOutcome verify_credentials(
         WebAuthConfig& auth,
         std::uint64_t& auth_generation_snapshot,
-        const std::string& username,
-        const std::string& password,
+        const nlohmann::json& body,
+        std::optional<bool> required_internal,
         AuthLoginRateLimiter::Permit& login_attempt) {
         CredentialOutcome outcome;
-
-        if (auth.uses_router_account()) {
+        // Separate wire shapes prevent a stale client, method switch or
+        // firmware error from forwarding a panel password to the router.
+        const bool internal = body.contains("internal_password");
+        if ((required_internal && internal != *required_internal) ||
+            (internal && (!auth.uses_router_account() ||
+                          auth.internal_password_hash.empty() || body.size() != 1))) {
+            login_attempt.record_failure();
+            return outcome;
+        }
+        const auto username = body.value("username", std::string{});
+        const auto& password = body.at(internal ? "internal_password" : "password")
+                                   .get_ref<const std::string&>();
+        if (!internal && auth.uses_router_account()) {
             if (auth.endpoint_unavailable &&
                 auth.keenetic_endpoint_mode == "auto") {
                 const auto refreshed =
@@ -1463,8 +1527,9 @@ struct ApiServer::Impl {
             }
             outcome = forward_keenetic_credentials(
                 auth.keenetic_endpoint, username, password);
-            if (!outcome.ok && outcome.status != 429 &&
+            if (!outcome.ok && outcome.status == 503 &&
                 !outcome.keenetic.endpoint_verified &&
+                !outcome.keenetic.method_unavailable &&
                 auth.keenetic_endpoint_mode == "auto") {
                 // LAN address or the firmware HTTP port may have changed after
                 // this daemon started. Refresh only on an actual connection
@@ -1483,7 +1548,7 @@ struct ApiServer::Impl {
                 // An unreachable endpoint did not test a credential. Release
                 // that reservation without penalizing the source; invalid or
                 // budget-exhausting attempts remain failures.
-                if (outcome.status == 503) {
+                if (!outcome.keenetic.endpoint_verified && outcome.status == 503) {
                     login_attempt.release();
                 } else {
                     login_attempt.record_failure();
@@ -1513,9 +1578,10 @@ struct ApiServer::Impl {
             // A legacy plaintext value may legitimately begin with the hash
             // marker; treating that marker as a discriminator would lock its
             // owner out before migration could run.
-            const auto verdict = auth.local_password_derived
-                                     ? verify_local_password(
-                                           auth.password, password)
+            const auto& stored =
+                internal ? auth.internal_password_hash : auth.password;
+            const auto verdict = (internal || auth.local_password_derived)
+                                     ? verify_local_password(stored, password)
                                      : constant_time_equal(
                                            auth.password, password)
                                            ? LocalPasswordVerdict::
@@ -1529,7 +1595,7 @@ struct ApiServer::Impl {
                     "again");
             }
             const bool accepted =
-                constant_time_equal(username, auth.username) &&
+                (internal || constant_time_equal(username, auth.username)) &&
                 (verdict == LocalPasswordVerdict::matched ||
                  verdict ==
                      LocalPasswordVerdict::matched_legacy_plaintext);
@@ -1891,9 +1957,11 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
         const bool loopback_request =
             is_loopback_address(req.remote_addr);
         bool authenticated = !auth.enabled && loopback_request;
+        std::optional<bool> internal_session;
         if (auth.enabled) {
             const auto token = cookie_value(req, "keen_pbr_session");
-            authenticated = state->sessions.contains(token);
+            internal_session = state->sessions.internal_login(token);
+            authenticated = internal_session.has_value();
         }
         const bool credential_transport_preflight =
             req.has_param("credential_transport") &&
@@ -1912,6 +1980,10 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
             {"authenticated", authenticated},
             {"trusted_local_connection", local_decision.trusted},
         };
+        if (!auth.internal_password_hash.empty()) {
+            response["internal_login_available"] = true;
+            if (internal_session.value_or(false)) response["internal_session"] = true;
+        }
         if (local_decision.trusted) {
             // String encoding avoids JavaScript integer truncation. The
             // remaining lifetime lets the browser expire the UI capability
@@ -2011,7 +2083,8 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
             return;
         }
         const auto session = cookie_value(req, "keen_pbr_session");
-        if (!state->sessions.contains(session)) {
+        const auto internal_session = state->sessions.internal_login(session);
+        if (!internal_session.has_value()) {
             res.status = 401;
             res.set_content(
                 R"({"error":"authentication required"})", "application/json");
@@ -2031,11 +2104,8 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
         // here would add network work without narrowing the accepted request.
         try {
             const auto body = nlohmann::json::parse(req.body);
-            const auto username = body.value("username", std::string{});
-            const auto password = body.value("password", std::string{});
-
             const auto outcome = state->verify_credentials(
-                auth, auth_generation, username, password, *login_attempt);
+                auth, auth_generation, body, internal_session, *login_attempt);
             if (!outcome.ok) {
                 res.status = outcome.status;
                 if (outcome.retry_after_seconds > 0) {
@@ -2166,11 +2236,8 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
         // limiter and credential verifier; it must not redo router discovery.
         try {
             const auto body = nlohmann::json::parse(req.body);
-            const auto username = body.value("username", std::string{});
-            const auto password = body.value("password", std::string{});
-
             const auto outcome = state->verify_credentials(
-                auth, auth_generation, username, password, *login_attempt);
+                auth, auth_generation, body, std::nullopt, *login_attempt);
             if (!outcome.ok) {
                 res.status = outcome.status;
                 if (outcome.retry_after_seconds > 0) {
@@ -2184,7 +2251,7 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
 #ifdef KEEN_PBR3_TESTING
             invoke_auth_login_verified_hook();
 #endif
-            const auto token = random_session_token();
+            const auto token = random_auth_hex();
             if (!token) {
                 Logger::instance().error(
                     "Cannot obtain secure entropy for a web session");
@@ -2213,7 +2280,9 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
                     return;
                 }
                 session_ttl = state->auth.session_ttl;
-                if (!state->sessions.insert(*token, session_ttl)) {
+                if (!state->sessions.insert(*token, session_ttl,
+                                            AuthSessionRegistry::Clock::now(),
+                                            body.contains("internal_password"))) {
                     res.status = 503;
                     res.set_content(
                         R"({"error":"session limit reached"})",
@@ -2342,6 +2411,9 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
                     current_auth.session_ttl.count());
 
             if (provider == "keenetic") {
+                if (requested_enabled && !current_auth.internal_password_hash.empty()) {
+                    document["internal_password_hash"] = current_auth.internal_password_hash;
+                }
                 const auto endpoint_mode = body.contains(
                                                    "keenetic_endpoint_mode")
                                                ? body.value(
@@ -2471,7 +2543,8 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
                             state->forward_keenetic_credentials(
                                 endpoint->canonical, username, password);
                         if (!credential_outcome.ok) {
-                            if (credential_outcome.status == 503) {
+                            if (!credential_outcome.keenetic.endpoint_verified &&
+                                credential_outcome.status == 503) {
                                 login_attempt->release();
                             } else {
                                 login_attempt->record_failure();
@@ -2525,7 +2598,7 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
                     // classify auth.json as corrupted.
                     document.erase("password_format");
                 } else {
-                    const auto salt = random_session_token();
+                    const auto salt = random_auth_hex();
                     const std::string derived =
                         salt ? encode_local_password_hash(
                                    password,
@@ -2560,104 +2633,27 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
                 }
             }
 
-            ScopedAuthPublicationLatch auth_publication(
-                state->auth_publication_in_progress);
-
-            const std::filesystem::path path = web_auth_config_path();
-            AtomicFileWriteOptions write_options;
-            write_options.default_file_mode = 0600;
-            write_options.file_mode = static_cast<mode_t>(0600);
-            bool auth_settings_committed = false;
-            bool auth_settings_durable = true;
-            write_options.committed_result = &auth_settings_committed;
-#ifdef KEEN_PBR3_TESTING
-            configure_auth_settings_write_fault(write_options);
-#endif
-            try {
-                write_file_atomically(
-                    path.string(),
-                    document.dump() + "\n",
-                    write_options);
-            } catch (const AtomicFileWriteError& error) {
-                if (auth_settings_committed || error.committed()) {
-                    // The file visible to future requests is already the new
-                    // one. Reload it below even though directory fsync failed;
-                    // otherwise authentication on disk and in memory diverge.
-                    // Record that fact before logging: formatting or a log
-                    // sink may throw, and the publication latch must remain
-                    // fail-closed after the rename under every exception.
-                    auth_publication.mark_disk_published();
-                    auth_settings_durable = false;
-                    Logger::instance().warn(
-                        "auth.json was published but directory sync failed: {}",
-                        error.what());
-                } else {
-                    Logger::instance().error(
-                        "Cannot write auth.json atomically: {}",
-                        error.what());
-                    res.status = 500;
-                    res.set_content(
-                        R"({"error":"cannot write auth.json"})",
-                        "application/json");
-                    return;
-                }
-            } catch (const std::exception& error) {
-                if (auth_settings_committed) {
-                    auth_publication.mark_disk_published();
-                    auth_settings_durable = false;
-                    Logger::instance().warn(
-                        "auth.json was published before an unexpected "
-                        "write completion failure: {}",
-                        error.what());
-                } else {
-                    Logger::instance().error(
-                        "Cannot write auth.json atomically: {}",
-                        error.what());
-                    res.status = 500;
-                    res.set_content(
-                        R"({"error":"cannot write auth.json"})",
-                        "application/json");
-                    return;
-                }
-            }
-
-            auth_publication.mark_disk_published();
-#ifdef KEEN_PBR3_TESTING
-            invoke_auth_settings_publication_hook(
-                AuthSettingsPublicationStage::disk_published);
-#endif
-            const auto replacement = load_web_auth_config();
-            if (replacement.misconfigured) {
-                // The file on disk is now authoritative. Never keep an older
-                // disabled/insecure in-memory mode after a failed reload.
-                state->replace_auth(replacement);
-#ifdef KEEN_PBR3_TESTING
-                invoke_auth_settings_publication_hook(
-                    AuthSettingsPublicationStage::runtime_published);
-#endif
-                state->revoke_auth_sessions();
-                auth_publication.complete();
-                res.status = 500;
-                res.set_content(
-                    R"({"error":"auth_misconfigured"})",
-                    "application/json");
-                return;
-            }
             const bool auth_disable_staged =
                 !requested_enabled && current_auth.enabled;
-            if (!auth_disable_staged) {
-                state->replace_auth(replacement);
+            Impl::AuthWriteResult published;
+            try {
+                published = state->publish_auth(document, auth_disable_staged);
+            } catch (const std::exception&) {
+                if (state->auth_publication_in_progress.load(std::memory_order_acquire)) {
+                    throw;
+                }
+                res.status = 500;
+                res.set_content(
+                    R"({"error":"cannot write auth.json"})", "application/json");
+                return;
             }
-#ifdef KEEN_PBR3_TESTING
-            invoke_auth_settings_publication_hook(
-                AuthSettingsPublicationStage::runtime_published);
-#endif
-            // Existing sessions belong to the previous mode. Disabling an
-            // active runtime is deliberately staged until restart: firewall
-            // removal cannot retire an already-established keep-alive/SSE
-            // connection, so this process continues requiring credentials.
-            state->revoke_auth_sessions();
-            auth_publication.complete();
+            if (published.misconfigured) {
+                res.status = 500;
+                res.set_content(
+                    R"({"error":"auth_misconfigured"})", "application/json");
+                return;
+            }
+            const bool auth_settings_durable = published.durable;
             std::optional<RemoteAccessReconcileResult>
                 remote_access_reconcile;
             if (requested_enabled) {
@@ -2971,6 +2967,55 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
 
 ApiServer::~ApiServer() {
     stop();
+}
+
+bool ApiServer::internal_login_enabled() const {
+    return !impl_->auth_snapshot().internal_password_hash.empty();
+}
+
+bool ApiServer::set_internal_login(const std::string& encoded_or_empty) {
+    if (!encoded_or_empty.empty() && !local_password_hash_encoded(encoded_or_empty)) {
+        throw std::invalid_argument("invalid internal password encoding");
+    }
+    // Called on the daemon control loop: never wait on an HTTP worker that
+    // may itself need that loop to finish a settings transaction.
+    std::unique_lock lock(impl_->auth_update_mutex, std::try_to_lock);
+    if (!lock.owns_lock()) throw std::runtime_error("authentication settings busy");
+    const auto active = impl_->auth_snapshot();
+    if (!active.enabled || active.misconfigured || !active.uses_router_account()) {
+        throw std::runtime_error("web-password requires enabled Keenetic login");
+    }
+    const auto path = web_auth_config_path();
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec))) {
+        throw std::runtime_error("cannot read auth.json");
+    }
+    std::ifstream input(path);
+    auto document = nlohmann::json::parse(input, nullptr, false);
+    // In particular, never reactivate an old mode after a staged disable.
+    const auto disk = parse_web_auth_config(document);
+    if (disk.misconfigured || !disk.enabled || !disk.uses_router_account() ||
+        disk.keenetic_endpoint_mode != active.keenetic_endpoint_mode ||
+        (disk.keenetic_endpoint_mode == "manual" &&
+         disk.keenetic_endpoint != active.keenetic_endpoint) ||
+        disk.session_ttl != active.session_ttl ||
+        disk.internal_password_hash != active.internal_password_hash) {
+        throw std::runtime_error("auth.json changed or is invalid; check the service");
+    }
+    if (encoded_or_empty.empty()) {
+        if (!document.erase("internal_password_hash") &&
+            active.internal_password_hash.empty()) return true;
+    } else {
+        document["internal_password_hash"] = encoded_or_empty;
+    }
+    const auto result = impl_->publish_auth(document);
+    if (result.misconfigured ||
+        impl_->auth_snapshot().internal_password_hash != encoded_or_empty) {
+        throw std::runtime_error("cannot activate updated web login");
+    }
+    Logger::instance().info("Internal web login {} by local administrator; sessions revoked",
+                            encoded_or_empty.empty() ? "removed" : "configured");
+    return result.durable;
 }
 
 void ApiServer::get(const std::string& path, RouteHandler handler) {

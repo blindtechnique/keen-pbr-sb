@@ -24,6 +24,7 @@ Options:
 Commands:
   service
   status
+  web-password set|status|remove
   download
   generate-resolver-config <res>
   resolver-config-hash
@@ -64,10 +65,37 @@ IPv4 packet is classified directly there.
 |---|---|
 | `service` | Start the routing service in the foreground. |
 | `status` | Show routing, route table, rule, and firewall verification status, then exit. |
+| `web-password set\|status\|remove` | [Set, check or disable the extra panel password](#separate-web-panel-password). |
 | `download` | Download all URL-backed lists into cache, then exit. |
 | `generate-resolver-config <res>` | Print generated resolver config to stdout. Supported resolvers: `dnsmasq-ipset`, `dnsmasq-nftset`. |
 | `resolver-config-hash` | Print the MD5 hash of the generated domain-to-ipset mapping, then exit. |
 | `test-routing <ip-or-domain>` | Compare expected and actual routing for the given IP or domain. |
+
+## Separate web panel password
+
+When Keenetic is the primary sign-in method, run `keen-pbr web-password set`
+as root in the Entware SSH terminal while the service is running. Enter the
+new panel password twice (at least 12 characters, at most 256 bytes). Input
+is hidden. Do not pass a password on the command line.
+
+Reload the sign-in page and choose **keen-pbr password**. No username is
+needed. Confirm sensitive actions with the same password. Keenetic sign-in
+remains available. Neither the router nor the Entware password changes.
+
+- `keen-pbr web-password status` reports whether the additional login is enabled.
+- `keen-pbr web-password set` creates or rotates the password.
+- `keen-pbr web-password remove` disables the additional login.
+
+Changes close existing panel sessions and take effect without restarting the
+service. Both methods grant panel administrator access and require the same
+protected connection. The extra login is off by default. Only a salted derived
+key is stored in `auth.json`. Disabling authentication or switching to the
+standalone local account removes the additional password.
+
+On Keenetic, the setting lives in `/opt/etc/keen-pbr/auth.json` and survives
+reboots. If you forget it, run `keen-pbr web-password set` again as root.
+If the button is missing, check `keen-pbr web-password status` and reload the
+sign-in page. For terminal help, run `keen-pbr web-password --help`.
 
 ## Signals
 

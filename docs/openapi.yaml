@@ -4881,17 +4881,26 @@ components:
 
     AuthCredentials:
       type: object
-      required: [username, password]
       description: >
-        Sent in the request body only. Never a query parameter and never part
-        of a path, so nothing that records URLs records the credential; no
-        response echoes it back.
+        Send either the primary username and password or the explicitly
+        provisioned internal password alone. No automatic fallback. Step-up
+        must use the method of the current session. Body only; never echoed.
+      oneOf:
+        - required: [username, password]
+          not:
+            required: [internal_password]
+        - required: [internal_password]
+          maxProperties: 1
       properties:
         username:
           type: string
         password:
           type: string
           format: password
+        internal_password:
+          type: string
+          format: password
+          writeOnly: true
 
     AuthStatus:
       type: object
@@ -4902,7 +4911,13 @@ components:
           description: Authentication is required at all.
         provider:
           type: string
-          description: Which verifier decides, e.g. `local` or the router account.
+          description: Primary login method. Also determines the transport policy.
+        internal_login_available:
+          type: boolean
+          description: The local administrator has explicitly enabled the additional panel password.
+        internal_session:
+          type: boolean
+          description: Present and true only for a session using the additional panel password.
         authenticated:
           type: boolean
         trusted_local_connection:

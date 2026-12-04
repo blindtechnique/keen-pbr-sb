@@ -283,6 +283,15 @@ nlohmann::json request_control(const std::string& socket_path,
     validate_request_envelope(request);
     const Deadline request_deadline = deadline_after(connect_timeout_ms);
     auto fd = connect_control_socket(socket_path, request_deadline);
+    if (request.at("operation") == "web-password") {
+        // Never send a password verifier to a non-administrative peer.
+        ucred peer{};
+        socklen_t length = sizeof(peer);
+        if (::getsockopt(fd.get(), SOL_SOCKET, SO_PEERCRED, &peer, &length) != 0 ||
+            length != sizeof(peer) || peer.uid != 0) {
+            throw ControlProtocolError("cannot verify web-password daemon identity");
+        }
+    }
     write_all(fd.get(),
               encode_message(request),
               request_deadline,

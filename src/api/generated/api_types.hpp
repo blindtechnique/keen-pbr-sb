@@ -101,8 +101,9 @@ namespace api {
     };
 
     struct AuthCredentials {
-        std::string password;
-        std::string username;
+        std::optional<std::string> internal_password;
+        std::optional<std::string> password;
+        std::optional<std::string> username;
     };
 
     struct AuthSettingsRequest {
@@ -130,6 +131,8 @@ namespace api {
         bool authenticated = false;
         bool enabled = false;
         std::optional<std::string> error;
+        std::optional<bool> internal_login_available;
+        std::optional<bool> internal_session;
         std::optional<std::string> keenetic_endpoint;
         std::optional<std::string> keenetic_endpoint_mode;
         std::optional<KeeneticEndpointSource> keenetic_endpoint_source;
@@ -4128,12 +4131,14 @@ namespace api {
     }
 
     inline void from_json(const json & j, AuthCredentials& x) {
-        x.password = j.at("password").get<std::string>();
-        x.username = j.at("username").get<std::string>();
+        x.internal_password = get_stack_optional<std::string>(j, "internal_password");
+        x.password = get_stack_optional<std::string>(j, "password");
+        x.username = get_stack_optional<std::string>(j, "username");
     }
 
     inline void to_json(json & j, const AuthCredentials & x) {
         j = json::object();
+        j["internal_password"] = x.internal_password;
         j["password"] = x.password;
         j["username"] = x.username;
     }
@@ -4182,6 +4187,8 @@ namespace api {
         x.authenticated = j.at("authenticated").get<bool>();
         x.enabled = j.at("enabled").get<bool>();
         x.error = get_stack_optional<std::string>(j, "error");
+        x.internal_login_available = get_stack_optional<bool>(j, "internal_login_available");
+        x.internal_session = get_stack_optional<bool>(j, "internal_session");
         x.keenetic_endpoint = get_stack_optional<std::string>(j, "keenetic_endpoint");
         x.keenetic_endpoint_mode = get_stack_optional<std::string>(j, "keenetic_endpoint_mode");
         x.keenetic_endpoint_source = get_stack_optional<KeeneticEndpointSource>(j, "keenetic_endpoint_source");
@@ -4198,6 +4205,8 @@ namespace api {
         j["authenticated"] = x.authenticated;
         j["enabled"] = x.enabled;
         j["error"] = x.error;
+        j["internal_login_available"] = x.internal_login_available;
+        j["internal_session"] = x.internal_session;
         j["keenetic_endpoint"] = x.keenetic_endpoint;
         j["keenetic_endpoint_mode"] = x.keenetic_endpoint_mode;
         j["keenetic_endpoint_source"] = x.keenetic_endpoint_source;

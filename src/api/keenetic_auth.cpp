@@ -2,7 +2,6 @@
 
 #include "../crypto/md5.hpp"
 #include "../crypto/sha256.hpp"
-#include "../log/logger.hpp"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -14,9 +13,61 @@
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <string>
+#include <strings.h>
 
 namespace keen_pbr3 {
 namespace {
+
+// A firmware response may repeat WWW-Authenticate or combine its challenges.
+// Only remember the scheme, never parameters. This is diagnostic information,
+// not evidence of a successful login or a reason to retry the password.
+bool offers_scheme(const httplib::Response& response, std::string_view scheme) {
+    const auto fields = response.headers.equal_range("WWW-Authenticate");
+    for (auto it = fields.first; it != fields.second; ++it) {
+        const std::string_view value = it->second;
+        bool quoted = false;
+        bool start = true;
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            const char c = value[i];
+            if (quoted && c == '\\') {
+                ++i;
+            } else if (c == '"') {
+                quoted = !quoted;
+                start = false;
+            } else if (!quoted && c == ',') {
+                start = true;
+            } else if (start && c != ' ' && c != '\t') {
+                const auto end = i + scheme.size();
+                if (end <= value.size() &&
+                    (end == value.size() || value[end] == ' ' ||
+                     value[end] == '\t' || value[end] == ',') &&
+                    strncasecmp(value.data() + i, scheme.data(), scheme.size()) == 0)
+                    return true;
+                start = false;
+            }
+        }
+    }
+    return false;
+}
+
+enum class Methods { legacy, both, ndw4_only };
+
+Methods advertised_methods(const httplib::Response& response) {
+    if (!offers_scheme(response, "x-ndw4-interactive")) return Methods::legacy;
+    return offers_scheme(response, "x-ndw2-interactive") ? Methods::both
+                                                         : Methods::ndw4_only;
+}
+
+int retry_after_seconds(const httplib::Response& response) {
+    if (response.status != 429) return 0;
+    const auto value = response.get_header_value("Retry-After");
+    int seconds = 0;
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, seconds);
+    return parsed.ec == std::errc{} && parsed.ptr == end &&
+                   seconds > 0 && seconds <= 86400
+               ? seconds : 0;
+}
 
 bool address_belongs_to_local_interface(int family, const void* address) {
     ifaddrs* interfaces = nullptr;
@@ -196,7 +247,8 @@ bool probe_keenetic_auth_challenge(const std::string& endpoint) {
     client.set_keep_alive(false);
     const auto response = client.Get("/auth");
     if (!response || response->status != 401) return false;
-    return !response->get_header_value("X-NDM-Realm").empty() &&
+    return advertised_methods(*response) != Methods::ndw4_only &&
+           !response->get_header_value("X-NDM-Realm").empty() &&
            !response->get_header_value("X-NDM-Challenge").empty();
 }
 
@@ -227,9 +279,19 @@ KeeneticAuthResult verify_keenetic_credentials(const std::string& endpoint,
     if (!challenge_response) {
         result.reachable = false;
         result.error = "router web interface is unreachable";
-        Logger::instance().error(
-            "Keenetic auth: cannot reach {}:{} — {}", target->host, target->port,
-            httplib::to_string(challenge_response.error()));
+        return result;
+    }
+    result.router_status = challenge_response->status;
+    result.retry_after_seconds = retry_after_seconds(*challenge_response);
+    const auto methods = challenge_response->status == 401
+                             ? advertised_methods(*challenge_response)
+                             : Methods::legacy;
+    result.ndw4_offered = methods != Methods::legacy;
+    // Do not submit legacy credentials when the router only advertises NDW4.
+    // Older firmware with no explicit scheme still uses the NDW2 challenge.
+    if (methods == Methods::ndw4_only) {
+        result.method_unavailable = true;
+        result.error = "router requires an unsupported sign-in method";
         return result;
     }
 
@@ -243,7 +305,7 @@ KeeneticAuthResult verify_keenetic_credentials(const std::string& endpoint,
 
     const auto realm = challenge_response->get_header_value("X-NDM-Realm");
     const auto challenge = challenge_response->get_header_value("X-NDM-Challenge");
-    if (realm.empty() || challenge.empty()) {
+    if (challenge_response->status != 401 || realm.empty() || challenge.empty()) {
         result.error = "router did not provide an authentication challenge";
         return result;
     }
@@ -269,6 +331,7 @@ KeeneticAuthResult verify_keenetic_credentials(const std::string& endpoint,
             {"password", answer},
         }.dump();
     auto login_response = client.Post("/auth", headers, body, "application/json");
+    result.router_status = login_response ? login_response->status : 0;
     if (!login_response) {
         result.reachable = false;
         result.error = "router did not answer the authentication request";
@@ -277,7 +340,8 @@ KeeneticAuthResult verify_keenetic_credentials(const std::string& endpoint,
 
     result.authenticated = login_response->status == 200;
     if (!result.authenticated) {
-        result.error = "router rejected the credentials";
+        result.retry_after_seconds = retry_after_seconds(*login_response);
+        result.error = "router did not confirm the sign-in request";
     }
     return result;
 }

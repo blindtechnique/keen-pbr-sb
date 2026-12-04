@@ -1195,6 +1195,19 @@ export const ruTranslation = {
     title: "Вход в keen-pbr-sb",
     description: "Авторизуйтесь, чтобы открыть управление маршрутизацией.",
     otherManagement: "Свободный доступ в интернет",
+    loginMethod: "Способ входа",
+    routerLogin: "Keenetic",
+    primaryLogin: "Вернуться к основному способу входа",
+    internalPassword: "Пароль keen-pbr",
+    invalidInternalPassword: "Неверный пароль keen-pbr.",
+    internalRemoved:
+      "Вход по дополнительному паролю keen-pbr отключён. Вернитесь к основному способу входа.",
+    internalEnabled:
+      "Также включён вход по паролю keen-pbr. В терминале Entware смените его командой keen-pbr web-password set или отключите командой keen-pbr web-password remove.",
+    internalWillRemove:
+      "Если сохранить это изменение, дополнительный пароль keen-pbr будет удалён.",
+    internalHint:
+      "Введите отдельный пароль панели, заданный командой keen-pbr web-password set. Имя пользователя не нужно.",
     username: "Имя пользователя",
     password: "Пароль",
     showPassword: "Показать пароль",
@@ -1205,6 +1218,27 @@ export const ruTranslation = {
     signingIn: "Вход…",
     signOut: "Выйти",
     invalidCredentials: "Неверное имя пользователя или пароль.",
+    routerRejected:
+      "Keenetic отклонил вход через сервис (HTTP 401). Проверьте, удаётся ли войти с этой учётной записью в веб-интерфейс роутера.",
+    routerNdw4Unavailable:
+      "Роутер предлагает NDW4 без NDW2. Эта версия keen-pbr не поддерживает такой вход. Пароль не проверялся.",
+    routerNdw2Rejected:
+      "Keenetic отклонил вход по NDW2 (HTTP 401). Роутер также предлагает NDW4, но эта версия keen-pbr его не поддерживает. Сам по себе этот отказ не означает, что пароль неверный.",
+    routerNotConfirmed:
+      "Keenetic не подтвердил вход через сервис. Это не обязательно ошибка пароля.",
+    routerForbidden:
+      "Keenetic запретил доступ (HTTP 403). Проверьте права учётной записи в веб-интерфейсе роутера.",
+    routerLimited: "Keenetic временно ограничил вход (HTTP 429).",
+    loginLimited: "Слишком много попыток входа. Подождите перед повторной попыткой.",
+    retryInSeconds: "Повторите через {{seconds}} с.",
+    routerUnexpected:
+      "Keenetic ответил не так, как ожидал сервис. Этап проверки и код ответа записаны в журнал keen-pbr.",
+    routerUnavailable:
+      "Сервис не смог проверить учётную запись через Keenetic. Проверьте доступность веб-интерфейса роутера.",
+    settingsChanged: "Настройки входа изменились. Обновите страницу.",
+    sessionLimit: "Достигнут лимит сеансов. Выйдите из панели на другом устройстве или подождите.",
+    busy: "Сервис занят проверкой входа. Повторите попытку чуть позже.",
+    loginFailed: "Не удалось войти (HTTP {{status}}). Подробности — в журнале сервиса.",
     unavailable: "Сервис авторизации недоступен.",
     unavailableTitle: "Не удалось проверить доступ",
     protectedTransportTitle: "Откройте панель локально или по HTTPS",

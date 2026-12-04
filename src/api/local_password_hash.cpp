@@ -5,9 +5,62 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/random.h>
+#include <unistd.h>
 #include <vector>
 
 namespace keen_pbr3 {
+
+std::optional<std::string> random_auth_hex() {
+    std::array<unsigned char, 32> bytes{};
+    std::size_t offset = 0;
+    bool use_urandom = false;
+
+    while (offset < bytes.size()) {
+        const auto received = ::getrandom(
+            bytes.data() + offset, bytes.size() - offset, 0);
+        if (received > 0) {
+            offset += static_cast<std::size_t>(received);
+            continue;
+        }
+        if (received < 0 && errno == EINTR) continue;
+        if (received < 0 && errno == ENOSYS) {
+            use_urandom = true;
+            break;
+        }
+        return std::nullopt;
+    }
+
+    if (use_urandom) {
+        const int descriptor =
+            ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+        if (descriptor < 0) return std::nullopt;
+        offset = 0;
+        while (offset < bytes.size()) {
+            const auto received = ::read(
+                descriptor, bytes.data() + offset,
+                bytes.size() - offset);
+            if (received > 0) {
+                offset += static_cast<std::size_t>(received);
+                continue;
+            }
+            if (received < 0 && errno == EINTR) continue;
+            (void)::close(descriptor);
+            return std::nullopt;
+        }
+        if (::close(descriptor) != 0) return std::nullopt;
+    }
+
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string token(bytes.size() * 2, '0');
+    for (std::size_t index = 0; index < bytes.size(); ++index) {
+        token[index * 2] = hex[bytes[index] >> 4U];
+        token[index * 2 + 1] = hex[bytes[index] & 0x0fU];
+    }
+    return token;
+}
 
 namespace {
 

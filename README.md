@@ -18,6 +18,10 @@
 
 </div>
 
+**[Установить Stable с нуля](#команда-установки)** · [Обновить до Latest](#обновление-и-удаление) · [Внутренний пароль панели](#внутренний-пароль-панели)
+
+[Latest](https://github.com/blindtechnique/keen-pbr-sb/releases/latest) — выпуск для обычной установки и обновления. В [списке выпусков](https://github.com/blindtechnique/keen-pbr-sb/releases) также есть кандидаты Beta и тестовые Alpha. Пока Beta помечена как Pre-release, канал Stable её не предлагает.
+
 ## Что это
 
 keen-pbr-sb помогает настроить доступ к сайтам для домашней сети. Вы выбираете, какие сервисы открывать через VPN, какие — с помощью nfqws2, а какие оставить на обычном подключении. Правила работают на роутере: для устройств, использующих его настройки сети, не нужно отдельно включать VPN на каждом телефоне, телевизоре и компьютере.
@@ -216,6 +220,20 @@ opkg install curl ca-certificates
 
 Если keen-pbr-sb уже установлен, используйте раздел [обновления](#обновление-и-удаление), а не первую установку. Подробные шаги и установка отдельной тестовой версии описаны в [дополнительной инструкции](docs/advanced-use.ru.md#установка).
 
+### Внутренний пароль панели
+
+Если в вашей сборке нет команды `web-password`, проверьте [доступные выпуски](https://github.com/blindtechnique/keen-pbr-sb/releases).
+
+Если выбран вход через Keenetic, можно добавить отдельный пароль администратора панели. Он не меняет пароль роутера или Entware. При работающем сервисе подключитесь по SSH к **Entware** как `root` и выполните:
+
+```sh
+keen-pbr web-password set
+```
+
+Дважды введите новый пароль (от 12 символов). Ввод скрыт. Обновите страницу входа, выберите **Пароль keen-pbr** и введите пароль без имени пользователя. Вход через Keenetic останется доступен.
+
+Пароль переживает перезагрузку. Проверить состояние: `keen-pbr web-password status`. Для смены повторите `set`, для отключения выполните `keen-pbr web-password remove`. Изменение завершает текущие сеансы панели. [Подробная справка CLI](docs/content/docs/cli.ru.md#отдельный-пароль-веб-панели).
+
 ## Быстрый старт
 
 1. **Откройте мастер настройки.** После входа воспользуйтесь предложением на дашборде. Повторно мастер можно открыть кнопкой «Мастер настройки» в разделе «VPN, прокси, группы».
@@ -265,8 +283,10 @@ opkg install curl ca-certificates
   set -eu
   kpbr_tag=$(curl -fLsS --connect-timeout 15 --max-time 60 --retry 2 https://api.github.com/repos/blindtechnique/keen-pbr-sb/releases/latest | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
   printf '%s\n' "$kpbr_tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-[0-9]{14}$' || { echo 'Не удалось определить Stable/Latest; обновление не запущено.'; exit 1; }
-  curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o /tmp/keen-pbr-main-update.sh "https://github.com/blindtechnique/keen-pbr-sb/releases/download/$kpbr_tag/install.sh"
-  TMPDIR=/tmp KEEN_PBR_INSTALL_LANGUAGE=ru KEEN_PBR_UPDATE_RELEASE_TAG="$kpbr_tag" sh /tmp/keen-pbr-main-update.sh --update
+  installer=$(mktemp /tmp/keen-pbr-update.XXXXXX)
+  trap 'rm -f "$installer"' 0
+  curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o "$installer" "https://github.com/blindtechnique/keen-pbr-sb/releases/download/$kpbr_tag/install.sh"
+  TMPDIR=/tmp KEEN_PBR_INSTALL_LANGUAGE=ru KEEN_PBR_UPDATE_RELEASE_TAG="$kpbr_tag" sh "$installer" --update
 )
 ```
 

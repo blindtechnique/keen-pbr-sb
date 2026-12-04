@@ -7,10 +7,11 @@
  */
 
 /**
- * Sent in the request body only. Never a query parameter and never part of a path, so nothing that records URLs records the credential; no response echoes it back.
+ * Send either the primary username and password or the explicitly provisioned internal password alone. No automatic fallback. Step-up must use the method of the current session. Body only; never echoed.
 
  */
-export interface AuthCredentials {
-  username: string;
-  password: string;
-}
+export type AuthCredentials = (unknown & {
+  username?: string;
+  password?: string;
+  internal_password?: string;
+});
