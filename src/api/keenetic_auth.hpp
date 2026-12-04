@@ -57,6 +57,12 @@ struct KeeneticAuthResult {
     // reachable unrelated service on a stale port must still trigger NDMS
     // rediscovery, while a wrong password must not.
     bool endpoint_verified{false};
+    // Only metadata from the last exchange. Never expose firmware response
+    // bodies, challenges, or cookies to callers or logs.
+    int router_status{0};
+    int retry_after_seconds{0};
+    bool ndw4_offered{false};
+    bool method_unavailable{false};
     std::string error;
 };
 

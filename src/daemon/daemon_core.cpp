@@ -1217,6 +1217,9 @@ void Daemon::handle_ipc_control_requests() {
             }
 
             const bool supported =
+#ifdef WITH_API
+                operation == "web-password" ||
+#endif
                 operation == "update-download-plan" ||
                 operation == "status" ||
                 operation == "resolver-config-hash" ||
@@ -1239,6 +1242,30 @@ void Daemon::handle_ipc_control_requests() {
                     "busy",
                     "mutating control operations are unavailable during "
                     "resolver reload");
+#ifdef WITH_API
+            } else if (operation == "web-password") {
+                // The group authorized for list downloads has no authority
+                // over web authentication. Identity comes from SO_PEERCRED.
+                if (!root_peer || !api_server_) {
+                    throw ipc::ControlProtocolError("requires root and a running web API");
+                }
+                const auto action = request.value("action", "");
+                bool durable = true;
+                if (action == "set") {
+                    const auto& hash = request.at("hash").get_ref<const std::string&>();
+                    if (hash.empty()) throw ipc::ControlProtocolError("missing password hash");
+                    durable = api_server_->set_internal_login(hash);
+                } else if (action == "remove") {
+                    durable = api_server_->set_internal_login({});
+                } else if (action != "status") {
+                    throw ipc::ControlProtocolError("expected set, remove or status");
+                }
+                response = {{"protocol_version", ipc::kControlProtocolVersion},
+                            {"request_id", request.at("request_id")},
+                            {"ok", true},
+                            {"result", {{"enabled", api_server_->internal_login_enabled()},
+                                        {"durable", durable}}}};
+#endif
             } else if (operation == "update-download-plan") {
                 // Only an immutable, applied generation is authoritative. No
                 // network I/O or firewall work belongs in this control handler.

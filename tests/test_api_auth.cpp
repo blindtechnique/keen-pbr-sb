@@ -1880,6 +1880,138 @@ TEST_CASE("Keenetic login fails closed when router sends no challenge") {
     CHECK(result.error == "router authentication is not enabled");
 }
 
+TEST_CASE("Keenetic login keeps firmware errors distinct without exposing its response") {
+    int challenge_status = 401, login_status = 401, expected_status = 401;
+    std::string expected_code = "keenetic_auth_rejected";
+    std::string retry_after;
+    std::vector<std::string> schemes;
+    bool no_supported_method = false;
+    SUBCASE("firmware did not confirm login") {}
+    SUBCASE("NDW4 alone does not cause an unsolicited legacy submission") {
+        schemes = {"x-ndw4-interactive"};
+        no_supported_method = true;
+        expected_status = 503;
+        expected_code = "keenetic_auth_ndw4_unavailable";
+    }
+    SUBCASE("5.2 advertises two methods and rejects the service's NDW2 login") {
+        schemes = {"x-ndw2-interactive", "x-ndw4-interactive endpoint=\"/private-fixture\""};
+        expected_code = "keenetic_auth_ndw2_rejected";
+    }
+    SUBCASE("combined challenges are case insensitive") {
+        schemes = {"x-ndw2-interactive, X-NDW4-Interactive"};
+        expected_code = "keenetic_auth_ndw2_rejected";
+    }
+    SUBCASE("a quoted parameter and a longer token are not an NDW4 offer") {
+        schemes = {"Other realm=\"private-fixture, x-ndw4-interactive foo\", x-ndw4-interactive-other"};
+    }
+    SUBCASE("firmware denied access") {
+        login_status = expected_status = 403;
+        expected_code = "keenetic_auth_forbidden";
+    }
+    SUBCASE("firmware temporarily limited login") {
+        schemes = {"x-ndw2-interactive", "x-ndw4-interactive"};
+        login_status = expected_status = 429;
+        expected_code = "keenetic_auth_limited";
+        retry_after = "75";
+    }
+    SUBCASE("invalid delay is never echoed") {
+        login_status = expected_status = 429;
+        expected_code = "keenetic_auth_limited";
+        retry_after = "75-private-fixture";
+    }
+    SUBCASE("firmware service failure is not a bad password") {
+        login_status = expected_status = 503;
+        expected_code = "keenetic_auth_unavailable";
+    }
+    SUBCASE("unexpected login response is not success") {
+        login_status = 302;
+        expected_status = 503;
+        expected_code = "keenetic_auth_protocol";
+    }
+    SUBCASE("challenge rate limit never submits a credential") {
+        challenge_status = expected_status = 429;
+        expected_code = "keenetic_auth_limited";
+        retry_after = "75";
+    }
+    SUBCASE("challenge refusal never submits a credential") {
+        challenge_status = expected_status = 403;
+        expected_code = "keenetic_auth_forbidden";
+    }
+    std::atomic<unsigned> submissions{0};
+    httplib::Server router;
+    const auto respond = [&](httplib::Response& response, int status) {
+        response.status = status;
+        response.set_header("Set-Cookie", "fixture=private-fixture; Path=/");
+        if (!retry_after.empty()) response.set_header("Retry-After", retry_after);
+        response.set_content("private-fixture", "text/plain");
+    };
+    router.Get("/auth", [&](const auto&, auto& response) {
+        respond(response, challenge_status);
+        for (const auto& scheme : schemes)
+            response.set_header("WWW-Authenticate", scheme);
+        response.set_header("X-NDM-Realm", "fixture-realm");
+        response.set_header("X-NDM-Challenge", "private-fixture");
+    });
+    router.Post("/auth", [&](const auto&, auto& response) {
+        ++submissions;
+        respond(response, login_status);
+    });
+    BoundHttpServer running(router);
+    AuthTempDir directory;
+    const auto auth_path = directory.path / "auth.json";
+    write_text(auth_path, nlohmann::json{
+        {"enabled", true}, {"provider", "keenetic"},
+        {"keenetic_endpoint_mode", "manual"},
+        {"keenetic_endpoint", "127.0.0.1:" + std::to_string(running.port())}
+    }.dump());
+    EnvironmentVariableGuard auth_file("KEEN_PBR_AUTH_FILE", auth_path.string());
+    TrustedLocalConnectionEvaluatorGuard local_transport(
+        [](auto, auto, bool) { return true; });
+    const auto config = auth_api_config();
+    ApiServer server(config);
+    server.start();
+    httplib::Client client("127.0.0.1", configured_port(config));
+    const auto response = client.Post(
+        "/api/auth/login", R"({"username":"fixture","password":"private-fixture"})",
+        "application/json");
+    REQUIRE(response != nullptr);
+    CHECK(response->status == expected_status);
+    CHECK(nlohmann::json::parse(response->body).at("code") == expected_code);
+    CHECK(response->body.find("private-fixture") == std::string::npos);
+    CHECK_FALSE(response->has_header("Set-Cookie"));
+    CHECK(response->get_header_value("Retry-After") == (retry_after == "75" ? "75" : ""));
+    CHECK(submissions.load() == (challenge_status == 401 && !no_supported_method ? 1U : 0U));
+}
+
+TEST_CASE("legacy sign-in remains available when the router accepts NDW2") {
+    std::vector<std::string> schemes;
+    SUBCASE("older firmware sends no scheme list") {}
+    SUBCASE("explicit NDW2") { schemes = {"x-ndw2-interactive"}; }
+    SUBCASE("dual firmware still accepts NDW2") {
+        schemes = {"x-ndw4-interactive", "x-ndw2-interactive"};
+    }
+    std::atomic<unsigned> submissions{0};
+    httplib::Server router;
+    router.Get("/auth", [&](const auto&, auto& response) {
+        response.status = 401;
+        for (const auto& scheme : schemes)
+            response.set_header("WWW-Authenticate", scheme);
+        response.set_header("X-NDM-Realm", "fixture-realm");
+        response.set_header("X-NDM-Challenge", "fixture-challenge");
+    });
+    router.Post("/auth", [&](const auto&, auto& response) {
+        ++submissions;
+        response.status = 200;
+    });
+    BoundHttpServer running(router);
+    const auto endpoint = "127.0.0.1:" + std::to_string(running.port());
+    CHECK(probe_keenetic_auth_challenge(endpoint));
+    const auto result = verify_keenetic_credentials(endpoint, "fixture", "fixture");
+    CHECK(result.authenticated);
+    CHECK_FALSE(result.method_unavailable);
+    CHECK(submissions.load() == 1);
+}
+
 TEST_CASE("login failures are rate limited per remote address") {
     AuthTempDir directory;
     const auto auth_path = directory.path / "auth.json";
@@ -2410,6 +2542,225 @@ TEST_CASE("Keenetic credential gates answer and close before a withheld body") {
     CHECK(denied.response.find("Connection: close") != std::string::npos);
     CHECK(denied.peer_closed);
     CHECK(denied.elapsed < std::chrono::milliseconds{1000});
+}
+
+TEST_CASE("internal web password is opt-in, private, session-bound and revocable") {
+    AuthTempDir directory;
+    const auto path = directory.path / "auth.json";
+    std::atomic<unsigned> forwarded{0};
+    httplib::Server router;
+    router.Get("/auth", [](const auto&, auto& response) {
+        response.status = 401;
+        response.set_header("X-NDM-Realm", "Keenetic");
+        response.set_header("X-NDM-Challenge", "fixture-challenge");
+    });
+    router.Post("/auth", [&](const auto&, auto& response) {
+        ++forwarded;
+        response.status = 200;
+    });
+    BoundHttpServer running(router);
+    const auto endpoint = "127.0.0.1:" + std::to_string(running.port());
+    write_text(path, nlohmann::json{
+        {"enabled", true}, {"provider", "keenetic"}, {"owner_note", "preserve"},
+        {"keenetic_endpoint_mode", "manual"}, {"keenetic_endpoint", endpoint}
+    }.dump());
+    EnvironmentVariableGuard file("KEEN_PBR_AUTH_FILE", path.string());
+    std::atomic<bool> trusted{true};
+    TrustedLocalConnectionEvaluatorGuard transport(
+        [&](auto, auto, bool) { return trusted.load(); });
+    const auto config = auth_api_config();
+    const auto hash = encode_local_password_hash(
+        "fixture-panel-password", std::string(32, 'a'), 1000U);
+    const auto next = encode_local_password_hash(
+        "fixture-replacement", std::string(32, 'b'), 1000U);
+    REQUIRE_FALSE(hash.empty());
+    REQUIRE_FALSE(next.empty());
+    const std::string internal = R"({"internal_password":"fixture-panel-password"})";
+    const std::string primary = R"({"username":"admin","password":"fixture-router"})";
+    const auto type = "application/json";
+    {
+        ApiServer server(config);
+        server.start();
+        httplib::Client client("127.0.0.1", configured_port(config));
+        CHECK_FALSE(get_auth_status(client).contains("internal_login_available"));
+        CHECK_THROWS(server.set_internal_login("not-a-derived-key"));
+        const auto absent = client.Post("/api/auth/login", internal, type);
+        REQUIRE(absent != nullptr);
+        CHECK(absent->status == 401);
+        REQUIRE(server.set_internal_login(hash));
+        struct stat st{};
+        REQUIRE(::stat(path.c_str(), &st) == 0);
+        CHECK((st.st_mode & 0777) == 0600);
+        const auto disk = nlohmann::json::parse(std::ifstream(path));
+        CHECK(disk.at("provider") == "keenetic");
+        CHECK(disk.at("owner_note") == "preserve");
+        CHECK(disk.at("keenetic_endpoint") == endpoint);
+        CHECK(disk.at("internal_password_hash") == hash);
+        CHECK(disk.dump().find("fixture-panel-password") == std::string::npos);
+        const auto status = get_auth_status(client);
+        CHECK(status.at("internal_login_available") == true);
+        CHECK_FALSE(status.contains("internal_session"));
+        CHECK(status.dump().find(hash) == std::string::npos);
+        const auto login = client.Post("/api/auth/login", internal, type);
+        REQUIRE(login != nullptr);
+        REQUIRE(login->status == 200);
+        const httplib::Headers headers{{"Cookie", session_cookie(*login)}};
+        const auto logged = client.Get("/api/auth/status", headers);
+        REQUIRE(logged != nullptr);
+        CHECK(nlohmann::json::parse(logged->body).at("internal_session") == true);
+        const auto mismatch = client.Post("/api/auth/step-up", headers, primary, type);
+        REQUIRE(mismatch != nullptr);
+        CHECK(mismatch->status == 401);
+        const auto grant = client.Post("/api/auth/step-up", headers, internal, type);
+        REQUIRE(grant != nullptr);
+        CHECK(grant->status == 200);
+        const auto mixed = client.Post("/api/auth/login",
+            R"({"username":"admin","password":"fixture","internal_password":"fixture-panel-password"})", type);
+        REQUIRE(mixed != nullptr);
+        CHECK(mixed->status == 401);
+        CHECK(forwarded == 0U);
+        const auto normal = client.Post("/api/auth/login", primary, type);
+        REQUIRE(normal != nullptr);
+        REQUIRE(normal->status == 200);
+        const httplib::Headers normal_headers{{"Cookie", session_cookie(*normal)}};
+        const auto wrong = client.Post("/api/auth/step-up", normal_headers, internal, type);
+        REQUIRE(wrong != nullptr);
+        CHECK(wrong->status == 401);
+        CHECK(forwarded == 1U);
+        REQUIRE(server.set_internal_login(next));
+        const auto revoked = client.Get("/api/auth/status", headers);
+        REQUIRE(revoked != nullptr);
+        CHECK(nlohmann::json::parse(revoked->body).at("authenticated") == false);
+        const auto obsolete = client.Post("/api/auth/login", internal, type);
+        REQUIRE(obsolete != nullptr);
+        CHECK(obsolete->status == 401);
+        CHECK(forwarded == 1U);
+    }
+    {
+        ApiServer server(config);
+        server.start();
+        httplib::Client client("127.0.0.1", configured_port(config));
+        const auto body = R"({"internal_password":"fixture-replacement"})";
+        trusted = false;
+        const auto refused = client.Post("/api/auth/login", body, type);
+        REQUIRE(refused != nullptr);
+        CHECK(refused->status == 403);
+        trusted = true;
+        const auto login = client.Post("/api/auth/login", body, type);
+        REQUIRE(login != nullptr);
+        REQUIRE(login->status == 200);
+        const httplib::Headers headers{{"Cookie", session_cookie(*login)}};
+        REQUIRE(server.set_internal_login({}));
+        const auto status = client.Get("/api/auth/status", headers);
+        REQUIRE(status != nullptr);
+        const auto parsed = nlohmann::json::parse(status->body);
+        CHECK_FALSE(parsed.contains("internal_login_available"));
+        CHECK(parsed.at("authenticated") == false);
+        CHECK_FALSE(nlohmann::json::parse(std::ifstream(path)).contains("internal_password_hash"));
+        const auto removed = client.Post("/api/auth/login", body, type);
+        REQUIRE(removed != nullptr);
+        CHECK(removed->status == 401);
+        CHECK(forwarded == 1U);
+    }
+}
+
+TEST_CASE("panel settings preserve only the CLI-provisioned secondary verifier") {
+    AuthTempDir directory;
+    const auto path = directory.path / "auth.json";
+    const auto remote_path = directory.path / "remote-access.json";
+    write_text(remote_path, R"({"enabled":false,"port":12121})");
+    EnvironmentVariableGuard remote_file(
+        "KEEN_PBR_TEST_REMOTE_SETTINGS_FILE", remote_path.string());
+    VerifiedClosedRemoteAccessGuard remote_access_closed;
+    httplib::Server router;
+    router.Get("/auth", [](const auto&, auto& response) {
+        response.status = 401;
+        response.set_header("X-NDM-Realm", "Keenetic");
+        response.set_header("X-NDM-Challenge", "fixture-challenge");
+    });
+    BoundHttpServer running(router);
+    const auto endpoint = "127.0.0.1:" + std::to_string(running.port());
+    nlohmann::json settings{{"enabled", true}, {"provider", "keenetic"},
+                            {"keenetic_endpoint_mode", "manual"},
+                            {"keenetic_endpoint", endpoint}};
+    write_text(path, settings.dump());
+    EnvironmentVariableGuard file("KEEN_PBR_AUTH_FILE", path.string());
+    TrustedLocalConnectionEvaluatorGuard transport(
+        [](auto, auto, bool) { return true; });
+    const auto config = auth_api_config();
+    ApiServer server(config);
+    server.start();
+    httplib::Client client("127.0.0.1", configured_port(config));
+    const auto hash = encode_local_password_hash(
+        "fixture-panel-password", std::string(32, 'a'), 1000U);
+    REQUIRE(server.set_internal_login(hash));
+    const auto confirm = [&]() -> httplib::Headers {
+        const auto body = R"({"internal_password":"fixture-panel-password"})";
+        const auto login = client.Post("/api/auth/login", body, "application/json");
+        REQUIRE(login != nullptr);
+        REQUIRE(login->status == 200);
+        const httplib::Headers headers{{"Cookie", session_cookie(*login)}};
+        const auto grant = client.Post("/api/auth/step-up", headers, body, "application/json");
+        REQUIRE(grant != nullptr);
+        REQUIRE(grant->status == 200);
+        return headers;
+    };
+    settings["internal_password_hash"] = "ignored-web-field";
+    const auto save = client.Post("/api/auth/settings", confirm(), settings.dump(), "application/json");
+    REQUIRE(save != nullptr);
+    REQUIRE(save->status == 200);
+    CHECK(save->body.find(hash) == std::string::npos);
+    CHECK(nlohmann::json::parse(std::ifstream(path)).at("internal_password_hash") == hash);
+    const auto change = client.Post("/api/auth/settings", confirm(),
+        R"({"enabled":true,"provider":"local","username":"admin","password":"standalone-fixture"})",
+        "application/json");
+    REQUIRE(change != nullptr);
+    REQUIRE(change->status == 200);
+    CHECK_FALSE(server.internal_login_enabled());
+    CHECK_FALSE(nlohmann::json::parse(std::ifstream(path)).contains("internal_password_hash"));
+}
+
+TEST_CASE("unavailable router does not disable an explicitly configured internal login") {
+    AuthTempDir directory;
+    const auto path = directory.path / "auth.json";
+    NdmsWebDiscoveryFixture ndms(8080);
+    ndms.interfaces_available = false;
+    write_text(path, R"({"enabled":true,"provider":"keenetic","internal_password_hash":"damaged"})");
+    EnvironmentVariableGuard file("KEEN_PBR_AUTH_FILE", path.string());
+    TrustedLocalConnectionEvaluatorGuard transport(
+        [](auto, auto, bool) { return true; });
+    const auto config = auth_api_config();
+    ApiServer server(config);
+    server.start();
+    httplib::Client client("127.0.0.1", configured_port(config));
+    CHECK_FALSE(server.internal_login_enabled());
+    const auto hash = encode_local_password_hash(
+        "fixture-panel-password", std::string(32, 'a'), 1000U);
+    {
+        EnvironmentVariableGuard fault("KEEN_PBR_TEST_AUTH_WRITE_FAULT", "write");
+        CHECK_THROWS(server.set_internal_login(hash));
+        CHECK_FALSE(server.internal_login_enabled());
+    }
+    REQUIRE(server.set_internal_login(hash));
+    const auto status = get_auth_status(client);
+    CHECK(status.at("error") == "auth_endpoint_unavailable");
+    CHECK(status.at("internal_login_available") == true);
+    const auto login = client.Post("/api/auth/login",
+        R"({"internal_password":"fixture-panel-password"})", "application/json");
+    REQUIRE(login != nullptr);
+    CHECK(login->status == 200);
+}
+
+TEST_CASE("internal provisioning does not replace a standalone local account") {
+    AuthTempDir directory;
+    const auto path = directory.path / "auth.json";
+    write_text(path, R"({"enabled":true,"provider":"local","username":"admin","password":"fixture"})");
+    EnvironmentVariableGuard file("KEEN_PBR_AUTH_FILE", path.string());
+    ApiServer server(auth_api_config());
+    const auto hash = encode_local_password_hash("fixture", std::string(32, 'c'), 1000U);
+    CHECK_THROWS(server.set_internal_login(hash));
+    CHECK_FALSE(server.internal_login_enabled());
+    CHECK_FALSE(nlohmann::json::parse(std::ifstream(path)).contains("internal_password_hash"));
 }
 
 TEST_CASE("Keenetic login and step-up use trusted local HTTP transport") {

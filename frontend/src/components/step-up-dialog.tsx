@@ -22,6 +22,7 @@ import {
   setProtectedTransportUnavailableHandler,
   setStepUpPrompt,
   stepUpAuthorityKey,
+  webCredentials,
   type StepUpCredentials,
 } from "@/lib/step-up"
 
@@ -41,6 +42,7 @@ type PendingPrompt = {
 export function StepUpDialog() {
   const { t } = useTranslation()
   const authStatus = useTrustedAuthStatus()
+  const internal = authStatus?.internalSession === true
   const authorityKey = stepUpAuthorityKey(authStatus)
   const revokeTrustedLocalConnection = useRevokeTrustedLocalConnection()
   const [pending, setPending] = useState<PendingPrompt | null>(null)
@@ -122,18 +124,28 @@ export function StepUpDialog() {
         return
       }
       setSubmitting(true)
-      if (
-        authStatus?.provider === "keenetic" &&
-        !(await refreshCredentialTransportStatus())
-      ) {
-        revokeTrustedLocalConnection()
-        settle(null)
-        return
+      if (authStatus?.provider === "keenetic") {
+        const fresh = await refreshCredentialTransportStatus(
+          fetch,
+          Date.now,
+          undefined,
+          internal
+        )
+        if (
+          !fresh?.authenticated ||
+          fresh.provider !== "keenetic" ||
+          (fresh.internalSession === true) !== internal
+        ) {
+          revokeTrustedLocalConnection()
+          settle(null)
+          return
+        }
       }
-      settle({ username, password })
+      settle(webCredentials(internal, username, password))
     },
     [
       authStatus?.provider,
+      internal,
       password,
       revokeTrustedLocalConnection,
       settle,
@@ -163,20 +175,28 @@ export function StepUpDialog() {
           </DialogHeader>
 
           <div className="grid gap-4 py-4">
+            {!internal && (
+              <div className="grid gap-2">
+                <Label htmlFor="step-up-username">{t("auth.username")}</Label>
+                <Input
+                  autoComplete="username"
+                  id="step-up-username"
+                  onChange={(event) => setUsername(event.target.value)}
+                  required
+                  value={username}
+                />
+              </div>
+            )}
             <div className="grid gap-2">
-              <Label htmlFor="step-up-username">{t("auth.username")}</Label>
+              <Label htmlFor="step-up-password">
+                {t(internal ? "auth.internalPassword" : "auth.password")}
+              </Label>
               <Input
-                autoComplete="username"
-                id="step-up-username"
-                onChange={(event) => setUsername(event.target.value)}
-                required
-                value={username}
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="step-up-password">{t("auth.password")}</Label>
-              <Input
-                autoComplete="current-password"
+                autoComplete={
+                  internal
+                    ? "section-kpbr current-password"
+                    : "current-password"
+                }
                 autoFocus
                 id="step-up-password"
                 onChange={(event) => setPassword(event.target.value)}

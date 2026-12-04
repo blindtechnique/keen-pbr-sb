@@ -13,6 +13,7 @@ export function stepUpAuthorityKey(
     status!.enabled,
     status!.authenticated,
     status!.provider,
+    status!.internalSession === true,
     status!.trustedLocalConnectionGeneration,
   ])
 }
@@ -26,9 +27,16 @@ export class StepUpNotAdmittedError extends Error {
   }
 }
 
-export type StepUpCredentials = {
-  username: string
+export type StepUpCredentials =
+  | { username: string; password: string }
+  | { internal_password: string }
+
+export function webCredentials(
+  internal: boolean,
+  username: string,
   password: string
+): StepUpCredentials {
+  return internal ? { internal_password: password } : { username, password }
 }
 
 // Returns credentials, or null when the user dismisses the prompt.

@@ -12,6 +12,87 @@ import {
 } from "../src/lib/auth-status"
 import { enTranslation } from "../src/i18n/en"
 import { ruTranslation } from "../src/i18n/ru"
+import { stepUpAuthorityKey, webCredentials } from "../src/lib/step-up"
+
+describe("optional internal panel login", () => {
+  const wire = {
+    enabled: true,
+    authenticated: false,
+    provider: "keenetic",
+    trusted_local_connection: true,
+    trusted_local_connection_generation: "12",
+    trusted_local_connection_valid_for_seconds: 5,
+    internal_login_available: true,
+  }
+
+  test("only an explicit server capability enables the additional form", () => {
+    for (const change of [
+      { internal_login_available: undefined },
+      { internal_login_available: "true" },
+      { provider: "local" },
+      { enabled: false },
+    ]) {
+      const status = parseAuthStatus({ ...wire, ...change }, 1000)
+      expect(authCredentialsMayBeCollected(status, 1100, true, true)).toBe(
+        false
+      )
+    }
+    expect(webCredentials(true, "unused", "panel")).toEqual({
+      internal_password: "panel",
+    })
+    expect(webCredentials(false, "admin", "router")).toEqual({
+      username: "admin",
+      password: "router",
+    })
+  })
+
+  test("a router outage does not remove the local option or relax transport checks", async () => {
+    const unavailable = { ...wire, error: "auth_endpoint_unavailable" }
+    const status = parseAuthStatus(unavailable, 1000)
+    expect(authCredentialsMayBeCollected(status, 1100, false)).toBe(false)
+    expect(authCredentialsMayBeCollected(status, 1100, false, true)).toBe(true)
+    expect(authCredentialsMayBeCollected(status, 6000, false, true)).toBe(false)
+    const broken = parseAuthStatus(
+      { ...wire, error: "auth_misconfigured" },
+      1000
+    )
+    expect(authCredentialsMayBeCollected(broken, 1100, true, true)).toBe(false)
+    const fresh = async () => Response.json(unavailable)
+    expect(
+      await refreshCredentialTransportStatus(
+        fresh as typeof fetch,
+        () => 1000,
+        false,
+        true
+      )
+    ).not.toBeNull()
+    expect(
+      await refreshCredentialTransportStatus(
+        fresh as typeof fetch,
+        () => 1000,
+        false,
+        false
+      )
+    ).toBeNull()
+  })
+
+  test("step-up follows the authenticated session, not the primary provider", () => {
+    const primary = parseAuthStatus({ ...wire, authenticated: true }, 1000)
+    const internal = parseAuthStatus(
+      { ...wire, authenticated: true, internal_session: true },
+      1000
+    )
+    expect(internal?.provider).toBe("keenetic")
+    expect(internal?.internalSession).toBe(true)
+    expect(stepUpAuthorityKey(internal, 1100, false)).not.toBe(
+      stepUpAuthorityKey(primary, 1100, false)
+    )
+    expect(
+      parseAuthStatus({ ...wire, internal_session: true }, 1000)
+        ?.internalSession
+    ).toBeUndefined()
+  })
+})
 
 describe("authentication status contract", () => {
   test("refreshes a trusted LAN proof before it can visibly expire", () => {

@@ -21,6 +21,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Input } from "@/components/ui/input"
+import { describeLoginError, type LoginError } from "@/lib/auth-login-error"
+import { webCredentials } from "@/lib/step-up"
 import {
   authCredentialsMayBeCollected,
   authStatusRefreshDelayMs,
@@ -192,9 +194,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const { language, setLanguage } = useLanguage()
   const [status, setStatus] = useState<AuthStatus | null>(null)
   const [username, setUsername] = useState("admin")
+  const [internal, setInternal] = useState(false)
   const [password, setPassword] = useState("")
   const [pending, setPending] = useState(false)
-  const [error, setError] = useState("")
+  const [error, setError] = useState<LoginError | null>(null)
   const [showCredentialsHelp, setShowCredentialsHelp] = useState(false)
   const [statusUnavailable, setStatusUnavailable] = useState(false)
   const hasTrustedStatus = useRef(false)
@@ -279,35 +282,58 @@ export function AuthGate({ children }: { children: ReactNode }) {
     status?.trustedLocalConnectionValidUntilMs,
   ])
 
+  const canEnterPassword = authCredentialsMayBeCollected(
+    status,
+    undefined,
+    undefined,
+    internal
+  )
   useEffect(() => {
-    if (!authCredentialsMayBeCollected(status)) {
+    if (!canEnterPassword || status?.authenticated) {
       setPassword("")
     }
-  }, [status])
+  }, [canEnterPassword, status?.authenticated])
+
+  const chooseMethod = (next: boolean) => {
+    if (pending || next === internal) return
+    setPassword("")
+    setError(null)
+    setShowCredentialsHelp(false)
+    setInternal(next)
+  }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (!authCredentialsMayBeCollected(status)) {
+    if (pending) return
+    if (
+      !authCredentialsMayBeCollected(status, undefined, undefined, internal)
+    ) {
       setPassword("")
-      setError(t("auth.unavailable"))
+      setError({ message: t("auth.unavailable") })
       return
     }
-    if (status?.provider === "keenetic") {
-      const freshStatus = await refreshCredentialTransportStatus()
-      if (!freshStatus) {
-        revokeTrustedLocalConnection()
-        setError(t("auth.protectedTransportRequired"))
-        return
-      }
-      setStatus(freshStatus)
-    }
     setPending(true)
-    setError("")
+    setError(null)
     try {
+      if (status?.provider === "keenetic") {
+        const freshStatus = await refreshCredentialTransportStatus(
+          fetch,
+          Date.now,
+          undefined,
+          internal
+        )
+        if (freshStatus?.provider !== "keenetic") {
+          revokeTrustedLocalConnection()
+          setError({ message: t("auth.protectedTransportRequired") })
+          await refresh()
+          return
+        }
+        setStatus(freshStatus)
+      }
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify(webCredentials(internal, username, password)),
       })
       if (!response.ok) {
         const body = await response.json().catch(() => null)
@@ -320,29 +346,30 @@ export function AuthGate({ children }: { children: ReactNode }) {
           body.error === "protected_secret_transport_unavailable"
         if (protectedTransportUnavailable) {
           revokeTrustedLocalConnection()
-          setError(t("auth.protectedTransportRequired"))
+          setError({ message: t("auth.protectedTransportRequired") })
           setShowCredentialsHelp(false)
           return
         }
-        const endpointUnavailable =
-          response.status === 503 &&
-          body &&
-          typeof body === "object" &&
-          "error" in body &&
-          body.error === "auth_endpoint_unavailable"
-        setError(
-          endpointUnavailable
-            ? t("auth.unavailable")
-            : t("auth.invalidCredentials")
+        const failure = describeLoginError(
+          t,
+          internal ? "local" : (status?.provider ?? null),
+          response.status,
+          body,
+          response.headers.get("Retry-After")
         )
-        setShowCredentialsHelp(!endpointUnavailable)
+        setError(
+          internal && failure.invalidFields
+            ? { ...failure, message: t("auth.invalidInternalPassword") }
+            : failure
+        )
+        setShowCredentialsHelp(Boolean(failure.invalidFields))
         return
       }
       setPassword("")
       await refresh()
     } catch {
       setPassword("")
-      setError(t("auth.unavailable"))
+      setError({ message: t("auth.unavailable") })
     } finally {
       setPending(false)
     }
@@ -417,7 +444,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     )
   }
 
-  if (!authCredentialsMayBeCollected(status)) {
+  if (!canEnterPassword) {
+    const methodRemoved = internal && !status.internalLoginAvailable
+    const unavailable = methodRemoved || status.error || status.provider === null
     return (
       <AuthPage>
         <section
@@ -428,15 +457,31 @@ export function AuthGate({ children }: { children: ReactNode }) {
             className="text-2xl font-semibold text-foreground sm:text-3xl"
             id="auth-protected-transport-title"
           >
-            {status.error || status.provider === null
+            {unavailable
               ? t("auth.unavailableTitle")
               : t("auth.protectedTransportTitle")}
           </h1>
           <p className="mt-3 text-base text-muted-foreground">
-            {status.error || status.provider === null
-              ? t("auth.unavailable")
-              : t("auth.protectedTransportRequired")}
+            {methodRemoved
+              ? t("auth.internalRemoved")
+              : unavailable
+                ? t("auth.unavailable")
+                : t("auth.protectedTransportRequired")}
           </p>
+          {internal ? (
+            <Button type="button" onClick={() => chooseMethod(false)}>
+              {t("auth.primaryLogin")}
+            </Button>
+          ) : authCredentialsMayBeCollected(
+              status,
+              undefined,
+              undefined,
+              true
+            ) ? (
+            <Button type="button" onClick={() => chooseMethod(true)}>
+              {t("auth.internalPassword")}
+            </Button>
+          ) : null}
           <Button
             className="mt-7 h-14 w-full text-base shadow-none hover:shadow-none active:translate-y-0"
             onClick={() => void refresh()}
@@ -459,26 +504,52 @@ export function AuthGate({ children }: { children: ReactNode }) {
         <h1 className="mx-auto mb-7 max-w-[250px] text-center text-[28px] leading-9 font-semibold text-foreground">
           {t("auth.title")}
         </h1>
+        {status.internalLoginAvailable && (
+          <div
+            className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
+            role="group"
+            aria-label={t("auth.loginMethod")}
+          >
+            {[false, true].map((choice) => (
+              <Button
+                key={String(choice)}
+                type="button"
+                disabled={pending}
+                aria-pressed={internal === choice}
+                variant={internal === choice ? "default" : "ghost"}
+                className="h-auto min-h-11 min-w-0 px-2 whitespace-normal"
+                onClick={() => chooseMethod(choice)}
+              >
+                {t(choice ? "auth.internalPassword" : "auth.routerLogin")}
+              </Button>
+            ))}
+          </div>
+        )}
+        {!internal && (
+          <AuthInput
+            autoComplete="username"
+            error={error?.invalidFields}
+            id="auth-username"
+            label={t("auth.username")}
+            onChange={(value) => {
+              setUsername(value)
+              setError(null)
+            }}
+            required
+            value={username}
+          />
+        )}
         <AuthInput
-          autoComplete="username"
-          error={Boolean(error)}
-          id="auth-username"
-          label={t("auth.username")}
-          onChange={(value) => {
-            setUsername(value)
-            setError("")
-          }}
-          required
-          value={username}
-        />
-        <AuthInput
-          autoComplete="current-password"
-          error={Boolean(error)}
-          id="auth-password"
-          label={t("auth.password")}
+          key={internal ? "internal" : "primary"}
+          autoComplete={
+            internal ? "section-kpbr current-password" : "current-password"
+          }
+          error={error?.invalidFields}
+          id={internal ? "auth-internal-password" : "auth-password"}
+          label={t(internal ? "auth.internalPassword" : "auth.password")}
           onChange={(value) => {
             setPassword(value)
-            setError("")
+            setError(null)
           }}
           required
           type="password"
@@ -490,7 +561,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             className="-mt-2 px-1 text-sm leading-5 text-destructive"
             role="alert"
           >
-            {error}
+            {error.message}
           </p>
         ) : null}
         <Button
@@ -552,7 +623,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
         </div>
         {showCredentialsHelp ? (
           <p className="px-1 pt-1 text-sm leading-6 text-muted-foreground">
-            {t("auth.credentialsHint")}
+            {t(internal ? "auth.internalHint" : "auth.credentialsHint")}
           </p>
         ) : null}
       </form>

@@ -103,6 +103,11 @@ public:
     explicit ApiServer(const ApiConfig& config);
     ~ApiServer();
 
+    // Only the root-authorized Unix control channel can provision this
+    // secondary verifier. No HTTP settings field accepts it.
+    bool internal_login_enabled() const;
+    bool set_internal_login(const std::string& encoded_or_empty);
+
     // Non-copyable, non-movable
     ApiServer(const ApiServer&) = delete;
     ApiServer& operator=(const ApiServer&) = delete;

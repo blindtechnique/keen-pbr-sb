@@ -1,9 +1,13 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace keen_pbr3 {
+
+// Independent 32-byte OS randomness for session tokens and password salts.
+std::optional<std::string> random_auth_hex();
 
 // Stores the local WebUI password as a derived key instead of as itself.
 //

@@ -365,7 +365,7 @@ void IpcControlService::run_acceptor() noexcept {
                         SOL_SOCKET,
                         SO_PEERCRED,
                         &peer,
-                        &peer_length) != 0) {
+                        &peer_length) != 0 || peer_length != sizeof(peer)) {
                     throw ControlProtocolError(
                         "unable to verify control peer");
                 }

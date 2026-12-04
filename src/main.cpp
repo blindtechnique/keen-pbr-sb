@@ -26,6 +26,7 @@
 #include "log/file_sink.hpp"
 #ifdef WITH_API
 #include "api/handler_logs.hpp"
+#include "cmd/web_password.hpp"
 #endif
 #include "config/config.hpp"
 #include "daemon/daemon.hpp"
@@ -124,6 +125,9 @@ struct CliOptions {
     bool download_reload{false};
     bool resolver_config_hash{false};
     bool run_status{false};
+#ifdef WITH_API
+    std::string web_password_action;
+#endif
     bool run_scan_tunnel_candidates{false};
     std::string scan_tunnel_outbound;
     bool run_test_routing{false};
@@ -146,6 +150,9 @@ struct CliOptions {
     // is the declaration that has to be updated, and this is where a new one
     // gets added.
     bool any_command_selected() const {
+#ifdef WITH_API
+        if (!web_password_action.empty()) return true;
+#endif
         return download_lists || generate_resolver_config ||
                resolver_config_hash || run_service || run_status ||
                run_test_routing || run_scan_tunnel_candidates ||
@@ -172,6 +179,10 @@ void print_usage(const char* argv0) {
               << "  fetch-update <https-url> <file>    Download an update through the selected VPN/group\n"
               << "  service                            Start the routing service (foreground)\n"
               << "  status                             Show routing/firewall status and exit\n"
+#ifdef WITH_API
+              << "  web-password set|status|remove      Separate panel password alongside Keenetic login\n"
+              << "                                     Run web-password --help for setup and recovery\n"
+#endif
               << "  download                           Download all configured lists to cache and exit\n"
               << "    --reload                         Apply changed lists through the running daemon\n"
               << "  generate-resolver-config <res>     Print generated resolver config to stdout and exit\n"
@@ -242,6 +253,21 @@ CliOptions parse_args(int argc, char* argv[]) {
             opts.run_service = true;
         } else if (std::strcmp(argv[i], "status") == 0) {
             opts.run_status = true;
+#ifdef WITH_API
+        } else if (std::strcmp(argv[i], "web-password") == 0) {
+            if (i == 1 && argc == 3 &&
+                (std::strcmp(argv[2], "--help") == 0 || std::strcmp(argv[2], "-h") == 0)) {
+                opts.web_password_action = "help";
+                return opts;
+            }
+            if (i != 1 || argc != 3 ||
+                (std::strcmp(argv[2], "set") != 0 &&
+                 std::strcmp(argv[2], "remove") != 0 &&
+                 std::strcmp(argv[2], "status") != 0)) {
+                throw std::invalid_argument("usage: keen-pbr web-password set|remove|status");
+            }
+            opts.web_password_action = argv[++i];
+#endif
         } else if (std::strcmp(argv[i], "generate-resolver-config") == 0) {
             if (i + 1 >= argc) {
                 std::cerr << "Error: generate-resolver-config requires a resolver argument\n";
@@ -361,6 +387,25 @@ int main(int argc, char* argv[]) {
             return 0;
         }
 
+#ifdef WITH_API
+        if (opts.web_password_action == "help") {
+            std::cout
+                << "Usage: keen-pbr web-password set|status|remove\n"
+                << "Run as root with the service running and Keenetic sign-in enabled.\n"
+                << "  set     Create or replace the panel password. Enter it twice at the\n"
+                << "          hidden prompt (at least 12 characters, at most 256 bytes).\n"
+                << "  status  Check whether the extra sign-in method is enabled.\n"
+                << "  remove  Disable the extra sign-in method.\n"
+                << "Reload the login page, choose keen-pbr password and enter it without\n"
+                << "a username. It grants panel admin access and survives restarts.\n"
+                << "Changing it signs users out. Router and Entware passwords stay unchanged.\n";
+            return 0;
+        }
+        if (!opts.web_password_action.empty()) {
+            return keen_pbr3::run_web_password_command(
+                KEEN_PBR_CONTROL_SOCKET, opts.web_password_action);
+        }
+#endif
         if (opts.fetch_update) {
             keen_pbr3::CurlRuntime curl_runtime;
             if (opts.run_service || opts.run_status || opts.download_lists ||

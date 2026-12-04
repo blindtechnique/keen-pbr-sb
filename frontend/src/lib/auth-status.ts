@@ -2,6 +2,8 @@ export type AuthStatus = Readonly<{
   enabled: boolean
   authenticated: boolean
   provider: "local" | "keenetic" | null
+  internalLoginAvailable?: true
+  internalSession?: true
   /** Socket/NDMS-derived by the server; absent means fail closed. */
   trustedLocalConnection: boolean
   trustedLocalConnectionGeneration: string | null
@@ -64,11 +66,17 @@ export function authEndpointModeLabelKey(mode: KeeneticEndpointMode) {
 export function authCredentialsMayBeCollected(
   status: AuthStatus | null,
   nowMs = Date.now(),
-  secureHttpsContext = currentSecureHttpsContext()
+  secureHttpsContext = currentSecureHttpsContext(),
+  internal = status?.internalSession === true
 ): boolean {
   return (
     status !== null &&
-    status.error === undefined &&
+    (!internal ||
+      (status.enabled &&
+        status.provider === "keenetic" &&
+        status.internalLoginAvailable === true)) &&
+    (status.error === undefined ||
+      (internal && status.error === "auth_endpoint_unavailable")) &&
     (status.provider === "local" ||
       (status.provider === "keenetic" &&
         (secureHttpsContext ||
@@ -99,7 +107,8 @@ export function currentSecureHttpsContext(): boolean {
 export async function refreshCredentialTransportStatus(
   fetchImpl: typeof fetch = fetch,
   clock: () => number = Date.now,
-  secureHttpsContext = currentSecureHttpsContext()
+  secureHttpsContext = currentSecureHttpsContext(),
+  internal = false
 ): Promise<AuthStatus | null> {
   try {
     // The proof lifetime starts no later than request dispatch. A slow
@@ -117,7 +126,12 @@ export async function refreshCredentialTransportStatus(
     const status = parseAuthStatus(await response.json(), startedAtMs)
     const validationNowMs = clock()
     return status &&
-      authCredentialsMayBeCollected(status, validationNowMs, secureHttpsContext)
+      authCredentialsMayBeCollected(
+        status,
+        validationNowMs,
+        secureHttpsContext,
+        internal
+      )
       ? status
       : null
   } catch {
@@ -193,7 +207,18 @@ export function parseAuthStatus(
     validForSeconds > 0 &&
     Number.isFinite(nowMs)
 
+  const internalAvailable =
+    value.enabled &&
+    "provider" in value &&
+    value.provider === "keenetic" &&
+    "internal_login_available" in value &&
+    value.internal_login_available === true
   return {
+    ...(internalAvailable && { internalLoginAvailable: true as const }),
+    ...(internalAvailable &&
+      value.authenticated &&
+      "internal_session" in value &&
+      value.internal_session === true && { internalSession: true as const }),
     enabled: value.enabled,
     authenticated: value.authenticated,
     provider:

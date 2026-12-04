@@ -10,8 +10,12 @@ import type { AuthStatusKeeneticEndpointSource } from './authStatusKeeneticEndpo
 export interface AuthStatus {
   /** Authentication is required at all. */
   enabled: boolean;
-  /** Which verifier decides, e.g. `local` or the router account. */
+  /** Primary login method. Also determines the transport policy. */
   provider: string;
+  /** The local administrator has explicitly enabled the additional panel password. */
+  internal_login_available?: boolean;
+  /** Present and true only for a session using the additional panel password. */
+  internal_session?: boolean;
   authenticated: boolean;
   /** This connection is trusted to carry a credential. False is the safe answer and the default: the panel must not collect a password over a path that cannot protect it.
    */

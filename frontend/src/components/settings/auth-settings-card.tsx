@@ -46,6 +46,7 @@ import type {
 
 type SettingsAuthStatus = {
   enabled: boolean
+  internal_login_available?: boolean
   provider?: "local" | "keenetic"
   keenetic_endpoint?: string
   keenetic_endpoint_mode?: KeeneticEndpointMode
@@ -354,6 +355,14 @@ function AuthSettingsCardInner(
             {t("pages.settings.auth.enabled")}
           </Label>
         </div>
+
+        {statusQuery.data?.internal_login_available === true && (
+          <p className="max-w-[640px] text-sm text-muted-foreground">
+            {enabled && provider === "keenetic"
+              ? t("auth.internalEnabled")
+              : t("auth.internalWillRemove")}
+          </p>
+        )}
 
         {disableRestartRequired ? (
           <p

@@ -37,7 +37,11 @@ public:
 
     bool insert(const std::string& token,
                 std::chrono::seconds ttl,
-                Clock::time_point now = Clock::now());
+                Clock::time_point now = Clock::now(),
+                bool internal = false);
+    // Missing/expired sessions have no login method, not the primary one.
+    std::optional<bool> internal_login(const std::string& token,
+                                       Clock::time_point now = Clock::now());
     bool contains(const std::string& token,
                   Clock::time_point now = Clock::now());
     void erase(const std::string& token);
@@ -49,7 +53,11 @@ private:
 
     const std::size_t capacity_;
     std::mutex mutex_;
-    std::unordered_map<std::string, Clock::time_point> sessions_;
+    struct Session {
+        Clock::time_point expires;
+        bool internal;
+    };
+    std::unordered_map<std::string, Session> sessions_;
 };
 
 // A bounded per-source limiter. Only failed logins occupy the table, successful
