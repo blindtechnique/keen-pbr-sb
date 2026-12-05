@@ -17,6 +17,28 @@ async function run() {
       page.setDefaultTimeout(5000)
       const writes = [],
         errors = []
+      const endpoint = {
+        client: "192.168.1.44",
+        server: "84.47.178.12",
+        protocol: "tcp",
+        pool: "gv_tcp",
+        variant: 1,
+        count: 5,
+        bytes: 9874,
+        elapsed: 14,
+        reason: "small_replies",
+        failures: 2,
+        ttl: 900,
+        seen: 1800000000,
+      }
+      const cdn = {
+        generation: "123-789",
+        ack: 0,
+        time: 1800000000,
+        endpoints: [endpoint],
+        trial: null,
+      }
+      const commands = []
       page.on("pageerror", (e) => errors.push(e.message))
       await page.route("**/*", (route) => {
         const req = route.request(),
@@ -35,6 +57,53 @@ async function run() {
           })
         if (url.pathname !== "/api/nfqws") return route.abort()
         const body = req.postDataJSON()
+        if (body.action === "cdn_status")
+          return route.fulfill({ json: { ok: true, cdn } })
+        if (body.action === "cdn_trial") {
+          commands.push(body)
+          assert.equal(body.ack, cdn.ack)
+          assert.equal(body.generation, cdn.generation)
+          if (body.op !== "start") {
+            assert.equal(body.session, cdn.trial.session)
+            assert.equal(body.round, cdn.trial.round)
+          }
+          cdn.ack++
+          if (body.op === "start")
+            cdn.trial = {
+              ...endpoint,
+              session: cdn.ack,
+              round: 1,
+              mode: body.mode,
+              stage: "ready",
+              remaining: 300,
+              delay: -1,
+              growth: 0,
+              winner: -1,
+              scores: [],
+            }
+          if (body.op === "play") cdn.trial.stage = "starting"
+          if (body.op === "frame")
+            Object.assign(cdn.trial, {
+              stage: "frame",
+              proof: "observed",
+              delay: 1250,
+              growth: 1,
+              ready: false,
+            })
+          if (body.op === "stable") {
+            assert.equal(cdn.trial.ready, true)
+            Object.assign(cdn.trial, {
+              stage: "ready",
+              round: 2,
+              scores: [
+                { variant: 1, good: 1, bad: 0, skipped: 0, delay: 1250 },
+              ],
+            })
+          }
+          if (body.op === "stop")
+            Object.assign(cdn.trial, { stage: "stopped", remaining: 0 })
+          return route.fulfill({ json: { ok: true, sequence: cdn.ack } })
+        }
         if (body.action === "list_versions")
           return route.fulfill({
             json: {
@@ -89,7 +158,7 @@ async function run() {
       }
       await page.getByText("Выбрать для установки").click()
       assert.equal(await page.locator("#choice").textContent(), "1.5.1")
-      assert.match(await page.locator("ol").innerText(), /#1 → #2/)
+      assert.match(await page.locator("ol").first().innerText(), /#1 → #2/)
       const tcp = page.locator("label select").first()
       await tcp.locator("option").nth(29).waitFor({ state: "attached" })
       const before = await page.locator("#draft").innerText()
@@ -173,12 +242,52 @@ async function run() {
         ),
         "horizontal overflow at " + width
       )
+      const lab = page
+        .locator("details")
+        .filter({
+          has: page.locator("summary").filter({ hasText: "YouTube:" }),
+        })
+        .last()
+      await lab.locator("summary").click()
+      await lab.getByText(/Повторные сбои/).waitFor()
+      await lab.getByRole("button", { name: /192\.168\.1\.44/ }).click()
+      if (process.env.KPBR_CDN_PREVIEW) {
+        await lab.screenshot({
+          path: path.resolve(process.argv[2], `cdn-${width}.png`),
+          animations: "disabled",
+        })
+      }
+      await lab.getByText("Начать подбор на 5 минут").click()
+      await lab.getByText("Запускаю", { exact: true }).click()
+      await lab.getByText("Вижу первый кадр").click()
+      await lab.getByText(/До кадра: 1.3 с/).waitFor()
+      const stable = lab.getByText("Идёт без пауз", { exact: true })
+      assert.ok(
+        await stable.isDisabled(),
+        "a frame alone is not stable playback"
+      )
+      Object.assign(cdn.trial, { growth: 2, bytes: 84000, ready: true })
+      await stable.click()
+      await lab.getByText(/без пауз: 1, сбоев: 0/).waitFor()
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth
+        )
+      )
+      await lab.getByText("Завершить пробу").click()
+      await lab.getByText(/Проба остановлена/).waitFor()
+      assert.deepEqual(
+        commands.map((c) => c.op),
+        ["start", "play", "frame", "stable", "stop"]
+      )
+      assert.equal(commands[0].client, endpoint.client)
+      assert.equal(commands[0].server, endpoint.server)
       assert.deepEqual(errors, [])
       await page.close()
       console.log(
         "PASS",
         width,
-        "flat tools, versions, activity, draft, save, dialog and toast dismissal"
+        "flat tools, versions, activity, draft, save, dismissals, CDN playback and stop"
       )
     }
   } finally {

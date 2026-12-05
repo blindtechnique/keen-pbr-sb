@@ -14,6 +14,7 @@ import type { NfqwsActionRequestFiles } from './nfqwsActionRequestFiles';
  * One object carrying `action` plus the fields that action reads. Deliberately not a discriminated union of seventeen branches: the generators this project runs turn `oneOf` into types worse than the problem, and an enum inlined twice has already renamed a type and broken the build once. Which fields each action reads is documented on the fields themselves.
 
 Unknown members are ignored. An unrecognised `action` is a 400.
+**YouTube diagnostics.** `cdn_status` returns a bounded live snapshot (`cdn`, null if unavailable). `cdn_trial` requires that snapshot's `generation` and `ack`. For `op: start`, pass the observed client, server, protocol and pool plus mode (auto or window). Feedback (play, frame, stable, stall, stop) carries session and round. The returned sequence acknowledges submission only: poll cdn_status. No command changes the saved strategy or extends the five-minute lease.
 
 **Files.** `category` and `name` together identify a file, and the category decides what is allowed: `config` and `log` cannot be deleted, a `log` cannot be created, and only `list` and `lua` can be batch-saved. Names are validated; a bad one is a 400, not a path.
 

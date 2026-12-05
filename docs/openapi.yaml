@@ -4181,6 +4181,14 @@ components:
 
         Unknown members are ignored. An unrecognised `action` is a 400.
 
+        **YouTube diagnostics.** `cdn_status` returns a bounded live snapshot
+        (`cdn`, null if unavailable). `cdn_trial` requires that snapshot's
+        `generation` and `ack`. For `op: start`, pass the observed client,
+        server, protocol and pool plus mode (auto or window). Feedback
+        (play, frame, stable, stall, stop) carries session and round. The
+        returned sequence acknowledges submission only: poll cdn_status.
+        No command changes the saved strategy or extends the five-minute lease.
+
 
         **Files.** `category` and `name` together identify a file, and the
         category decides what is allowed: `config` and `log` cannot be
@@ -4225,6 +4233,8 @@ components:
           enum:
             - apply_strategy
             - capture_restore_point
+            - cdn_status
+            - cdn_trial
             - check_update
             - check_url
             - clear_log

@@ -411,6 +411,11 @@ std::string read_rotator_activity(const std::string& directory) {
     return files.empty() ? std::string{} : files.front();
 }
 
+std::string read_cdn_publication(const std::string& directory) {
+    const auto files = read_publications(directory, {"cdn-v1"});
+    return files.empty() ? std::string{} : files.front();
+}
+
 namespace {
 std::string canonical_ip(const std::string& ip) {
     unsigned char addr[16]{};
@@ -439,24 +444,34 @@ std::string sample_video_counters(std::istream& requests, std::istream& conntrac
     std::map<std::string, Watch> wanted;
     std::set<std::string> ids;
     std::string id, client, port, server;
-    while (requests >> id >> client >> port >> server) {
+    std::string line;
+    if (!std::getline(requests, line) || line.find_first_not_of(" \r\t") != std::string::npos) return {};
+    while (std::getline(requests, line)) {
+        // Older reporters send four fields (UDP). Never join TCP and UDP
+        // counters even when both sockets happen to have the same tuple.
+        std::istringstream fields(line);
+        std::string protocol, extra;
+        if (!(fields >> id >> client >> port >> server)) return {};
+        if (!(fields >> protocol)) protocol = "udp";
+        if ((protocol != "tcp" && protocol != "udp") || (fields >> extra)) return {};
         client = canonical_ip(client);
         server = canonical_ip(server);
         if (client.empty() || server.empty() || !decimal_counter(id) || !decimal_counter(port) ||
             port.size() > 5 || ids.size() >= 64 || !ids.insert(id).second) return {};
-        const auto key = client + " " + port + " " + server;
+        const auto key = protocol + " " + client + " " + port + " " + server;
         const auto inserted = wanted.emplace(key, Watch{id, {}, 0});
         // Reused source port: neither observation can own these counters.
         // Keep sampling unrelated endpoints in this publication.
         if (!inserted.second) inserted.first->second.matches = 2;
     }
     if (wanted.empty() || !requests.eof()) return {};
-    std::string line;
     unsigned lines = 0;
     while (std::getline(conntrack, line)) {
         if (++lines > 32768 || line.size() > 4096) return {};
-        if (line.find(" udp ") == std::string::npos ||
-            line.find(" dport=443 ") == std::string::npos) continue;
+        if (line.find(" dport=443 ") == std::string::npos) continue;
+        const std::string protocol = line.find(" udp ") != std::string::npos ? "udp" :
+            line.find(" tcp ") != std::string::npos ? "tcp" : "";
+        if (protocol.empty()) continue;
         std::istringstream row(line);
         std::string word, src, dst, sport, dport, packets, bytes, reply;
         int direction = 0;
@@ -473,7 +488,7 @@ std::string sample_video_counters(std::istream& requests, std::istream& conntrac
             } else if (direction == 2 && word.compare(0, 6, "bytes=") == 0) bytes = word.substr(6);
         }
         if (direction != 2 || dport != "443" || dst != reply) continue;
-        const auto it = wanted.find(src + " " + sport + " " + dst);
+        const auto it = wanted.find(protocol + " " + src + " " + sport + " " + dst);
         if (it == wanted.end()) continue;
         auto& watch = it->second;
         ++watch.matches;

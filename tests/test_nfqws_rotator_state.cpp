@@ -1,4 +1,5 @@
 #include "../src/util/nfqws_rotator_state.hpp"
+#include "../src/util/nfqws_cdn.hpp"
 
 #include <doctest/doctest.h>
 
@@ -303,6 +304,42 @@ TEST_CASE("nfqws snapshot reader rejects oversize non-regular and unsafe paths")
     REQUIRE(::chmod(temporary.path.c_str(), 0777) == 0);
     CHECK(read_nfqws_rotator_snapshot_candidates(temporary.path.string())
               .empty());
+}
+
+TEST_CASE("video counters keep the same UDP and TCP tuple separate") {
+    std::istringstream watch("100 42-123\n1 192.168.1.44 1234 84.47.178.12\n"
+                             "2 192.168.1.44 1234 84.47.178.12 tcp\n");
+    const std::string tuple = " src=192.168.1.44 dst=84.47.178.12 sport=1234 dport=443 packets=11 "
+                              "bytes=1000 src=84.47.178.12 dst=192.168.1.44 sport=443 dport=1234 packets=5 bytes=";
+    std::istringstream table("ipv4 2 udp 17 60" + tuple + "9874\nipv4 2 tcp 6 60 ESTABLISHED" + tuple + "1700000\n");
+    CHECK(sample_video_counters(watch, table, 100) == "42-123 100\n2 11 1700000\n1 11 9874\n");
+}
+
+TEST_CASE("CDN mailbox accepts only observed tuples, one generation and one round") {
+    const std::string report = "42-123 100 0\nE 192.168.1.44 84.47.178.12 tcp gv_tcp 2 5 9874 12 small_replies 2 900 100\n";
+    CHECK(parse_cdn_report(report, "42-124", 100).is_null());
+    CHECK(parse_cdn_report(report, "42-123", 109).is_null());
+    CHECK(parse_cdn_report(report+"E * * tcp gv_tcp 1 1 0 0 waiting 0 0 100\n","42-123",100).is_null());
+    const auto snapshot = parse_cdn_report(report,"42-123",100);
+    REQUIRE(snapshot.is_object());
+    auto request = snapshot["endpoints"].at(0);
+    request.update(nlohmann::json{{"op","start"},{"mode","window"},{"ack",0},{"generation","42-123"}});
+    const auto command = cdn_command(snapshot,request,1000);
+    CHECK(command == "42-123 1000 start 192.168.1.44 84.47.178.12 tcp gv_tcp window\n");
+    request["client"]="192.168.1.152";
+    CHECK(cdn_command(snapshot,request,1000).empty());
+    TemporaryDirectory tmp;
+    const auto path=(tmp.path/"control").string();
+    REQUIRE(publish_cdn_command(command,0,path));
+    CHECK_FALSE(publish_cdn_command("42-123 1001 play 1000 1\n",0,path));
+    const auto active=parse_cdn_report("42-123 100 1000\nT 192.168.1.44 84.47.178.12 tcp gv_tcp 1000 2 auto 2 ready 280 -1 0 0 -1 waiting 0\nR 2 1 0 0 700\n","42-123",100);
+    REQUIRE(active.is_object());
+    request.update(nlohmann::json{{"op","play"},{"ack",1000},{"session",1000},{"round",1}});
+    CHECK(cdn_command(active,request,2000).empty());
+    request["round"]=2;
+    CHECK(cdn_command(active,request,2000)=="42-123 2000 play 1000 2\n");
+    request["op"]="stop";
+    CHECK(publish_cdn_command(cdn_command(active,request,2100),1000,path));
 }
 
 } // namespace keen_pbr3

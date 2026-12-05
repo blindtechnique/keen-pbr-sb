@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { initI18n } from "@/i18n"
 import { ActivityPanel, Studio, Versions } from "@/components/nfqws/studio"
+import { CdnLab } from "@/components/nfqws/cdn-lab"
 import { ThemeProvider } from "@/components/theme-provider"
 import { UpsertPage } from "@/components/shared/upsert-page"
 import { Toaster } from "@/components/ui/sonner"
@@ -50,6 +51,7 @@ export function Fixture() {
         strategies={[]}
         blockLists={false}
       />
+      <CdnLab />
       <output className="break-all" id="draft">
         {form.NFQWS_ARGS} {form.NFQWS_ARGS_CUSTOM}
       </output>

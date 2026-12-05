@@ -129,6 +129,16 @@ def modernize(text, name, wrap, domains):
                       "--hostlist-auto-debug=/opt/var/log/nfqws2.log"],
         "NFQWS_ARGS_IPSET": ["--ipset=" + LISTS + "ipset.list", IP_EX, HOST_EX],
     }
+    # Older derivatives only select their TCP profile after L7 detection.
+    # Give the scoped lab a chance to see SYN, without shadowing an existing
+    # unknown/SYN profile (Max) or touching the rollback set.
+    if not any(x.startswith("--filter-l7=") and "unknown" in x.split("=")[1].split(",")
+               for x in updates["NFQWS_ARGS"]):
+        updates["NFQWS_ARGS_CUSTOM"] += [
+            "--new=cdn_trial_syn", "--filter-l3=ipv4", "--filter-tcp=443",
+            "--filter-l7=unknown", IP_EX, "--payload=empty", "--out-range=-n3",
+            "--lua-desync=keen_pbr_cdn_syn",
+        ]
     for key, values in updates.items():
         values = [x + ":kpbr_watch=1" if x.startswith(CIRC) else x for x in values]
         text, count = re.subn('(?m)^' + key + '="[^"]*"$', lambda _: wrap(key, values), text)

@@ -1436,7 +1436,7 @@ namespace api {
         std::vector<NdmsVpnServerService> services;
     };
 
-    enum class NfqwsActionRequestAction : int { APPLY_STRATEGY, CAPTURE_RESTORE_POINT, CHECK_UPDATE, CHECK_URL, CLEAR_LOG, COMPARE_DEFAULTS, CREATE_FILE, DELETE_FILE, DELETE_STRATEGY, IMPORT_BUNDLE, IMPORT_LISTS, INSTALL, INSTALL_VERSION, LIST_VERSIONS, READ_FILE, RESTORE_COMPONENT, SAVE_FILE, SAVE_FILES, SAVE_STRATEGY, SERVICE, UPGRADE, UPGRADE_VERSION };
+    enum class NfqwsActionRequestAction : int { APPLY_STRATEGY, CAPTURE_RESTORE_POINT, CDN_STATUS, CDN_TRIAL, CHECK_UPDATE, CHECK_URL, CLEAR_LOG, COMPARE_DEFAULTS, CREATE_FILE, DELETE_FILE, DELETE_STRATEGY, IMPORT_BUNDLE, IMPORT_LISTS, INSTALL, INSTALL_VERSION, LIST_VERSIONS, READ_FILE, RESTORE_COMPONENT, SAVE_FILE, SAVE_FILES, SAVE_STRATEGY, SERVICE, UPGRADE, UPGRADE_VERSION };
 
     enum class NfqwsActionRequestCategory : int { CONFIG, LIST, LOG, LUA };
 
@@ -11289,6 +11289,8 @@ namespace api {
         static std::unordered_map<std::string, NfqwsActionRequestAction> enumValues {
             {"apply_strategy", NfqwsActionRequestAction::APPLY_STRATEGY},
             {"capture_restore_point", NfqwsActionRequestAction::CAPTURE_RESTORE_POINT},
+            {"cdn_status", NfqwsActionRequestAction::CDN_STATUS},
+            {"cdn_trial", NfqwsActionRequestAction::CDN_TRIAL},
             {"check_update", NfqwsActionRequestAction::CHECK_UPDATE},
             {"check_url", NfqwsActionRequestAction::CHECK_URL},
             {"clear_log", NfqwsActionRequestAction::CLEAR_LOG},
@@ -11321,6 +11323,8 @@ namespace api {
         switch (x) {
             case NfqwsActionRequestAction::APPLY_STRATEGY: j = "apply_strategy"; break;
             case NfqwsActionRequestAction::CAPTURE_RESTORE_POINT: j = "capture_restore_point"; break;
+            case NfqwsActionRequestAction::CDN_STATUS: j = "cdn_status"; break;
+            case NfqwsActionRequestAction::CDN_TRIAL: j = "cdn_trial"; break;
             case NfqwsActionRequestAction::CHECK_UPDATE: j = "check_update"; break;
             case NfqwsActionRequestAction::CHECK_URL: j = "check_url"; break;
             case NfqwsActionRequestAction::CLEAR_LOG: j = "clear_log"; break;
