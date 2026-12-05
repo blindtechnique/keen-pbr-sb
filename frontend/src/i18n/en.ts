@@ -4243,6 +4243,8 @@ export const enTranslation = {
         newerThanPublished:
           "The installed version is newer than the latest published release. A downgrade will not be offered.",
         changesTitle: "What changed in {{version}}",
+        changesRange: "Changes from {{current}} to {{version}}",
+        partialHistory: "Only some changes are shown. See the full changelog for more entries.",
         releaseNotesMissing:
           "This release has no short notes. Open the full changelog instead.",
         releasePage: "Release page",

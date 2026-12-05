@@ -259,6 +259,8 @@ nlohmann::json read_release_cache() {
 void write_release_cache(const nlohmann::json& release,
                          const std::string& channel,
                          const std::string& outbound,
+                         const std::string& current,
+                         const UpdateNotes& notes,
                          std::int64_t cached_at) {
     AtomicFileWriteOptions options;
     options.create_parent_directories = true;
@@ -269,6 +271,8 @@ void write_release_cache(const nlohmann::json& release,
         write_file_atomically(
             kReleaseCacheFile,
             nlohmann::json{{"cached_at", cached_at}, {"release", release},
+                           {"notes_from", current}, {"notes", notes.markdown},
+                           {"notes_incomplete", notes.incomplete},
                            {"channel", channel}, {"download_outbound", outbound}}
                 .dump(),
             options);
@@ -315,20 +319,55 @@ std::string selected_update_channel() {
     return read_update_channel(kUpdateChannelPreference).value_or(installed);
 }
 
-nlohmann::json download_latest_release(const std::string& channel, const std::string& outbound) {
+// Optional history uses the same selected route and HTTPS policy as the IPK
+// check. Never let missing notes invalidate an otherwise installable release.
+std::string download_history(const std::string& url, const UpdateDownloadBinding& binding,
+                             std::size_t limit) {
+    try {
+        auto request = make_update_download_request(url, binding, limit);
+        request.timeout_ms = 4000;
+        auto response = default_http_transport()->perform(request);
+        if (response.status_code == 200) return std::move(response.body);
+    } catch (const std::exception&) {
+        // The panel flags partial history and links to the full journal.
+    }
+    return {};
+}
+
+nlohmann::json download_latest_release(const std::string& channel, const std::string& outbound,
+                                       const std::string& current, UpdateNotes& notes) {
     if (channel != "alpha" && channel != "stable")
         throw std::runtime_error("Installed update channel is missing or invalid");
-    const auto endpoint = std::string(
-        "https://api.github.com/repos/blindtechnique/keen-pbr-sb/releases") +
-        (channel == "alpha" ? "?per_page=100" : "/latest");
-    auto request = make_update_download_request(endpoint, request_update_download_binding(outbound),
+    const std::string releases = "https://api.github.com/repos/blindtechnique/keen-pbr-sb/releases";
+    const auto list = releases + "?per_page=100";
+    const auto endpoint = channel == "alpha" ? list : releases + "/latest";
+    const auto binding = request_update_download_binding(outbound);
+    auto request = make_update_download_request(endpoint, binding,
         channel == "alpha" ? 8U * 1024U * 1024U : 512U * 1024U);
     request.timeout_ms = 15000;
     const auto response = default_http_transport()->perform(request);
     if (response.status_code != 200) throw std::runtime_error("Update metadata HTTP status " + std::to_string(response.status_code));
-    auto release = select_channel_release(nlohmann::json::parse(response.body), channel);
-    if (published_fork_version(release).empty())
+    auto metadata = nlohmann::json::parse(response.body);
+    auto release = select_channel_release(metadata, channel);
+    const auto latest = published_fork_version(release);
+    if (latest.empty())
         throw std::runtime_error("No published package found in the installed update channel");
+    std::string journal;
+    if (is_newer_fork_version(latest, current)) {
+        if (channel == "stable") {
+            metadata = nlohmann::json::parse(
+                download_history(list, binding, 8U * 1024U * 1024U), nullptr, false);
+        }
+        journal = download_history(channel_changelog_url(channel, true), binding, 512U * 1024U);
+    }
+    try {
+        notes = update_notes(current, channel, release, metadata, journal);
+        // Reject malformed UTF-8 from raw Markdown before caching or serving it.
+        (void)nlohmann::json(notes.markdown).dump();
+    } catch (const nlohmann::json::exception&) {
+        notes = update_notes(current, channel, release, nullptr, {});
+        notes.incomplete = true;
+    }
     return release;
 }
 
@@ -350,6 +389,7 @@ nlohmann::json software_update_status(bool force_remote_check) {
     std::string outbound;
     const auto cache = read_release_cache();
     nlohmann::json release = nlohmann::json::object();
+    UpdateNotes notes;
     bool cached = false;
     std::string check_error;
     try {
@@ -367,8 +407,8 @@ nlohmann::json software_update_status(bool force_remote_check) {
         cached = true;
     } else {
         try {
-            release = download_latest_release(channel, outbound);
-            write_release_cache(release, channel, outbound, now);
+            release = download_latest_release(channel, outbound, current, notes);
+            write_release_cache(release, channel, outbound, current, notes, now);
         } catch (const std::exception& error) {
             check_error = error.what();
             if (release_cache_matches_channel(cache, channel) &&
@@ -384,20 +424,20 @@ nlohmann::json software_update_status(bool force_remote_check) {
     if (latest.empty() && check_error.empty()) {
         check_error = "Release metadata does not identify a single Keenetic package version";
     }
-    auto release_notes = release_string(release, "body");
-    constexpr std::size_t kReleaseNotesLimit = 64U * 1024U;
-    if (release_notes.size() > kReleaseNotesLimit) {
-        release_notes.resize(kReleaseNotesLimit);
-        release_notes += "\n\n…";
+    if (cached) {
+        // A package upgrade may leave a valid release pin but a different range.
+        if (release_string(cache, "notes_from") == current && cache.contains("notes") &&
+            cache["notes"].is_string()) {
+            notes.markdown = release_string(cache, "notes");
+            notes.incomplete = !cache.contains("notes_incomplete") ||
+                               cache["notes_incomplete"] != false;
+        } else {
+            notes = update_notes(current, channel, release, nullptr, {});
+        }
     }
     const auto release_url = release_string(release, "html_url");
     const auto release_name = release_string(release, "name");
-    const auto changelog_url =
-        safe_github_tag(release_tag)
-            ? std::string(
-                  "https://github.com/blindtechnique/keen-pbr-sb/blob/") +
-                  release_tag + "/CHANGELOG.md"
-            : std::string{};
+    const auto changelog_url = channel_changelog_url(channel);
 
     response.update(
         nlohmann::json{{"current", current},
@@ -417,7 +457,8 @@ nlohmann::json software_update_status(bool force_remote_check) {
                         !latest.empty() &&
                             is_newer_fork_version(current, latest)},
                        {"release_name", release_name},
-                       {"release_notes", release_notes},
+                       {"release_notes", notes.markdown},
+                       {"release_notes_incomplete", notes.incomplete},
                        {"release_url", release_url},
                        {"changelog_url", changelog_url},
                        {"cached", cached},

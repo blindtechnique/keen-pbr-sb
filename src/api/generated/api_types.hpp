@@ -2362,6 +2362,7 @@ namespace api {
         std::string latest;
         std::string release_name;
         std::string release_notes;
+        std::optional<bool> release_notes_incomplete;
         std::optional<std::string> release_tag;
         std::string release_url;
         std::optional<std::string> source;
@@ -8425,6 +8426,7 @@ namespace api {
         x.latest = j.at("latest").get<std::string>();
         x.release_name = j.at("release_name").get<std::string>();
         x.release_notes = j.at("release_notes").get<std::string>();
+        x.release_notes_incomplete = get_stack_optional<bool>(j, "release_notes_incomplete");
         x.release_tag = get_stack_optional<std::string>(j, "release_tag");
         x.release_url = j.at("release_url").get<std::string>();
         x.source = get_stack_optional<std::string>(j, "source");
@@ -8452,6 +8454,7 @@ namespace api {
         j["latest"] = x.latest;
         j["release_name"] = x.release_name;
         j["release_notes"] = x.release_notes;
+        j["release_notes_incomplete"] = x.release_notes_incomplete;
         j["release_tag"] = x.release_tag;
         j["release_url"] = x.release_url;
         j["source"] = x.source;

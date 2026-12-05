@@ -10,6 +10,16 @@ namespace keen_pbr3 {
 std::string format_fork_version(const std::string& version,
                                 const std::string& release);
 bool is_newer_fork_version(const std::string& candidate, const std::string& current);
+struct UpdateNotes {
+    std::string markdown;
+    bool incomplete{false};
+};
+
+// Display only. History must never select a package or override the release pin.
+std::string channel_changelog_url(const std::string& channel, bool raw = false);
+UpdateNotes update_notes(const std::string& current, const std::string& channel,
+                         const nlohmann::json& target, const nlohmann::json& published,
+                         const std::string& changelog);
 // Release tags retain the legacy -sb.N format; IPKs carry the build timestamp.
 // This is discovery metadata only. The installer verifies package signatures.
 std::string published_fork_version(const nlohmann::json& release);

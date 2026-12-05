@@ -31,6 +31,12 @@ SIGNING_JOBS = {
 }
 
 
+def install_notes_tool(root: Path) -> None:
+    tools = root / '.release-signing-tools' / 'build_scripts'
+    tools.mkdir(parents=True)
+    shutil.copyfile(ROOT / 'build_scripts' / 'release_notes.py', tools / 'release_notes.py')
+
+
 def blocks(text: str, pattern: str) -> dict[str, str]:
     matches = list(re.finditer(pattern, text, re.MULTILINE))
     result: dict[str, str] = {}
@@ -446,6 +452,10 @@ gh() { printf '%s\\n' "$*" >> "$FIXTURE_CALLS"; }
         for status, expected in ((2, 0), (0, 0), (128, 128)):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
+                install_notes_tool(root)
+                (root / 'CHANGELOG.md').write_text(
+                    '## [3.3.2-20260914010000]\nAlpha changes.\n## [3.3.1]\nOlder.\n',
+                    encoding='utf-8')
                 assets = root / 'release-assets'
                 assets.mkdir()
                 for profile in ('aarch64-3.10', 'mips-3.4', 'mipsel-3.4'):
@@ -467,6 +477,11 @@ gh() { printf '%s\\n' "$*" >> "$FIXTURE_CALLS"; }
                     for profile in ('aarch64-3.10', 'mips-3.4', 'mipsel-3.4'):
                         self.assertIn(f'_keenetic_{profile}.ipk', command)
                         self.assertIn(profile, (root / 'ALPHA_NOTES.md').read_text())
+                    notes = (root / 'ALPHA_NOTES.md').read_text(encoding='utf-8')
+                    self.assertIn('Alpha changes.', notes)
+                    self.assertNotIn('Older.', notes)
+                    self.assertIn('/blob/alpha/CHANGELOG.md', notes)
+                    self.assertIn('/blob/' + 'a' * 40 + '/README.md#установка-alpha', notes)
 
     @unittest.skipUnless(shutil.which('bash'), 'workflow fixtures require bash')
     def test_alpha_bundle_gate_rejects_missing_duplicate_foreign_and_mixed_packages(self) -> None:
@@ -562,6 +577,7 @@ gh() {
         ):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
+                install_notes_tool(root)
                 calls = root / 'github-calls'
                 if scenario == 'new tag with release notes':
                     (root / 'CHANGELOG.md').write_text(
@@ -594,15 +610,15 @@ gh() {
                         self.assertIn('### Added\n- New release feature.', notes)
                         self.assertNotIn('Wrong regex match.', notes)
                         self.assertNotIn('Detailed implementation history.', notes)
-                        self.assertNotIn('Beta build from', notes)
                     else:
-                        self.assertIn('Beta build from', notes)
+                        self.assertIn('/blob/main/CHANGELOG.md', notes)
+                        self.assertNotIn('Detailed implementation history.', notes)
                         self.assertIn('aarch64-3.10, mips-3.4, mipsel-3.4', notes)
                 if tag_status == 0:
                     self.assertIn('already exists and was not changed', result.stdout)
                     self.assertIn('push a new commit to main for a new timestamped release', result.stdout)
 
-    @unittest.skipUnless(shutil.which('bash') and shutil.which('awk'), 'release notes fixtures require bash and awk')
+    @unittest.skipUnless(shutil.which('bash'), 'release notes fixtures require bash')
     def test_both_publishers_extract_exact_notes_with_timestamp_only_base_fallback(self) -> None:
         # Execute the real workflow snippets with local stubs: no GitHub,
         # network, signing secret, package build, or release mutation involved.
@@ -655,6 +671,7 @@ gh() { return 0; }
             for scenario, release_tag, changelog, expected in cases:
                 with self.subTest(job=job_name, scenario=scenario), tempfile.TemporaryDirectory() as temporary:
                     root = Path(temporary)
+                    install_notes_tool(root)
                     if changelog is not None:
                         (root / 'CHANGELOG.md').write_text(changelog, encoding='utf-8')
                     environment = dict(os.environ)
@@ -667,8 +684,10 @@ gh() { return 0; }
                         cwd=root, env=environment, text=True, capture_output=True, timeout=10)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     notes = (root / output_name).read_text(encoding='utf-8').strip()
+                    self.assertIn('/blob/main/CHANGELOG.md', notes)
+                    self.assertIn('/commit/' + 'a' * 40, notes)
                     if expected is not None:
-                        self.assertEqual(notes, expected)
+                        self.assertEqual(notes.split('\n\n[Полный журнал', 1)[0], expected)
                     else:
                         self.assertIn('CHANGELOG', notes)
                         self.assertNotIn('Base summary.', notes)

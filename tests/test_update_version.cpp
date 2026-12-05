@@ -68,6 +68,88 @@ nlohmann::json published_release(const std::string& tag) {
 }
 }
 
+TEST_CASE("update history uses (installed, offered], journal corrections and the pinned target") {
+    using keen_pbr3::update_notes;
+    auto release = [](const char* tag, const char* body) {
+        return nlohmann::json{{"tag_name", tag}, {"body", body}, {"draft", false}, {"prerelease", false}};
+    };
+    const auto target = release("v3.3.2-101", "offered");
+    auto candidate = release("v3.3.2-98", "unpublished candidate");
+    candidate["prerelease"] = true;
+    auto draft = release("v3.3.2-97", "draft");
+    draft["draft"] = true;
+    const auto feed = nlohmann::json::array({
+        draft, candidate, release("v3.3.2-100", "from release"),
+        release("v3.3.2-99", "outdated"), release("v3.3.2-120", "future")});
+    const auto notes = update_notes("3.3.2-sb.12", "stable", target, feed,
+        "## [Unreleased]\nnext\n## [3.3.2-102]\nfuture\n"
+        "## [3.3.2-101]\nold target\n## [3.3.2-99](https://example.test) — исправления\r\n"
+        "corrected\r\n### More\r\n- item\r\n## Other\nskip\n"
+        "## [3.3.2-sb.12]\ninstalled\n## [3.3.1-999]\nolder\n");
+    CHECK_FALSE(notes.incomplete);
+    CHECK(notes.markdown == "## 3.3.2-101\n\noffered\n\n## 3.3.2-100\n\nfrom release"
+                            "\n\n## 3.3.2-99 — исправления\n\ncorrected\n### More\n- item");
+}
+
+TEST_CASE("Alpha history uses IPK versions, not run IDs, and channel links follow the branch") {
+    using namespace keen_pbr3;
+    auto target = published_release("alpha-4-1");
+    target["body"] = "new";
+    auto older = published_release("alpha-3-1");
+    older["assets"][0]["name"] = "keen-pbr_3.3.2-20260918120000_keenetic_mips-3.4.ipk";
+    older["body"] = "earlier";
+    auto other = older;
+    other["tag_name"] = "v3.3.2-20260918120000";
+    other["body"] = "wrong channel";
+    other["prerelease"] = false;
+    auto notes = update_notes("v3.3.2-20260917120000", "alpha", target,
+        nlohmann::json::array({other, older, target}),
+        "## [3.3.2-20260917130000 · Alpha](url)\nkept\n```\n## sample\n```\n"
+        "## [3.3.2-20260917120000]\ninstalled");
+    CHECK_FALSE(notes.incomplete);
+    CHECK(notes.markdown == "## 3.3.2-20260918174010\n\nnew\n\n"
+                            "## 3.3.2-20260918120000\n\nearlier\n\n"
+                            "## 3.3.2-20260917130000\n\nkept\n```\n## sample\n```");
+    CHECK(channel_changelog_url("alpha").find("/blob/alpha/CHANGELOG.md") != std::string::npos);
+    CHECK(channel_changelog_url("stable").find("/blob/main/CHANGELOG.md") != std::string::npos);
+    CHECK(channel_changelog_url("stable", true) ==
+          "https://raw.githubusercontent.com/blindtechnique/keen-pbr-sb/main/CHANGELOG.md");
+    CHECK(channel_changelog_url("../main").empty());
+}
+
+TEST_CASE("history failure, channel switches and UTF-8 clipping never hide release metadata") {
+    using keen_pbr3::update_notes;
+    auto target = published_release("alpha-4-1");
+    target["body"] = "available";
+    auto partial = update_notes("v3.3.2-1", "alpha", target, nullptr, "");
+    CHECK(partial.incomplete);
+    CHECK(partial.markdown.find("available") != std::string::npos);
+    for (const auto* current : {"v3.3.2-20260918174010", "v3.3.3-1", "invalid"}) {
+        CHECK(update_notes(current, "alpha", target, nullptr, "## [3.3.2-9]\nold").markdown == "available");
+    }
+    std::string long_text;
+    for (int i = 0; i < 30000; ++i) long_text += "тест";
+    target["body"] = long_text;
+    const auto clipped = update_notes("v3.3.2-1", "alpha", target, nullptr, "");
+    CHECK(clipped.incomplete);
+    CHECK(clipped.markdown.size() <= 65536);
+    CHECK(clipped.markdown.size() > 65000);
+    CHECK_NOTHROW(nlohmann::json(clipped.markdown).dump());
+}
+
+TEST_CASE("a full first page cannot prove older history; an existing version heading is not repeated") {
+    using keen_pbr3::update_notes;
+    auto target = published_release("alpha-4-1");
+    const std::string body = "## Alpha 3.3.2-20260918174010\n\nНовости";
+    target["body"] = body;
+    auto page = nlohmann::json::array();
+    for (int i = 0; i < 100; ++i) page.push_back(target);
+    auto notes = update_notes("v3.3.2-1", "alpha", target, page, "## [3.3.2-1]\nold");
+    CHECK(notes.incomplete);
+    CHECK(notes.markdown == body);
+    CHECK(update_notes("v3.3.2-1", "alpha", target, page, "<html>bad gateway</html>").incomplete);
+}
+
 TEST_CASE("Alpha discovery selects numeric run and attempt, never main Latest") {
     const auto stable = published_release("v3.3.2-20260918174022");
     const auto older = published_release("alpha-99-9");
