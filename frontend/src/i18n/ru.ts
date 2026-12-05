@@ -2176,6 +2176,7 @@ export const ruTranslation = {
     nativeImport: {
       title: "Импорт WireGuard / AmneziaWG",
       importingToast: "VPN импортируется",
+      checkPaused: "Проверка сохранённой привязки «{{name}}» приостановлена.",
       completionPending:
         "Панель пока не подтвердила привязку VPN. Нажмите «Повторить», чтобы проверить и завершить привязку. Заново импортировать VPN не нужно.",
       importedToast: "VPN добавлен, маршрут подключён",

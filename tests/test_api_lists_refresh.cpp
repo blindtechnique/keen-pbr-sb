@@ -19,25 +19,19 @@ namespace {
 
 class ListsRefreshApiFixture {
 public:
-    explicit ListsRefreshApiFixture(int port)
+    ListsRefreshApiFixture()
         : auth_file("KEEN_PBR_AUTH_FILE",
-                    test_support::missing_auth_path(port))
+                    test_support::missing_auth_path())
         , context(test_support::make_minimal_api_context(
               broadcaster, "/tmp/keen-pbr-lists-refresh-test.json"))
-        , server(make_config(port)) {
+        , server(ApiConfig{}) {
         register_lists_refresh_handler(server, context);
-        server.start();
+        const int port = server.start_on_loopback_for_testing();
         client = std::make_unique<httplib::Client>("127.0.0.1", port);
     }
 
     ~ListsRefreshApiFixture() {
         server.stop();
-    }
-
-    static ApiConfig make_config(int port) {
-        ApiConfig config;
-        config.listen = "127.0.0.1:" + std::to_string(port);
-        return config;
     }
 
     SseBroadcaster broadcaster;
@@ -51,7 +45,7 @@ public:
 
 TEST_CASE("list refresh endpoint preserves the structured operation result") {
     std::vector<std::optional<std::string>> requests;
-    ListsRefreshApiFixture fixture(test_support::isolated_api_port(4));
+    ListsRefreshApiFixture fixture;
     fixture.context.refresh_lists_fn = [&](const api::ListRefreshRequest& request) {
         requests.push_back(request.name);
         return ListRefreshOperationResult{
@@ -84,7 +78,7 @@ TEST_CASE("list refresh endpoint preserves the structured operation result") {
 
 TEST_CASE("list refresh endpoint treats absent name as refresh all") {
     std::vector<std::optional<std::string>> requests;
-    ListsRefreshApiFixture fixture(test_support::isolated_api_port(5));
+    ListsRefreshApiFixture fixture;
     fixture.context.refresh_lists_fn = [&](const api::ListRefreshRequest& request) {
         requests.push_back(request.name);
         return ListRefreshOperationResult{};
@@ -106,7 +100,7 @@ TEST_CASE("list refresh endpoint treats absent name as refresh all") {
 
 TEST_CASE("list refresh endpoint rejects malformed request bodies") {
     std::size_t calls = 0;
-    ListsRefreshApiFixture fixture(test_support::isolated_api_port(6));
+    ListsRefreshApiFixture fixture;
     fixture.context.refresh_lists_fn = [&](const api::ListRefreshRequest&) {
         ++calls;
         return ListRefreshOperationResult{};
@@ -132,7 +126,7 @@ TEST_CASE("list refresh endpoint rejects malformed request bodies") {
 
 TEST_CASE("list refresh endpoint carries force and exact one-list acceptance") {
     std::vector<api::ListRefreshRequest> requests;
-    ListsRefreshApiFixture fixture(test_support::isolated_api_port(7));
+    ListsRefreshApiFixture fixture;
     fixture.context.refresh_lists_fn = [&](const api::ListRefreshRequest& request) {
         requests.push_back(request);
         return ListRefreshOperationResult{};
@@ -170,7 +164,7 @@ TEST_CASE("list refresh endpoint carries force and exact one-list acceptance") {
 }
 
 TEST_CASE("list refresh endpoint propagates runtime apply failure instead of HTTP OK") {
-    ListsRefreshApiFixture fixture(test_support::isolated_api_port(4));
+    ListsRefreshApiFixture fixture;
     const ListRefreshOperationResult partial{
         {"one"}, {"one"}, {}, false, {}};
     for (const auto* stage : {"prepare", "owner_handoff", "terminal_wait", "terminal"}) {
@@ -201,7 +195,7 @@ TEST_CASE("list refresh endpoint propagates runtime apply failure instead of HTT
 }
 
 TEST_CASE("list refresh endpoint allows successful cache-only updates") {
-    ListsRefreshApiFixture fixture(test_support::isolated_api_port(5));
+    ListsRefreshApiFixture fixture;
     for (const auto& result : {
              ListRefreshOperationResult{{"one"}, {}, {}, false,
                                         "Lists refreshed; no updates found"},

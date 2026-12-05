@@ -31,7 +31,7 @@ import {
 } from "@/lib/native-mutation-lock"
 import {
   cancelActiveNativeWireGuardImportCompletion,
-  readBackgroundNativeWireGuardImportCompletionTag,
+  readBackgroundNativeWireGuardImportCompletion,
   readStagedNativeWireGuardImportCompletion,
   subscribeNativeWireGuardImportCompletion,
   NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID,
@@ -114,13 +114,20 @@ export function NativeMutationRecovery({
   const [finishedPass, setFinishedPass] = useState(0)
   const automaticImportRecoveryAttempts = useRef(0)
   const automaticDeleteRecoveryAttempts = useRef(0)
-  const completionTag = useSyncExternalStore(
+  const completionPlan = useSyncExternalStore(
     subscribeNativeWireGuardImportCompletion,
-    readBackgroundNativeWireGuardImportCompletionTag,
+    readBackgroundNativeWireGuardImportCompletion,
     () => undefined
   )
-  const [settledCompletionTag, setSettledCompletionTag] = useState<string>()
-  const completionAttempts = useRef({ tag: completionTag, count: 0 })
+  const [settled, setSettled] = useState<{
+    plan: NonNullable<typeof completionPlan>
+    uncertain: boolean
+  }>()
+  const completionAttempts = useRef({ plan: completionPlan, count: 0 })
+  const retryCompletion = () => {
+    completionAttempts.current = { plan: completionPlan, count: 0 }
+    setSettled(undefined)
+  }
 
   useEffect(
     () => subscribeNativeMutationLock((nextLock) => setLock(nextLock)),
@@ -272,10 +279,10 @@ export function NativeMutationRecovery({
   // non-secret plan survives until its tracker/route are actually saved.
   // Reconcile that separate step without replaying the native import.
   const onImportCompletionTimer = useEffectEvent(async () => {
-    if (busy || !completionTag) return
-    const tag = completionTag
-    if (completionAttempts.current.tag !== tag) {
-      completionAttempts.current = { tag, count: 0 }
+    if (busy || !completionPlan) return
+    const plan = completionPlan
+    if (completionAttempts.current.plan !== plan) {
+      completionAttempts.current = { plan, count: 0 }
     }
     setBusy("import")
     try {
@@ -287,13 +294,19 @@ export function NativeMutationRecovery({
           detail = message
         })
       ).catch(() => undefined)
-      if (readStagedNativeWireGuardImportCompletion()?.tag !== tag) return
+      if (readBackgroundNativeWireGuardImportCompletion() !== plan) return
       if (result === true) {
-        setSettledCompletionTag(tag)
+        setSettled({ plan, uncertain: false })
       } else if (result === false || ++completionAttempts.current.count >= 8) {
         // Keep the plan: retry continues linking, never recreates the VPN.
-        setSettledCompletionTag(tag)
+        setSettled({ plan, uncertain: result === undefined })
         onImportCompletionStalled?.()
+        if (result === undefined) {
+          // An unavailable snapshot is not a failed link. Leave a quiet retry
+          // on the page (the setup wizard already provides its own).
+          toast.dismiss(NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID)
+          return
+        }
         toast.error(
           <div className="space-y-2">
             <div>{t("transports.nativeImport.completionPending")}</div>
@@ -303,10 +316,7 @@ export function NativeMutationRecovery({
             id: NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID,
             action: {
               label: t("common.retry"),
-              onClick: () => {
-                completionAttempts.current = { tag, count: 0 }
-                setSettledCompletionTag(undefined)
-              },
+              onClick: retryCompletion,
             },
           }
         )
@@ -321,8 +331,8 @@ export function NativeMutationRecovery({
 
   useEffect(() => {
     if (
-      !completionTag ||
-      completionTag === settledCompletionTag ||
+      !completionPlan ||
+      completionPlan === settled?.plan ||
       busy ||
       lock ||
       importNeedsRecovery ||
@@ -335,8 +345,8 @@ export function NativeMutationRecovery({
     return () => window.clearTimeout(timeout)
   }, [
     busy,
-    completionTag,
-    settledCompletionTag,
+    completionPlan,
+    settled,
     lock,
     importNeedsRecovery,
     deleteNeedsRecovery,
@@ -441,6 +451,30 @@ export function NativeMutationRecovery({
     return () => window.clearTimeout(timeout)
   }, [busy, deleteNeedsRecovery, finishedPass])
 
+  if (
+    settled?.uncertain &&
+    settled.plan === completionPlan &&
+    !onImportCompletionStalled
+  ) {
+    return (
+      <div
+        className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
+        role="status"
+      >
+        {t("transports.nativeImport.checkPaused", {
+          name: settled.plan.displayName,
+        })}
+        <Button
+          type="button"
+          variant="link"
+          disabled={!!busy || !!lock}
+          onClick={retryCompletion}
+        >
+          {t("common.retry")}
+        </Button>
+      </div>
+    )
+  }
   if (!show) return null
 
   return (

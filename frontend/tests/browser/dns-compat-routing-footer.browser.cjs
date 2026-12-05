@@ -173,6 +173,89 @@ test("the authenticated app mounts with seven legacy DNS rules from GET /api/con
   assert.deepEqual(writes, ["/api/auth/login"])
 })
 
+test("Interfaces reconciles a saved VPN after reload without an import or false error", async (t) => {
+  const { page, writes, errors } = await fixture(t)
+  const key = "keen-pbr.native-wireguard-import-completion.v1"
+  const plan = {
+    version: 1,
+    tag: "vpn",
+    displayName: "Test VPN",
+    createOutbound: true,
+    autoStart: false,
+    identity: {
+      firmwareInterface: "Wireguard0",
+      kernelInterface: "nwg0",
+      kind: "amnezia_wireguard",
+    },
+  }
+  const tracker = {
+    tag: plan.tag,
+    type: "native",
+    interface: plan.identity.kernelInterface,
+    display_name: plan.displayName,
+    auto_start: false,
+  }
+  let visible = true
+  await page.route("**/api/transports/config", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: visible ? [tracker] : [] })
+      : route.fallback()
+  )
+  // The fixture has a matching saved outbound but no live NDMS inventory.
+  // Model an unavailable snapshot explicitly, without HTTP retry backoff.
+  await page.route("**/api/system/ndms/interfaces", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({
+          json: {
+            available: false,
+            interfaces: [],
+            retained_deletions: [],
+            required_guards: [],
+            native_mutation_status: {
+              observed_import_journal_state: "clean",
+              observed_delete_journal_state: "clean",
+            },
+          },
+        })
+      : route.fallback()
+  )
+  const reopen = async () => {
+    await page.evaluate(
+      ([key, value]) => sessionStorage.setItem(key, value),
+      [key, JSON.stringify(plan)]
+    )
+    await page.goto(origin + "/transports")
+  }
+  const cleared = () =>
+    page.waitForFunction((key) => !sessionStorage.getItem(key), key, {
+      timeout: 18000,
+    })
+  const warning = page.getByText(/Панель пока не подтвердила привязку VPN/)
+  await page.goto(origin)
+  await reopen()
+  await cleared()
+  assert.equal(await warning.count(), 0)
+
+  // Missing evidence is not failure. Keep the plan and retry in place.
+  visible = false
+  await page.goto(origin)
+  await reopen()
+  const retry = page
+    .getByRole("status")
+    .filter({ hasText: plan.displayName })
+    .getByRole("button", { name: "Повторить" })
+  await retry.waitFor({ timeout: 60000 })
+  assert.equal(await warning.count(), 0)
+  assert.ok(await page.evaluate((key) => sessionStorage.getItem(key), key))
+  visible = true
+  await retry.click()
+  await cleared()
+  await retry.waitFor({ state: "hidden" })
+  assert.equal(await warning.count(), 0)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(writes, [])
+})
+
 async function verifyEditorActions(t, editor) {
   const phone = await fixture(t, { mobile: true })
   const desktop = await fixture(t)

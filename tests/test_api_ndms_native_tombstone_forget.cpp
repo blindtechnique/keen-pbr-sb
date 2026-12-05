@@ -132,7 +132,7 @@ public:
           context_(test_support::make_minimal_api_context(
               broadcaster_,
               "/tmp/keen-pbr-native-forget-api-config.json")),
-          server_(config()),
+          server_(ApiConfig{}),
           callback_(std::move(callback)) {
         context_.reserve_ndms_native_tombstone_forget_fn = [this]() {
             reservation_attempts_.fetch_add(1U, std::memory_order_relaxed);
@@ -160,9 +160,9 @@ public:
                 return callback_(request);
             };
         register_ndms_native_tombstone_forget_handler(server_, context_);
-        server_.start();
+        const int port = server_.start_on_loopback_for_testing();
         client_ = std::make_unique<httplib::Client>(
-            "127.0.0.1", port());
+            "127.0.0.1", port);
     }
 
     ~NativeForgetApiFixture() { server_.stop(); }
@@ -200,13 +200,6 @@ public:
     }
 
 private:
-    static int port() { return test_support::isolated_api_port(2); }
-    static ApiConfig config() {
-        ApiConfig value;
-        value.listen = "127.0.0.1:" + std::to_string(port());
-        return value;
-    }
-
     ForgetAuthDirectory auth_directory_;
     test_support::EnvironmentVariableGuard auth_file_;
     TrustedLocalConnectionEvaluatorGuard trusted_transport_;

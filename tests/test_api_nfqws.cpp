@@ -55,9 +55,8 @@ public:
 } // namespace
 
 TEST_CASE("nfqws removed reload is rejected before service or firewall mutation") {
-    const int port = test_support::isolated_api_port(7);
     test_support::EnvironmentVariableGuard auth_file(
-        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path(port));
+        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path());
     NfqwsApiTemporaryFile live;
     SseBroadcaster broadcaster;
     auto context = test_support::make_minimal_api_context(
@@ -74,11 +73,9 @@ TEST_CASE("nfqws removed reload is rejected before service or firewall mutation"
         status = 0;
         return std::string{};
     };
-    ApiConfig config;
-    config.listen = "127.0.0.1:" + std::to_string(port);
-    ApiServer server(config);
+    ApiServer server(ApiConfig{});
     register_nfqws_handler_for_test(server, context, std::move(hooks));
-    server.start();
+    const int port = server.start_on_loopback_for_testing();
     httplib::Client client("127.0.0.1", port);
     for (const auto* command : {"reload", "", "unknown"}) {
         const auto response = client.Post(
@@ -97,9 +94,8 @@ TEST_CASE("nfqws removed reload is rejected before service or firewall mutation"
 }
 
 TEST_CASE("nfqws apply rejects an invalid candidate before every mutation") {
-    const int port = test_support::isolated_api_port(7);
     test_support::EnvironmentVariableGuard auth_file(
-        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path(port));
+        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path());
     NfqwsApiTemporaryFile live;
     SseBroadcaster broadcaster;
     auto context = test_support::make_minimal_api_context(
@@ -134,11 +130,9 @@ TEST_CASE("nfqws apply rejects an invalid candidate before every mutation") {
         return std::string("restarted\n");
     };
 
-    ApiConfig config;
-    config.listen = "127.0.0.1:" + std::to_string(port);
-    ApiServer server(config);
+    ApiServer server(ApiConfig{});
     register_nfqws_handler_for_test(server, context, std::move(hooks));
-    server.start();
+    const int port = server.start_on_loopback_for_testing();
     httplib::Client client("127.0.0.1", port);
     const auto request = nlohmann::json{
         {"action", "apply_strategy"},
@@ -167,9 +161,8 @@ TEST_CASE("nfqws apply rejects an invalid candidate before every mutation") {
 TEST_CASE("nfqws apply rejects unsafe writable before provision write or restart") {
     // The previous case has already stopped its server, so reusing slot 7 is
     // safe and stays within the helper's supported 0..7 range.
-    const int port = test_support::isolated_api_port(7);
     test_support::EnvironmentVariableGuard auth_file(
-        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path(port));
+        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path());
     NfqwsApiTemporaryFile live;
     SseBroadcaster broadcaster;
     auto context = test_support::make_minimal_api_context(
@@ -199,11 +192,9 @@ TEST_CASE("nfqws apply rejects unsafe writable before provision write or restart
         return std::string("restarted\n");
     };
 
-    ApiConfig config;
-    config.listen = "127.0.0.1:" + std::to_string(port);
-    ApiServer server(config);
+    ApiServer server(ApiConfig{});
     register_nfqws_handler_for_test(server, context, std::move(hooks));
-    server.start();
+    const int port = server.start_on_loopback_for_testing();
     httplib::Client client("127.0.0.1", port);
     for (const auto& base_args : {
              std::string("--writable=/tmp/attacker"),
@@ -232,9 +223,8 @@ TEST_CASE("nfqws apply rejects unsafe writable before provision write or restart
 }
 
 TEST_CASE("successful nfqws apply requests the coalesced PPE firewall reconcile") {
-    const int port = test_support::isolated_api_port(7);
     test_support::EnvironmentVariableGuard auth_file(
-        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path(port));
+        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path());
     SseBroadcaster broadcaster;
     auto context = test_support::make_minimal_api_context(
         broadcaster, "/tmp/keen-pbr-nfqws-api-ppe-context.json");
@@ -260,11 +250,9 @@ TEST_CASE("successful nfqws apply requests the coalesced PPE firewall reconcile"
         return std::string("restarted\n");
     };
 
-    ApiConfig config;
-    config.listen = "127.0.0.1:" + std::to_string(port);
-    ApiServer server(config);
+    ApiServer server(ApiConfig{});
     register_nfqws_handler_for_test(server, context, std::move(hooks));
-    server.start();
+    const int port = server.start_on_loopback_for_testing();
     httplib::Client client("127.0.0.1", port);
     const auto response = client.Post(
         "/api/nfqws",
@@ -287,9 +275,8 @@ TEST_CASE("successful nfqws apply requests the coalesced PPE firewall reconcile"
 }
 
 TEST_CASE("nfqws guarded upgrade acquires the lease before every mutation") {
-    const int port = test_support::isolated_api_port(7);
     test_support::EnvironmentVariableGuard auth_file(
-        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path(port));
+        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path());
     SseBroadcaster broadcaster;
     auto context = test_support::make_minimal_api_context(
         broadcaster, "/tmp/keen-pbr-nfqws-api-lease-context.json");
@@ -310,11 +297,9 @@ TEST_CASE("nfqws guarded upgrade acquires the lease before every mutation") {
             75);
     };
 
-    ApiConfig config;
-    config.listen = "127.0.0.1:" + std::to_string(port);
-    ApiServer server(config);
+    ApiServer server(ApiConfig{});
     register_nfqws_handler_for_test(server, context, {});
-    server.start();
+    const int port = server.start_on_loopback_for_testing();
     httplib::Client client("127.0.0.1", port);
     const auto status_response = client.Get("/api/nfqws");
     const auto response = client.Post(

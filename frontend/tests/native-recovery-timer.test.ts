@@ -28,7 +28,7 @@ test("a clean native WAL cannot erase the unfinished panel completion plan", asy
     )
   ).text()
   expect(source).not.toContain("clearStagedNativeWireGuardImportCompletion")
-  expect(source).toContain("readBackgroundNativeWireGuardImportCompletionTag")
+  expect(source).toContain("readBackgroundNativeWireGuardImportCompletion")
   expect(source).toContain("const onImportCompletionTimer = useEffectEvent")
   const completionWorker = source.slice(
     source.indexOf("const onImportCompletionTimer"),
