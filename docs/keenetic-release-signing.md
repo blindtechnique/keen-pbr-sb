@@ -19,6 +19,27 @@ Full and headless IPKs carry `/opt/etc/keen-pbr/keys/release-public.pem` and
 `/opt/usr/lib/keen-pbr/release-verify.sh`, and depend on Entware `openssl-util`.
 No private key is shipped in Git, the WebUI, an IPK, a release asset or a log.
 
+## Release descriptions (not signed)
+
+Before publishing, put user-facing changes under `## [Unreleased]` in the
+channel's `CHANGELOG.md`. After publication, move them to a dated
+`## [3.3.2-YYYYMMDDhhmmss] — title` section with the actual IPK version and
+release link. Keep Alpha and main histories separate. No package rebuild is
+needed to correct GitHub release text; edit the description separately if
+you change the journal after publication.
+
+The publishers run the reviewed `build_scripts/release_notes.py` against the
+frozen source. An exact version section wins, then new pending notes relative
+to the previous channel tag, with a base-version fallback for older journals.
+Without a summary, the publisher lists recent commit subjects. When a previous
+tag exists the comparison link always leads to the complete diff.
+
+The panel combines the offered description with intervening channel releases
+and the current branch journal. Numbered journal entries take precedence for
+historical versions. The displayed history is bounded (100 recent GitHub
+releases plus the journal, 64 KiB of Markdown). Neither the journal nor the
+release description supplies installer versions, URLs, hashes or signatures.
+
 ## Signed files
 
 Releases contain full architecture-specific IPKs, compatibility `SHA256SUMS`,

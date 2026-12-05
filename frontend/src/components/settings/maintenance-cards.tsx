@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import type { SystemUpdateStatus } from "@/api/generated/model"
 import { UpdateChannelControl } from "./update-channel-control"
 import { UpdateTransportControl } from "./update-transport-control"
@@ -76,6 +76,7 @@ type SoftwareUpdateStatus = Partial<
     | "package_rollback_available"
     | "check_error"
     | "cached"
+    | "release_notes_incomplete"
   >
 > &
   Pick<
@@ -982,16 +983,23 @@ function UpdateProgress({ status }: { status: SoftwareUpdateStatus }) {
   )
 }
 
+const ReleaseMarkdown = lazy(() => import("./release-markdown"))
+
 function ReleaseNotes({ status }: { status: SoftwareUpdateStatus }) {
   const { t } = useTranslation()
 
   return (
-    <div className="space-y-3 rounded-md border p-4">
+    <div className="min-w-0 space-y-3">
       <div>
         <p className="font-medium">
-          {t("pages.settings.softwareUpdate.changesTitle", {
-            version: status.latest,
-          })}
+          {status.available
+            ? t("pages.settings.softwareUpdate.changesRange", {
+                current: status.current,
+                version: status.latest,
+              })
+            : t("pages.settings.softwareUpdate.changesTitle", {
+                version: status.latest,
+              })}
         </p>
         {status.release_name ? (
           <p className="mt-1 text-sm text-muted-foreground">
@@ -1000,14 +1008,30 @@ function ReleaseNotes({ status }: { status: SoftwareUpdateStatus }) {
         ) : null}
       </div>
       {status.release_notes ? (
-        <div className="max-h-80 overflow-auto rounded bg-muted p-3 text-sm whitespace-pre-wrap">
-          {status.release_notes}
+        <div className="max-h-80 min-w-0 overflow-auto [overflow-wrap:anywhere]">
+          <Suspense
+            fallback={
+              <div className="whitespace-pre-wrap text-sm">
+                {status.release_notes}
+              </div>
+            }
+          >
+            <ReleaseMarkdown
+              text={status.release_notes}
+              channel={status.channel}
+            />
+          </Suspense>
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
           {t("pages.settings.softwareUpdate.releaseNotesMissing")}
         </p>
       )}
+      {status.release_notes && status.release_notes_incomplete ? (
+        <p className="text-sm text-muted-foreground">
+          {t("pages.settings.softwareUpdate.partialHistory")}
+        </p>
+      ) : null}
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
         {status.release_url ? (
           <a

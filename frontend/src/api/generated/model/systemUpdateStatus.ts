@@ -32,10 +32,12 @@ export type SystemUpdateStatus = SystemUpdateLocalStatus & {
    */
   current_ahead: boolean;
   release_name: string;
-  /** Truncated to 64 KiB with a trailing ellipsis. */
+  /** Available Markdown notes for the selected channel, newest first, limited to 64 KiB. */
   release_notes: string;
+  /** Some history could not be loaded or displayed. This never prevents installation. */
+  release_notes_incomplete?: boolean;
   release_url: string;
-  /** Empty unless the tag passed validation, so an unexpected tag cannot be turned into a link.
+  /** Current CHANGELOG.md on the selected channel branch, or empty if the channel is unknown.
    */
   changelog_url: string;
   /** The release half was served from the local cache. */

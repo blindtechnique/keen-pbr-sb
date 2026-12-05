@@ -58,6 +58,7 @@ jobs:
           build_scripts.tests.test_keenetic_release_signatures
           build_scripts.tests.test_signed_update_integration
           build_scripts.tests.test_resolve_release_source
+          build_scripts.tests.test_release_notes
           build_scripts.tests.test_release_workflow -v
 
   frontend:
@@ -471,6 +472,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          fetch-depth: 0
 
       - name: Checkout reviewed release signing tools
         uses: actions/checkout@v6
@@ -545,30 +547,9 @@ jobs:
       - name: Extract release notes from CHANGELOG
         run: |
           set -euo pipefail
-          notes_versions=("${RELEASE_TAG#v}")
-          if [[ "${notes_versions[0]}" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-[0-9]{14}$ ]]; then
-            notes_versions+=("${BASH_REMATCH[1]}")
-          fi
-          : > RELEASE_BODY.md
-          if [ -f CHANGELOG.md ]; then
-            for notes_version in "${notes_versions[@]}"; do
-              if awk -v heading="## [$notes_version]" '
-                /^## / {
-                  include = index($0, heading) == 1 && substr($0, length(heading) + 1) ~ /^([[:space:]]|$)/
-                  if (include) found = 1
-                  next
-                }
-                include {print}
-                END {exit found ? 0 : 1}
-              ' CHANGELOG.md > RELEASE_BODY.md; then
-                break
-              fi
-            done
-          fi
-          if ! [ -s RELEASE_BODY.md ]; then
-            echo "Автоматическая сборка $RELEASE_TAG. Подробности в CHANGELOG.md." > RELEASE_BODY.md
-          fi
-          cat RELEASE_BODY.md
+          python3 -I .release-signing-tools/build_scripts/release_notes.py \
+            --channel main --version "${RELEASE_TAG#v}" \
+            --source "$SOURCE_SHA" --repository "$GITHUB_REPOSITORY" > RELEASE_BODY.md
 
       - name: Create GitHub Pre-release
         env:
@@ -606,6 +587,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          fetch-depth: 0
 
       - name: Checkout reviewed release signing tools
         uses: actions/checkout@v6
@@ -697,30 +679,9 @@ jobs:
               exit "$tag_status"
             fi
           fi
-          notes_versions=("${RELEASE_TAG#v}")
-          if [[ "${notes_versions[0]}" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-[0-9]{14}$ ]]; then
-            notes_versions+=("${BASH_REMATCH[1]}")
-          fi
-          : > BETA_NOTES.md
-          if [ -f CHANGELOG.md ]; then
-            for notes_version in "${notes_versions[@]}"; do
-              if awk -v heading="## [$notes_version]" '
-                /^## / {
-                  include = index($0, heading) == 1 && substr($0, length(heading) + 1) ~ /^([[:space:]]|$)/
-                  if (include) found = 1
-                  next
-                }
-                include {print}
-                END {exit found ? 0 : 1}
-              ' CHANGELOG.md > BETA_NOTES.md; then
-                break
-              fi
-            done
-          fi
-          if ! [ -s BETA_NOTES.md ]; then
-            printf 'Beta build from `%s`.\n\nKeenetic profiles: aarch64-3.10, mips-3.4, mipsel-3.4.\n\nAutomatic stable updates remain unchanged until promotion. See [CHANGELOG](https://github.com/%s/blob/%s/CHANGELOG.md).\n' \
-              "$SOURCE_SHA" "$GITHUB_REPOSITORY" "$SOURCE_SHA" > BETA_NOTES.md
-          fi
+          python3 -I .release-signing-tools/build_scripts/release_notes.py \
+            --channel main --version "${RELEASE_TAG#v}" \
+            --source "$SOURCE_SHA" --repository "$GITHUB_REPOSITORY" > BETA_NOTES.md
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --target "$SOURCE_SHA" --prerelease --latest=false \
             --title "keen-pbr-sb $RELEASE_TAG — Beta" --notes-file BETA_NOTES.md \
@@ -745,6 +706,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          fetch-depth: 0
 
       - name: Checkout reviewed release signing tools
         uses: actions/checkout@v6
@@ -854,8 +816,9 @@ jobs:
           package=$(basename "${packages[0]}")
           version=${package#keen-pbr_}
           version=${version%_keenetic_aarch64-3.10.ipk}
-          printf 'Alpha %s. Keenetic/Netcraze profiles: aarch64-3.10, mips-3.4, mipsel-3.4. Builds do not imply hardware acceptance on every profile.\n\nSource: `%s`.\n\nSigned manifest and SHA256SUMS are attached. This prerelease does not change Stable/Latest.\n\nInstallation with wget or curl, requirements and known limitations: [Alpha README](https://github.com/%s/blob/%s/README.md#установка-alpha).\n' \
-            "$version" "$SOURCE_SHA" "$GITHUB_REPOSITORY" "$SOURCE_SHA" > ALPHA_NOTES.md
+          python3 -I .release-signing-tools/build_scripts/release_notes.py \
+            --channel alpha --version "$version" \
+            --source "$SOURCE_SHA" --repository "$GITHUB_REPOSITORY" > ALPHA_NOTES.md
           gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --target "$SOURCE_SHA" --prerelease --latest=false \
             --title "keen-pbr-sb $version — Alpha" --notes-file ALPHA_NOTES.md \

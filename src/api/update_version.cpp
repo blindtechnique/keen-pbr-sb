@@ -5,6 +5,8 @@
 #include <cctype>
 #include <cstdint>
 #include <limits>
+#include <map>
+#include <sstream>
 #include <optional>
 #include <vector>
 #include <array>
@@ -240,6 +242,156 @@ bool release_cache_matches_channel(const nlohmann::json& cache,
         cached_channel->get<std::string>() == channel &&
         release != cache.end() && release_matches_channel(*release, channel) &&
         !published_fork_version(*release).empty();
+}
+
+std::string channel_changelog_url(const std::string& channel, bool raw) {
+    if (!valid_update_channel(channel)) return {};
+    const std::string root = raw
+        ? "https://raw.githubusercontent.com/blindtechnique/keen-pbr-sb/"
+        : "https://github.com/blindtechnique/keen-pbr-sb/blob/";
+    return root + (channel == "alpha" ? "alpha" : "main") + "/CHANGELOG.md";
+}
+
+namespace {
+
+std::string note_text(const nlohmann::json& release, const char* key) {
+    const auto it = release.find(key);
+    return it != release.end() && it->is_string() ? it->get<std::string>() : std::string{};
+}
+
+bool limit_notes(UpdateNotes& notes) {
+    constexpr std::size_t limit = 64U * 1024U;
+    if (notes.markdown.size() <= limit) return false;
+    constexpr std::string_view suffix = "\n\n…";
+    auto end = limit - suffix.size();
+    // Do not cut through UTF-8 or publish invalid JSON when a long entry is clipped.
+    while (end && (static_cast<unsigned char>(notes.markdown[end]) & 0xc0U) == 0x80U) --end;
+    const auto paragraph = notes.markdown.rfind("\n\n", end);
+    if (paragraph != std::string::npos && paragraph > end / 2) end = paragraph;
+    notes.markdown.resize(end);
+    notes.markdown += suffix;
+    notes.incomplete = true;
+    return true;
+}
+
+// The historical journals also use linked headings and a " · Alpha" suffix.
+// Only a numbered level-two heading starts a release; the next H2 always ends it.
+template<class Add>
+void journal_sections(const std::string& text, Add add) {
+    std::istringstream lines(text);
+    std::string line, version, title, body, fence;
+    auto finish = [&] {
+        if (!version.empty()) add(version, body, title);
+        version.clear();
+        title.clear();
+        body.clear();
+    };
+    while (std::getline(lines, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto start = line.find_first_not_of(' ');
+        if (start <= 3 && (line[start] == '`' || line[start] == '~')) {
+            const auto end = line.find_first_not_of(line[start], start);
+            const auto count = (end == std::string::npos ? line.size() : end) - start;
+            if (fence.empty() && count >= 3) fence = line.substr(start, count);
+            else if (!fence.empty() && line[start] == fence.front() && count >= fence.size() &&
+                     line.find_first_not_of(" \t", start + count) == std::string::npos)
+                fence.clear();
+        }
+        if (fence.empty() && line.compare(0, 3, "## ") == 0) {
+            finish();
+            if (line.compare(0, 4, "## [") != 0) continue;
+            const auto close = line.find(']', 4);
+            if (close == std::string::npos) continue;
+            version = line.substr(4, close - 4);
+            const auto label = version.find(" · ");
+            if (label != std::string::npos) version.resize(label);
+            if (!parse_fork_version(version)) version.clear();
+            auto suffix = close + 1;
+            if (line.compare(suffix, 1, "(") == 0) {
+                const auto link_end = line.find(')', suffix);
+                suffix = link_end == std::string::npos ? line.size() : link_end + 1;
+            }
+            if (suffix < line.size() && (line[suffix] == ' ' || line[suffix] == '\t'))
+                title = line.substr(suffix);
+            continue;
+        }
+        if (!version.empty()) body += line + "\n";
+    }
+    finish();
+}
+
+} // namespace
+
+UpdateNotes update_notes(const std::string& current, const std::string& channel,
+                         const nlohmann::json& target, const nlohmann::json& published,
+                         const std::string& changelog) {
+    const auto latest = published_fork_version(target);
+    UpdateNotes result{note_text(target, "body"), false};
+    if (!valid_update_channel(channel) || !is_newer_fork_version(latest, current)) {
+        limit_notes(result);
+        return result;
+    }
+
+    // Only validated versions enter this numeric comparator. Equivalent spellings
+    // (v prefix, old -sb.N numbering) must not produce duplicate entries.
+    struct Entry { std::string body, title; };
+    std::map<std::string, Entry, decltype(&is_newer_fork_version)> entries(
+        &is_newer_fork_version);
+    bool reached_current = false;
+    bool numbered_journal = false;
+    auto add = [&](const std::string& version, const std::string& text,
+                   const std::string& title = {}) {
+        if (!parse_fork_version(version)) return;
+        if (!is_newer_fork_version(version, current)) {
+            reached_current = true;
+            return;
+        }
+        if (is_newer_fork_version(version, latest)) return;
+        const auto first = text.find_first_not_of(" \r\n\t");
+        if (first == std::string::npos) {
+            entries.try_emplace(version);
+            return;
+        }
+        entries[version] = {text.substr(first, text.find_last_not_of(" \r\n\t") - first + 1), title};
+    };
+
+    // A new release can predate its journal entry. Published notes fill those
+    // gaps, the edited journal wins for historical versions, and the exact
+    // target's GitHub description remains authoritative for the offered IPK.
+    if (published.is_array()) {
+        for (auto it = published.rbegin(); it != published.rend(); ++it) {
+            try {
+                if (!release_matches_channel(*it, channel)) continue;
+                add(published_fork_version(*it), note_text(*it, "body"));
+            } catch (const nlohmann::json::exception&) {
+                result.incomplete = true;
+            }
+        }
+    }
+    const bool feed_reached_current = reached_current;
+    journal_sections(changelog, [&](const auto& version, const auto& body, const auto& title) {
+        numbered_journal = true;
+        add(version, body, title);
+    });
+    add(latest, result.markdown);
+    result.incomplete = result.incomplete || !published.is_array() || !numbered_journal ||
+                        !reached_current || (published.size() >= 100 && !feed_reached_current);
+    result.markdown.clear();
+    for (const auto& entry : entries) {
+        const auto& body = entry.second.body;
+        if (body.empty()) {
+            result.incomplete = true;
+            continue;
+        }
+        if (!result.markdown.empty()) result.markdown += "\n\n";
+        const auto version = entry.first.front() == 'v' ? entry.first.substr(1) : entry.first;
+        // Some published descriptions already open with a version heading.
+        if (body.compare(0, 3, "## ") != 0 || body.find(version) >= body.find('\n'))
+            result.markdown += "## " + version + entry.second.title + "\n\n";
+        result.markdown += body;
+        if (limit_notes(result)) break;
+    }
+    return result;
 }
 
 } // namespace keen_pbr3

@@ -5398,14 +5398,16 @@ components:
               type: string
             release_notes:
               type: string
-              description: Truncated to 64 KiB with a trailing ellipsis.
+              description: Available Markdown notes for the selected channel, newest first, limited to 64 KiB.
+            release_notes_incomplete:
+              type: boolean
+              description: Some history could not be loaded or displayed. This never prevents installation.
             release_url:
               type: string
             changelog_url:
               type: string
               description: >
-                Empty unless the tag passed validation, so an unexpected tag
-                cannot be turned into a link.
+                Current CHANGELOG.md on the selected channel branch, or empty if the channel is unknown.
             cached:
               type: boolean
               description: The release half was served from the local cache.
