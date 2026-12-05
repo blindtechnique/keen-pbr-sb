@@ -19,7 +19,9 @@ struct UpdateNotes {
 std::string channel_changelog_url(const std::string& channel, bool raw = false);
 UpdateNotes update_notes(const std::string& current, const std::string& channel,
                          const nlohmann::json& target, const nlohmann::json& published,
-                         const std::string& changelog);
+                         const std::string& changelog,
+                         const std::string& installed_channel = {},
+                         const std::string& installed_changelog = {});
 // Release tags retain the legacy -sb.N format; IPKs carry the build timestamp.
 // This is discovery metadata only. The installer verifies package signatures.
 std::string published_fork_version(const nlohmann::json& release);

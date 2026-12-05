@@ -260,6 +260,7 @@ void write_release_cache(const nlohmann::json& release,
                          const std::string& channel,
                          const std::string& outbound,
                          const std::string& current,
+                         const std::string& installed_channel,
                          const UpdateNotes& notes,
                          std::int64_t cached_at) {
     AtomicFileWriteOptions options;
@@ -271,7 +272,8 @@ void write_release_cache(const nlohmann::json& release,
         write_file_atomically(
             kReleaseCacheFile,
             nlohmann::json{{"cached_at", cached_at}, {"release", release},
-                           {"notes_from", current}, {"notes", notes.markdown},
+                           {"notes_from", current}, {"notes_channel", installed_channel},
+                           {"delta_notes", notes.markdown},
                            {"notes_incomplete", notes.incomplete},
                            {"channel", channel}, {"download_outbound", outbound}}
                 .dump(),
@@ -335,7 +337,8 @@ std::string download_history(const std::string& url, const UpdateDownloadBinding
 }
 
 nlohmann::json download_latest_release(const std::string& channel, const std::string& outbound,
-                                       const std::string& current, UpdateNotes& notes) {
+                                       const std::string& current, const std::string& installed_channel,
+                                       UpdateNotes& notes) {
     if (channel != "alpha" && channel != "stable")
         throw std::runtime_error("Installed update channel is missing or invalid");
     const std::string releases = "https://api.github.com/repos/blindtechnique/keen-pbr-sb/releases";
@@ -352,21 +355,24 @@ nlohmann::json download_latest_release(const std::string& channel, const std::st
     const auto latest = published_fork_version(release);
     if (latest.empty())
         throw std::runtime_error("No published package found in the installed update channel");
-    std::string journal;
+    std::string journal, installed_journal;
     if (is_newer_fork_version(latest, current)) {
         if (channel == "stable") {
             metadata = nlohmann::json::parse(
                 download_history(list, binding, 8U * 1024U * 1024U), nullptr, false);
         }
         journal = download_history(channel_changelog_url(channel, true), binding, 512U * 1024U);
+        if (installed_channel != channel)
+            installed_journal = download_history(channel_changelog_url(installed_channel, true),
+                                                 binding, 512U * 1024U);
     }
     try {
-        notes = update_notes(current, channel, release, metadata, journal);
+        notes = update_notes(current, channel, release, metadata, journal,
+                             installed_channel, installed_journal);
         // Reject malformed UTF-8 from raw Markdown before caching or serving it.
         (void)nlohmann::json(notes.markdown).dump();
     } catch (const nlohmann::json::exception&) {
-        notes = update_notes(current, channel, release, nullptr, {});
-        notes.incomplete = true;
+        notes = {{}, true};
     }
     return release;
 }
@@ -400,15 +406,20 @@ nlohmann::json software_update_status(bool force_remote_check) {
         check_error = error.what();
     }
 
+    // A package upgrade can leave a valid pin but an obsolete range or a
+    // pre-delta cache containing the full GitHub description.
+    const bool same_range = release_string(cache, "notes_from") == current &&
+        release_string(cache, "notes_channel") == installed_channel &&
+        cache.contains("delta_notes") && cache["delta_notes"].is_string();
     if (!check_error.empty()) {
         // An invalid preference is not authority to switch channels.
-    } else if (!force_remote_check && release_cache_is_fresh(cache, channel, outbound, now)) {
+    } else if (!force_remote_check && same_range && release_cache_is_fresh(cache, channel, outbound, now)) {
         release = cache["release"];
         cached = true;
     } else {
         try {
-            release = download_latest_release(channel, outbound, current, notes);
-            write_release_cache(release, channel, outbound, current, notes, now);
+            release = download_latest_release(channel, outbound, current, installed_channel, notes);
+            write_release_cache(release, channel, outbound, current, installed_channel, notes, now);
         } catch (const std::exception& error) {
             check_error = error.what();
             if (release_cache_matches_channel(cache, channel) &&
@@ -425,14 +436,12 @@ nlohmann::json software_update_status(bool force_remote_check) {
         check_error = "Release metadata does not identify a single Keenetic package version";
     }
     if (cached) {
-        // A package upgrade may leave a valid release pin but a different range.
-        if (release_string(cache, "notes_from") == current && cache.contains("notes") &&
-            cache["notes"].is_string()) {
-            notes.markdown = release_string(cache, "notes");
+        if (same_range) {
+            notes.markdown = release_string(cache, "delta_notes");
             notes.incomplete = !cache.contains("notes_incomplete") ||
                                cache["notes_incomplete"] != false;
         } else {
-            notes = update_notes(current, channel, release, nullptr, {});
+            notes = {{}, true};
         }
     }
     const auto release_url = release_string(release, "html_url");

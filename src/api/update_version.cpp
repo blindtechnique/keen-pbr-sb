@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
 #include <optional>
 #include <vector>
@@ -274,30 +275,35 @@ bool limit_notes(UpdateNotes& notes) {
     return true;
 }
 
+bool skip_fenced(const std::string& line, std::string& fence) {
+    const bool inside = !fence.empty();
+    const auto start = line.find_first_not_of(' ');
+    if (start <= 3 && (line[start] == '`' || line[start] == '~')) {
+        const auto end = line.find_first_not_of(line[start], start);
+        const auto count = (end == std::string::npos ? line.size() : end) - start;
+        if (fence.empty() && count >= 3) fence = line.substr(start, count);
+        else if (!fence.empty() && line[start] == fence.front() && count >= fence.size() &&
+                 line.find_first_not_of(" \t", start + count) == std::string::npos)
+            fence.clear();
+    }
+    return inside || !fence.empty();
+}
+
 // The historical journals also use linked headings and a " · Alpha" suffix.
 // Only a numbered level-two heading starts a release; the next H2 always ends it.
 template<class Add>
 void journal_sections(const std::string& text, Add add) {
     std::istringstream lines(text);
-    std::string line, version, title, body, fence;
+    std::string line, version, body, fence;
     auto finish = [&] {
-        if (!version.empty()) add(version, body, title);
+        if (!version.empty()) add(version, body);
         version.clear();
-        title.clear();
         body.clear();
     };
     while (std::getline(lines, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        const auto start = line.find_first_not_of(' ');
-        if (start <= 3 && (line[start] == '`' || line[start] == '~')) {
-            const auto end = line.find_first_not_of(line[start], start);
-            const auto count = (end == std::string::npos ? line.size() : end) - start;
-            if (fence.empty() && count >= 3) fence = line.substr(start, count);
-            else if (!fence.empty() && line[start] == fence.front() && count >= fence.size() &&
-                     line.find_first_not_of(" \t", start + count) == std::string::npos)
-                fence.clear();
-        }
-        if (fence.empty() && line.compare(0, 3, "## ") == 0) {
+        if (skip_fenced(line, fence)) continue;
+        if (line.compare(0, 3, "## ") == 0) {
             finish();
             if (line.compare(0, 4, "## [") != 0) continue;
             const auto close = line.find(']', 4);
@@ -306,13 +312,6 @@ void journal_sections(const std::string& text, Add add) {
             const auto label = version.find(" · ");
             if (label != std::string::npos) version.resize(label);
             if (!parse_fork_version(version)) version.clear();
-            auto suffix = close + 1;
-            if (line.compare(suffix, 1, "(") == 0) {
-                const auto link_end = line.find(')', suffix);
-                suffix = link_end == std::string::npos ? line.size() : link_end + 1;
-            }
-            if (suffix < line.size() && (line[suffix] == ' ' || line[suffix] == '\t'))
-                title = line.substr(suffix);
             continue;
         }
         if (!version.empty()) body += line + "\n";
@@ -320,75 +319,161 @@ void journal_sections(const std::string& text, Add add) {
     finish();
 }
 
+// A public release description can recap months of work. Only the explicitly
+// delimited per-build section emitted by release_notes.py is a journal fallback.
+std::string published_changes(const nlohmann::json& release) {
+    auto body = note_text(release, "body");
+    body.erase(std::remove(body.begin(), body.end(), '\r'), body.end());
+    constexpr std::string_view heading = "### Изменения этой версии\n\n";
+    if (body.compare(0, heading.size(), heading) != 0) return {};
+    const auto end = body.find("\n\n---\n\n", heading.size());
+    if (end == std::string::npos) return {};
+    return body.substr(heading.size(), end - heading.size());
+}
+
+// Compare whole items, not substrings: two fixes for the same component may
+// be different. Keep the original Markdown for display.
+std::string change_key(const std::string& item) {
+    std::string key;
+    bool space = false;
+    bool code = false;
+    for (std::size_t i = 0; i < item.size(); ++i) {
+        const auto ch = static_cast<unsigned char>(item[i]);
+        if (ch == '`') {
+            code = !code;
+            continue;
+        }
+        // Ignore bold markers, but keep literal wildcards (especially in
+        // commands and domain names) so distinct changes cannot disappear.
+        if (!code && ch == '*' && i + 1 < item.size() && item[i + 1] == '*') {
+            ++i;
+            continue;
+        }
+        if (std::isspace(ch)) {
+            space = !key.empty();
+            continue;
+        }
+        if (space) key += ' ';
+        space = false;
+        key += static_cast<char>(ch);
+    }
+    return key;
+}
+
+// Only top-level list items describe individual changes. Prose, headings,
+// download links and historical recaps belong to the full journal.
+std::string new_items(const std::string& body, std::set<std::string>& seen, bool& has_items) {
+    std::istringstream lines(body);
+    std::string result, item, line, fence;
+    auto finish = [&] {
+        const auto key = change_key(item);
+        if (!key.empty()) {
+            has_items = true;
+            if (seen.insert(key).second) {
+                if (!result.empty()) result += '\n';
+                result += "- " + item;
+            }
+        }
+        item.clear();
+    };
+    while (std::getline(lines, line)) {
+        if (skip_fenced(line, fence)) {
+            finish();
+            continue;
+        }
+        if (line.size() > 2 && (line[0] == '-' || line[0] == '*' || line[0] == '+') &&
+            line[1] == ' ') {
+            finish();
+            item = line.substr(2);
+        } else if (!item.empty() && !line.empty() &&
+                   (line.compare(0, 2, "  ") == 0 || line[0] == '\t')) {
+            item += '\n' + line;
+        } else if (!line.empty()) {
+            finish();
+        }
+    }
+    finish();
+    return result;
+}
+
 } // namespace
 
 UpdateNotes update_notes(const std::string& current, const std::string& channel,
                          const nlohmann::json& target, const nlohmann::json& published,
-                         const std::string& changelog) {
+                         const std::string& changelog, const std::string& installed_channel,
+                         const std::string& installed_changelog) {
     const auto latest = published_fork_version(target);
-    UpdateNotes result{note_text(target, "body"), false};
-    if (!valid_update_channel(channel) || !is_newer_fork_version(latest, current)) {
-        limit_notes(result);
-        return result;
-    }
+    if (!valid_update_channel(channel) || !is_newer_fork_version(latest, current))
+        return {{}, !parse_fork_version(current) || !parse_fork_version(latest)};
 
-    // Only validated versions enter this numeric comparator. Equivalent spellings
-    // (v prefix, old -sb.N numbering) must not produce duplicate entries.
-    struct Entry { std::string body, title; };
-    std::map<std::string, Entry, decltype(&is_newer_fork_version)> entries(
-        &is_newer_fork_version);
-    bool reached_current = false;
-    bool numbered_journal = false;
-    auto add = [&](const std::string& version, const std::string& text,
-                   const std::string& title = {}) {
-        if (!parse_fork_version(version)) return;
-        if (!is_newer_fork_version(version, current)) {
-            reached_current = true;
-            return;
-        }
-        if (is_newer_fork_version(version, latest)) return;
-        const auto first = text.find_first_not_of(" \r\n\t");
-        if (first == std::string::npos) {
-            entries.try_emplace(version);
-            return;
-        }
-        entries[version] = {text.substr(first, text.find_last_not_of(" \r\n\t") - first + 1), title};
+    UpdateNotes result;
+    const bool switching = !installed_channel.empty() && installed_channel != channel;
+    // Equivalent spellings (v prefix, legacy -sb.N) share one entry.
+    using Entries = std::map<std::string, std::string, decltype(&is_newer_fork_version)>;
+    Entries entries(&is_newer_fork_version), installed(&is_newer_fork_version);
+    bool feed_reached_current = false;
+    auto collect = [&](const std::string& version, const std::string& body, bool from_installed) {
+        if (!parse_fork_version(version) || is_newer_fork_version(version, latest)) return;
+        const bool old = !is_newer_fork_version(version, current);
+        if (switching && old != from_installed) return;
+        auto& text = (old ? installed : entries)[version];
+        if (!body.empty()) text = body;
     };
-
-    // A new release can predate its journal entry. Published notes fill those
-    // gaps, the edited journal wins for historical versions, and the exact
-    // target's GitHub description remains authoritative for the offered IPK.
     if (published.is_array()) {
         for (auto it = published.rbegin(); it != published.rend(); ++it) {
             try {
-                if (!release_matches_channel(*it, channel)) continue;
-                add(published_fork_version(*it), note_text(*it, "body"));
+                const bool from_installed = switching && release_matches_channel(*it, installed_channel);
+                if (!from_installed && !release_matches_channel(*it, channel)) continue;
+                const auto version = published_fork_version(*it);
+                if (parse_fork_version(version) && !is_newer_fork_version(version, current))
+                    feed_reached_current = true;
+                collect(version, published_changes(*it), from_installed);
             } catch (const nlohmann::json::exception&) {
                 result.incomplete = true;
             }
         }
     }
-    const bool feed_reached_current = reached_current;
-    journal_sections(changelog, [&](const auto& version, const auto& body, const auto& title) {
-        numbered_journal = true;
-        add(version, body, title);
+    collect(latest, published_changes(target), false);
+    // Dated corrections in the journal outrank the generated release block,
+    // including for the offered version. Never read the moving Unreleased.
+    journal_sections(changelog, [&](const auto& version, const auto& body) {
+        collect(version, body, false);
     });
-    add(latest, result.markdown);
-    result.incomplete = result.incomplete || !published.is_array() || !numbered_journal ||
-                        !reached_current || (published.size() >= 100 && !feed_reached_current);
-    result.markdown.clear();
-    for (const auto& entry : entries) {
-        const auto& body = entry.second.body;
-        if (body.empty()) {
+    if (switching) {
+        journal_sections(installed_changelog, [&](const auto& version, const auto& body) {
+            collect(version, body, true);
+        });
+    }
+
+    std::set<std::string> seen;
+    bool have_baseline = false;
+    for (const auto& entry : installed) {
+        bool found = false;
+        new_items(entry.second, seen, found);
+        if (!is_newer_fork_version(current, entry.first)) have_baseline = found;
+    }
+    // Without the installed channel's history a combined stable release may
+    // repeat every change from Alpha. Offer the links instead of guessing.
+    if (switching && !have_baseline) return {{}, true};
+    result.incomplete = result.incomplete || !published.is_array() || !have_baseline ||
+                        (published.size() >= 100 && !feed_reached_current);
+
+    // Attribute a change to its first occurrence, then display newest first.
+    std::vector<std::pair<std::string, std::string>> groups;
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
+        bool found = false;
+        auto items = new_items(it->second, seen, found);
+        if (!found || it->second.find("… См. полный журнал.") != std::string::npos)
             result.incomplete = true;
-            continue;
-        }
+        if (!items.empty()) groups.emplace_back(it->first, std::move(items));
+    }
+    for (auto it = groups.rbegin(); it != groups.rend(); ++it) {
         if (!result.markdown.empty()) result.markdown += "\n\n";
-        const auto version = entry.first.front() == 'v' ? entry.first.substr(1) : entry.first;
-        // Some published descriptions already open with a version heading.
-        if (body.compare(0, 3, "## ") != 0 || body.find(version) >= body.find('\n'))
-            result.markdown += "## " + version + entry.second.title + "\n\n";
-        result.markdown += body;
+        if (groups.size() > 1) {
+            const auto& version = it->first;
+            result.markdown += "## " + (version.front() == 'v' ? version.substr(1) : version) + "\n\n";
+        }
+        result.markdown += it->second;
         if (limit_notes(result)) break;
     }
     return result;

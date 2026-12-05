@@ -85,7 +85,6 @@ type SoftwareUpdateStatus = Partial<
     | "latest"
     | "available"
     | "current_ahead"
-    | "release_name"
     | "release_notes"
     | "release_url"
     | "changelog_url"
@@ -105,7 +104,6 @@ const emptyUpdateStatus = (): SoftwareUpdateStatus => ({
   latest: "",
   available: false,
   current_ahead: false,
-  release_name: "",
   release_notes: "",
   release_url: "",
   changelog_url: "",
@@ -308,7 +306,6 @@ export function SoftwareUpdateCard() {
             latest: "",
             available: false,
             current_ahead: false,
-            release_name: "",
             release_notes: "",
             release_url: "",
             changelog_url: "",
@@ -990,23 +987,16 @@ function ReleaseNotes({ status }: { status: SoftwareUpdateStatus }) {
 
   return (
     <div className="min-w-0 space-y-3">
-      <div>
-        <p className="font-medium">
-          {status.available
-            ? t("pages.settings.softwareUpdate.changesRange", {
-                current: status.current,
-                version: status.latest,
-              })
-            : t("pages.settings.softwareUpdate.changesTitle", {
-                version: status.latest,
-              })}
-        </p>
-        {status.release_name ? (
-          <p className="mt-1 text-sm text-muted-foreground">
-            {status.release_name}
-          </p>
-        ) : null}
-      </div>
+      <p className="font-medium">
+        {status.available
+          ? t("pages.settings.softwareUpdate.changesRange", {
+              current: status.current,
+              version: status.latest,
+            })
+          : t("pages.settings.softwareUpdate.changesTitle", {
+              version: status.latest,
+            })}
+      </p>
       {status.release_notes ? (
         <div className="max-h-80 min-w-0 overflow-auto [overflow-wrap:anywhere]">
           <Suspense
@@ -1024,7 +1014,9 @@ function ReleaseNotes({ status }: { status: SoftwareUpdateStatus }) {
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
-          {t("pages.settings.softwareUpdate.releaseNotesMissing")}
+          {status.release_notes_incomplete === false
+            ? t("pages.settings.softwareUpdate.noNewChanges")
+            : t("pages.settings.softwareUpdate.releaseNotesMissing")}
         </p>
       )}
       {status.release_notes && status.release_notes_incomplete ? (

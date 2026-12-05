@@ -28,6 +28,11 @@ Wrong""")
         self.assertEqual(changes(journal, journal, self.version), "")
         self.assertEqual(changes(dict(journal, Unreleased="- A\n- B"), journal, self.version), "- B")
 
+    def test_pending_can_be_reordered_without_republishing_old_items(self):
+        old = {"Unreleased": "- First\n  continued\n- Second"}
+        current = {"Unreleased": "- New\n- Second\n- First continued\n- New"}
+        self.assertEqual(changes(current, old, self.version), "- New")
+
     def test_same_channel_history_and_fallback_use_pinned_git_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             original = Path.cwd()
@@ -51,6 +56,8 @@ Wrong""")
                 git("commit", "--allow-empty", "-qm", "A fix for @someone [skip ci]")
                 source = git("rev-parse", "HEAD")
                 main = render("main", self.version, source, "owner/repo")
+                self.assertTrue(main.startswith("### Изменения этой версии\n\n- [New]("))
+                self.assertIn("\n\n---\n\n[Полный журнал", main)
                 self.assertIn(f"/blob/{source}/docs/new.md", main)
                 self.assertIn("/compare/v3.3.1...", main)
                 self.assertNotIn("- Old", main)

@@ -34,9 +34,18 @@ to the previous channel tag, with a base-version fallback for older journals.
 Without a summary, the publisher lists recent commit subjects. When a previous
 tag exists the comparison link always leads to the complete diff.
 
-The panel combines the offered description with intervening channel releases
-and the current branch journal. Numbered journal entries take precedence for
-historical versions. The displayed history is bounded (100 recent GitHub
+Write one change per top-level Markdown bullet. Keep the wording when
+promoting the same change to another channel. Put recaps, download links and
+other context outside the list. The panel shows only new bullets in
+(installed IPK version, offered IPK version], once, newest releases first.
+On a channel switch it also checks the installed branch to exclude changes
+already shipped there. Numbered journal entries win, including the target.
+Before a dated entry exists, only the publisher's explicit
+`### Изменения этой версии` block (up to the first blank-line-separated
+`---`) can fill the gap. Never mark a series recap as that block.
+
+Missing history may leave a partial list or just links, never the unfiltered
+GitHub description. The displayed history is bounded (100 recent GitHub
 releases plus the journal, 64 KiB of Markdown). Neither the journal nor the
 release description supplies installer versions, URLs, hashes or signatures.
 

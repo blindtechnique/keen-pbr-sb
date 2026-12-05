@@ -68,48 +68,100 @@ nlohmann::json published_release(const std::string& tag) {
 }
 }
 
-TEST_CASE("update history uses (installed, offered], journal corrections and the pinned target") {
+namespace {
+std::string delta(const std::string& body) {
+    return "### Изменения этой версии\n\n" + body + "\n\n---\n\n- archive and installation links";
+}
+}
+
+TEST_CASE("Ultra sees only the new item, not the offered Alpha recap or the installed VPN fix") {
+    using keen_pbr3::update_notes;
+    auto target = published_release("alpha-47501572839-1");
+    target["assets"][0]["name"] = "keen-pbr_3.3.2-20261205085326_keenetic_aarch64-3.10.ipk";
+    target["body"] = "## Alpha\n- VPN fix\n- AmneziaWG 3\n- strategies";
+    const auto notes = update_notes("v3.3.2-20261204232858", "alpha", target,
+        nlohmann::json::array({target}),
+        "## [Unreleased]\n- pending\n## [3.3.2-20261205085327]\n- future\n"
+        "## [3.3.2-20261205085326] — strategies and VPN\n[Download](url)\n\n"
+        "- **Safe, Balanced and Max** first\n\nPreviously: VPN and AmneziaWG 3.\n"
+        "~~~\n- example\n## [3.3.2-20261204232859]\n- not a release\n~~~\n"
+        "## [3.3.2-20261204232858]\n- VPN fix\n");
+    CHECK_FALSE(notes.incomplete);
+    CHECK(notes.markdown == "- **Safe, Balanced and Max** first");
+}
+
+TEST_CASE("history keeps the first new occurrence across skipped versions and ignores other channels") {
     using keen_pbr3::update_notes;
     auto release = [](const char* tag, const char* body) {
-        return nlohmann::json{{"tag_name", tag}, {"body", body}, {"draft", false}, {"prerelease", false}};
+        return nlohmann::json{{"tag_name", tag}, {"body", delta(body)}, {"draft", false}, {"prerelease", false}};
     };
-    const auto target = release("v3.3.2-101", "offered");
-    auto candidate = release("v3.3.2-98", "unpublished candidate");
+    const auto target = release("v3.3.2-101", "- superseded");
+    auto candidate = release("v3.3.2-98", "- candidate");
     candidate["prerelease"] = true;
-    auto draft = release("v3.3.2-97", "draft");
+    auto draft = release("v3.3.2-97", "- draft");
     draft["draft"] = true;
     const auto feed = nlohmann::json::array({
-        draft, candidate, release("v3.3.2-100", "from release"),
-        release("v3.3.2-99", "outdated"), release("v3.3.2-120", "future")});
+        draft, candidate, release("v3.3.2-100", "- from release\n- **item**"),
+        release("v3.3.2-99", "- outdated"), release("v3.3.2-120", "- future")});
     const auto notes = update_notes("3.3.2-sb.12", "stable", target, feed,
-        "## [Unreleased]\nnext\n## [3.3.2-102]\nfuture\n"
-        "## [3.3.2-101]\nold target\n## [3.3.2-99](https://example.test) — исправления\r\n"
-        "corrected\r\n### More\r\n- item\r\n## Other\nskip\n"
-        "## [3.3.2-sb.12]\ninstalled\n## [3.3.1-999]\nolder\n");
+        "## [Unreleased]\n- next\n## [3.3.2-102]\n- future\n"
+        "## [3.3.2-101]\n- target\n* item\n- already   installed\n"
+        "## [3.3.2-99](https://example.test) — fixes\r\n"
+        "### More\r\n- item\r\n- corrected\r\n  continuation\r\n## Other\n- skip\n"
+        "## [3.3.2-12]\n- already **installed**\n## [3.3.1-999]\n- older\n");
     CHECK_FALSE(notes.incomplete);
-    CHECK(notes.markdown == "## 3.3.2-101\n\noffered\n\n## 3.3.2-100\n\nfrom release"
-                            "\n\n## 3.3.2-99 — исправления\n\ncorrected\n### More\n- item");
+    CHECK(notes.markdown == "## 3.3.2-101\n\n- target\n\n## 3.3.2-100\n\n- from release"
+                            "\n\n## 3.3.2-99\n\n- item\n- corrected\n  continuation");
+}
+
+TEST_CASE("a wildcard inside a code span is a different change, not Markdown emphasis") {
+    const auto target = published_release("alpha-4-1");
+    const auto notes = keen_pbr3::update_notes("3.3.2-1", "alpha", target,
+        nlohmann::json::array({target}),
+        "## [3.3.2-20260918174010]\n- Match `*.example.org`\n- **Match** `.example.org`\n"
+        "## [3.3.2-1]\n- Match `.example.org`\n");
+    CHECK_FALSE(notes.incomplete);
+    CHECK(notes.markdown == "- Match `*.example.org`");
+}
+
+TEST_CASE("a combined main release excludes items already installed from Alpha") {
+    using keen_pbr3::update_notes;
+    const nlohmann::json target = {{"tag_name", "v3.3.2-103"}, {"draft", false}, {"prerelease", false}};
+    const auto feed = nlohmann::json::array({target});
+    const std::string stable = "## [3.3.2-103]\n- strategies\n- VPN\n- import\n## [3.3.2-90]\n- login";
+    const std::string alpha = "## [3.3.2-102]\n- strategies\n## [3.3.2-101]\n- VPN\n## [3.3.2-100]\n- import";
+    auto notes = update_notes("3.3.2-101", "stable", target, feed, stable, "alpha", alpha);
+    CHECK_FALSE(notes.incomplete);
+    CHECK(notes.markdown == "- strategies");
+    notes = update_notes("3.3.2-102", "stable", target, feed, stable, "alpha", alpha);
+    CHECK_FALSE(notes.incomplete);
+    CHECK(notes.markdown.empty());
+    notes = update_notes("3.3.2-101", "stable", target, feed, stable, "alpha", "");
+    CHECK(notes.incomplete);
+    CHECK(notes.markdown.empty());
+    CHECK(update_notes("3.3.2-90", "stable", target, feed, stable).markdown ==
+          "- strategies\n- VPN\n- import");
 }
 
 TEST_CASE("Alpha history uses IPK versions, not run IDs, and channel links follow the branch") {
     using namespace keen_pbr3;
     auto target = published_release("alpha-4-1");
-    target["body"] = "new";
+    target["body"] = delta("- new");
     auto older = published_release("alpha-3-1");
     older["assets"][0]["name"] = "keen-pbr_3.3.2-20260918120000_keenetic_mips-3.4.ipk";
-    older["body"] = "earlier";
+    older["body"] = delta("- earlier");
     auto other = older;
     other["tag_name"] = "v3.3.2-20260918120000";
-    other["body"] = "wrong channel";
+    other["body"] = delta("- wrong channel");
     other["prerelease"] = false;
     auto notes = update_notes("v3.3.2-20260917120000", "alpha", target,
         nlohmann::json::array({other, older, target}),
-        "## [3.3.2-20260917130000 · Alpha](url)\nkept\n```\n## sample\n```\n"
-        "## [3.3.2-20260917120000]\ninstalled");
+        "## [3.3.2-20260917130000 · Alpha](url)\n- kept\n```\n## sample\n```\n"
+        "## [3.3.2-20260917120000]\n- installed");
     CHECK_FALSE(notes.incomplete);
-    CHECK(notes.markdown == "## 3.3.2-20260918174010\n\nnew\n\n"
-                            "## 3.3.2-20260918120000\n\nearlier\n\n"
-                            "## 3.3.2-20260917130000\n\nkept\n```\n## sample\n```");
+    CHECK(notes.markdown == "## 3.3.2-20260918174010\n\n- new\n\n"
+                            "## 3.3.2-20260918120000\n\n- earlier\n\n"
+                            "## 3.3.2-20260917130000\n\n- kept");
     CHECK(channel_changelog_url("alpha").find("/blob/alpha/CHANGELOG.md") != std::string::npos);
     CHECK(channel_changelog_url("stable").find("/blob/main/CHANGELOG.md") != std::string::npos);
     CHECK(channel_changelog_url("stable", true) ==
@@ -123,13 +175,17 @@ TEST_CASE("history failure, channel switches and UTF-8 clipping never hide relea
     target["body"] = "available";
     auto partial = update_notes("v3.3.2-1", "alpha", target, nullptr, "");
     CHECK(partial.incomplete);
-    CHECK(partial.markdown.find("available") != std::string::npos);
+    CHECK(partial.markdown.empty());
+    target["body"] = delta("- available");
+    partial = update_notes("v3.3.2-1", "alpha", target, nullptr, "");
+    CHECK(partial.incomplete);
+    CHECK(partial.markdown == "- available");
     for (const auto* current : {"v3.3.2-20260918174010", "v3.3.3-1", "invalid"}) {
-        CHECK(update_notes(current, "alpha", target, nullptr, "## [3.3.2-9]\nold").markdown == "available");
+        CHECK(update_notes(current, "alpha", target, nullptr, "## [3.3.2-9]\nold").markdown.empty());
     }
     std::string long_text;
     for (int i = 0; i < 30000; ++i) long_text += "тест";
-    target["body"] = long_text;
+    target["body"] = delta("- " + long_text);
     const auto clipped = update_notes("v3.3.2-1", "alpha", target, nullptr, "");
     CHECK(clipped.incomplete);
     CHECK(clipped.markdown.size() <= 65536);
@@ -137,16 +193,19 @@ TEST_CASE("history failure, channel switches and UTF-8 clipping never hide relea
     CHECK_NOTHROW(nlohmann::json(clipped.markdown).dump());
 }
 
-TEST_CASE("a full first page cannot prove older history; an existing version heading is not repeated") {
+TEST_CASE("a full page and missing journal entries never turn a recap into a change") {
     using keen_pbr3::update_notes;
     auto target = published_release("alpha-4-1");
-    const std::string body = "## Alpha 3.3.2-20260918174010\n\nНовости";
-    target["body"] = body;
+    target["body"] = "### Изменения этой версии\n\n- no end delimiter";
     auto page = nlohmann::json::array();
     for (int i = 0; i < 100; ++i) page.push_back(target);
-    auto notes = update_notes("v3.3.2-1", "alpha", target, page, "## [3.3.2-1]\nold");
+    auto notes = update_notes("v3.3.2-1", "alpha", target, page, "## [3.3.2-1]\n- old");
     CHECK(notes.incomplete);
-    CHECK(notes.markdown == body);
+    CHECK(notes.markdown.empty());
+    target["body"] = delta("- new");
+    notes = update_notes("v3.3.2-1", "alpha", target, page, "## [3.3.2-1]\n- old");
+    CHECK(notes.incomplete);
+    CHECK(notes.markdown == "- new");
     CHECK(update_notes("v3.3.2-1", "alpha", target, page, "<html>bad gateway</html>").incomplete);
 }
 
