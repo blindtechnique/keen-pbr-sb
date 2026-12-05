@@ -52,8 +52,27 @@ def changes(current, old, version):
         return current[version]
     pending = current.get("Unreleased", "")
     prior = old.get("Unreleased", "")
-    if pending and pending != prior:
-        return pending.removeprefix(prior + "\n").strip()
+    if not pending or pending == prior:
+        return ""
+    if not prior:
+        return pending
+    # Pending items can be prepended or reordered before the next tag.
+    def items(text):
+        return [item.strip() for item in re.split(r"(?m)(?=^[-*+] )", text) if item.strip()]
+
+    seen = {" ".join(item.split()) for item in items(prior)}
+    added = []
+    for item in items(pending):
+        key = " ".join(item.split())
+        if key not in seen:
+            seen.add(key)
+            added.append(item)
+    return "\n".join(added)
+
+
+def legacy_summary(current, old, version):
+    if version in current:
+        return ""
     # Legacy journals used a base section. Never reuse a historical series
     # summary when there are already separate timestamped entries.
     match = re.fullmatch(r"(\d+\.\d+\.\d+)-\d{14}", version)
@@ -93,13 +112,21 @@ def render(channel, version, source, repository):
         except subprocess.CalledProcessError:
             pass  # Some early source revisions have no journal.
     body = changes(current, old, version)
+    per_version = bool(body)
+    if not body:
+        body = legacy_summary(current, old, version)
     if body:
         body = re.sub(r"(\]\()([^\s()]+)(\))",
                       lambda m: m[1] + urljoin(pinned + "CHANGELOG.md", m[2]) + m[3], body)
     else:
-        body = commit_summary(source, previous) or "Подробности — в журнале изменений."
+        body = commit_summary(source, previous)
+        per_version = bool(body and previous)
+        body = body or "Подробности — в журнале изменений."
     if len(body.encode()) > 48000:
         body = body.encode()[:48000].decode(errors="ignore").rstrip() + "\n\n… См. полный журнал."
+    # Contract with update_version.cpp. A series recap is for GitHub only.
+    if per_version:
+        body = "### Изменения этой версии\n\n" + body + "\n\n---"
     links = [f"[Полный журнал изменений]({base}/blob/{channel}/CHANGELOG.md)"]
     if previous:
         links.append(f"[Все коммиты]({base}/compare/{previous}...{source})")

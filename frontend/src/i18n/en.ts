@@ -4245,8 +4245,9 @@ export const enTranslation = {
         changesTitle: "What changed in {{version}}",
         changesRange: "Changes from {{current}} to {{version}}",
         partialHistory: "Only some changes are shown. See the full changelog for more entries.",
+        noNewChanges: "No additional changes are listed for these versions.",
         releaseNotesMissing:
-          "This release has no short notes. Open the full changelog instead.",
+          "The changes between these versions could not be determined. See the full changelog.",
         releasePage: "Release page",
         fullChangelog: "Full changelog",
         confirm:

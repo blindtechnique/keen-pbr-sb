@@ -687,7 +687,11 @@ gh() { return 0; }
                     self.assertIn('/blob/main/CHANGELOG.md', notes)
                     self.assertIn('/commit/' + 'a' * 40, notes)
                     if expected is not None:
-                        self.assertEqual(notes.split('\n\n[Полный журнал', 1)[0], expected)
+                        summary = notes.split('\n\n[Полный журнал', 1)[0]
+                        if expected.startswith('Base summary.'):
+                            self.assertEqual(summary, expected)  # Not a per-version delta.
+                        else:
+                            self.assertEqual(summary, '### Изменения этой версии\n\n' + expected + '\n\n---')
                     else:
                         self.assertIn('CHANGELOG', notes)
                         self.assertNotIn('Base summary.', notes)
