@@ -4,14 +4,16 @@ import { useTranslation } from "react-i18next"
 
 import { DataTable } from "@/components/shared/data-table"
 
-/** The applied stock preset stays visible without expanding every old preset. */
-export function NfqwsLegacyStrategies({
+/** Keep the active preset visible even when its group is collapsed. */
+export function NfqwsPresetGroup({
+  kind,
   names,
   activeName,
   headers,
   columnClassNames,
   renderRow,
 }: {
+  kind: "modern" | "legacy"
   names: readonly string[]
   activeName: string
   headers: string[]
@@ -34,21 +36,27 @@ export function NfqwsLegacyStrategies({
         />
       ) : null}
       {inactive.length ? (
-        <details className="group/legacy space-y-2">
+        <details className="group/presets space-y-2">
           <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-[4px] px-3 py-1.5 text-sm hover:bg-accent focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
             <ChevronRightIcon
               aria-hidden="true"
-              className="size-3.5 group-open/legacy:rotate-90"
+              className="size-3.5 shrink-0 group-open/presets:rotate-90"
             />
-            <span className="group-open/legacy:hidden">
-              {t("nfqws.legacyShow", { count: inactive.length })}
+            <span className="group-open/presets:hidden">
+              {kind === "modern"
+                ? t("nfqws.modernShow", { count: inactive.length })
+                : t("nfqws.legacyShow", { count: inactive.length })}
             </span>
-            <span className="hidden group-open/legacy:inline">
-              {t("nfqws.legacyHide")}
+            <span className="hidden group-open/presets:inline">
+              {kind === "modern"
+                ? t("nfqws.modernHide")
+                : t("nfqws.legacyHide")}
             </span>
           </summary>
           <p className="text-xs text-muted-foreground">
-            {t("nfqws.legacyDescription")}
+            {kind === "modern"
+              ? t("nfqws.rollbackStrategies")
+              : t("nfqws.legacyDescription")}
           </p>
           <DataTable
             columnClassNames={columnClassNames}

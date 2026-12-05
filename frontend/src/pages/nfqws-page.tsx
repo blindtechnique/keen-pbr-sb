@@ -35,7 +35,7 @@ import {
   type Release,
 } from "@/components/nfqws/studio"
 import { neededLists, listSources } from "@/lib/nfqws-studio"
-import { NfqwsLegacyStrategies } from "@/components/nfqws/legacy-strategies"
+import { NfqwsPresetGroup } from "@/components/nfqws/preset-group"
 import { NfqwsValidationErrorMessage } from "@/components/nfqws/validation-error-message"
 import {
   NfqwsFileContent,
@@ -159,13 +159,10 @@ import {
 } from "@/lib/nfqws-upgrade-capability"
 import {
   canSnapshotActiveNfqwsConfig,
-  canonicalNfqwsProfileTier,
+  groupNfqwsStrategies,
   nfqwsBreakdownSubject,
-  nfqwsProfileMatchesPackage,
   nfqwsStrategyIsApplied,
-  NFQWS_PROFILE_ORDER,
   nfqwsBuiltinStrategyDisplayKey,
-  parseNfqwsProfileMarker,
 } from "@/pages/nfqws-strategy-model"
 
 type NfqwsFile = {
@@ -2079,74 +2076,12 @@ export function StrategiesEditor({
       toast.error(message, { richColors: true })
     }
   }
-  const names = [
-    ...new Set([
-      ...status.strategies.map((item) => item.name),
-      ...Object.keys(draftContent),
-    ]),
-  ]
-
-  const managedProfiles = status.strategies
-    .flatMap((item) => {
-      const hasChangedDraft =
-        Object.hasOwn(draftContent, item.name) &&
-        draftContent[item.name] !== item.content
-      const tier = hasChangedDraft ? undefined : canonicalNfqwsProfileTier(item)
-      return tier
-        ? [
-            {
-              name: item.name,
-              tier,
-              content: item.content,
-              active: item.name === status.active_strategy,
-              modified: !nfqwsProfileMatchesPackage(item),
-            },
-          ]
-        : []
-    })
-    .sort((left, right) => {
-      const tierOrder =
-        NFQWS_PROFILE_ORDER.indexOf(left.tier) -
-        NFQWS_PROFILE_ORDER.indexOf(right.tier)
-      return tierOrder || left.name.localeCompare(right.name)
-    })
-  const profileNames = new Set(managedProfiles.map((profile) => profile.name))
-  const modernNames = new Set(
-    status.strategies
-      .filter(
-        (item) =>
-          item.builtin &&
-          item.name.startsWith("1.5.2 ") &&
-          !profileNames.has(item.name)
-      )
-      .map((item) => item.name)
-  )
-  const legacyNames = names.filter((name) => {
-    if (modernNames.has(name)) return false
-    const item = status.strategies.find((candidate) => candidate.name === name)
-    const hasChangedDraft =
-      item !== undefined &&
-      Object.hasOwn(draftContent, name) &&
-      draftContent[name] !== item.content
-    // Ни `overridden`, ни `canonical` здесь не участвуют. Старый пресет —
-    // это встроенная стратегия без маркера профиля, и он остаётся ею,
-    // сколько бы раз его ни применяли и ни правили: происхождение
-    // («Встроенная, изменена») видно в колонке строки, а место записи от
-    // этого не меняется. Пока флаги участвовали, пресет уезжал из
-    // сворачиваемого блока в «Свои и изменённые» — и владелец видел все
-    // десять ver* развёрнутым списком, потому что `canonical` на роутере
-    // ложный у каждой невзятой в работу встроенной стратегии.
-    return Boolean(
-      item?.builtin &&
-      !hasChangedDraft &&
-      parseNfqwsProfileMarker(item.content) === undefined
+  const { profiles, customNames, modernNames, legacyNames } =
+    groupNfqwsStrategies(
+      status.strategies,
+      draftContent,
+      status.active_strategy
     )
-  })
-  const legacySet = new Set(legacyNames)
-  const customNames = names.filter(
-    (name) =>
-      !profileNames.has(name) && !legacySet.has(name) && !modernNames.has(name)
-  )
   const displayStrategyName = (name: string | null): string => {
     if (!name) return ""
     const item = status.strategies.find((candidate) => candidate.name === name)
@@ -2272,7 +2207,7 @@ export function StrategiesEditor({
         // Тот же диалог, что у карандаша в таблице: «Вернуть встроенную»
         // отбрасывает пользовательскую копию и возвращает файл поставки.
         onRestore={setDeleting}
-        profiles={managedProfiles}
+        profiles={profiles}
       />
       {serviceControls}
       <ActivityPanel events={status.rotator_state?.events} />
@@ -2328,9 +2263,7 @@ export function StrategiesEditor({
         </Alert>
       ) : null}
 
-      {/* Current profiles, custom entries and the applied preset stay visible.
-          Other legacy built-ins are collapsed until the user opens them. */}
-      {names.length === 0 ? (
+      {status.strategies.length === 0 && customNames.length === 0 ? (
         <ListPlaceholder
           action={
             <Button onClick={() => setCreating(true)}>
@@ -2343,25 +2276,6 @@ export function StrategiesEditor({
         />
       ) : (
         <div className="space-y-5">
-          {modernNames.size > 0 ? (
-            <section className="space-y-2">
-              <SectionHeading
-                size="compact"
-                title={t("nfqws.modernStrategies")}
-              />
-              <p className="text-sm text-muted-foreground">
-                {t("nfqws.rollbackStrategies")}
-              </p>
-              <DataTable
-                columnClassNames={strategyColumnClassNames}
-                headers={strategyHeaders}
-                narrowColumns={[1, 2]}
-                rows={names
-                  .filter((name) => modernNames.has(name))
-                  .map(strategyRow)}
-              />
-            </section>
-          ) : null}
           {customNames.length > 0 ? (
             <div className="space-y-2">
               <SectionHeading
@@ -2377,7 +2291,16 @@ export function StrategiesEditor({
             </div>
           ) : null}
 
-          <NfqwsLegacyStrategies
+          <NfqwsPresetGroup
+            kind="modern"
+            activeName={status.active_strategy}
+            columnClassNames={strategyColumnClassNames}
+            headers={strategyHeaders}
+            names={modernNames}
+            renderRow={strategyRow}
+          />
+          <NfqwsPresetGroup
+            kind="legacy"
             activeName={status.active_strategy}
             columnClassNames={strategyColumnClassNames}
             headers={strategyHeaders}

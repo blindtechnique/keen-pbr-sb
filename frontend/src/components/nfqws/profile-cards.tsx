@@ -92,6 +92,9 @@ function ProfileCard({
         ) : null}
       </div>
 
+      <span className="font-mono text-xs text-muted-foreground">
+        {profile.name}
+      </span>
       <p className="text-sm text-muted-foreground">
         {t(`nfqws.profiles.description.${profile.tier}`)}
       </p>

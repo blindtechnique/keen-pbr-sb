@@ -993,13 +993,14 @@ export const enTranslation = {
       ver7MoreAggressive: "Version 7 — More aggressive",
       ver8MostAggressive: "Version 8 — Most aggressive",
     },
-    modernStrategies: "Strategies for nfqws2-keenetic 1.5.2",
-    rollbackStrategies: "Switch manually. To roll back, apply the previous strategy below. Save a separate copy of your active configuration first if you customized it.",
+    modernShow: "Other 1.5.2 strategies ({{count}})",
+    modernHide: "Hide other 1.5.2 strategies",
+    rollbackStrategies: "Switching requires confirmation. If you edited the active configuration, save a separate copy first.",
     customStrategiesTitle: "Custom and edited strategies",
     legacyShow: "Show legacy presets ({{count}})",
     legacyHide: "Hide legacy presets",
     legacyDescription:
-      "Untouched legacy built-in presets ver1–ver10 and default. Kept for compatibility and rollback; for new setups choose a profile above.",
+      "Earlier built-in strategies are available for compatibility and rollback. To switch back, select one and click Apply.",
     strategyNameDescription:
       "The name is only for you - it changes nothing except how the strategy is listed.",
     strategySaveBeforeApply: "Save the strategy first",

@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 import {
   canSnapshotActiveNfqwsConfig,
   canonicalNfqwsProfileTier,
+  groupNfqwsStrategies,
   nfqwsProfileMatchesPackage,
   nfqwsStrategyIsApplied,
   nfqwsBreakdownSubject,
@@ -440,6 +441,70 @@ describe("nfqws profile marker", () => {
         content: "# keen-pbr-sb · профиль «МАКСИМАЛЬНЫЙ»\n",
       })
     ).toBe("max")
+  })
+})
+
+describe("nfqws strategy generations", () => {
+  const old = {
+    name: "01 safe",
+    builtin: true,
+    overridden: false,
+    content: "# keen-pbr-sb · профиль «БЕЗОПАСНЫЙ»\n",
+  }
+  const modern = ["03 max", "01 safe", "02 balanced"].map((name) => ({
+    ...old,
+    name: "1.5.2 " + name,
+    content: "# keen-pbr / nfqws2 1.5.2; rollback: " + name + "\n",
+  }))
+  test("only the exact current built-ins own the three ordered buttons", () => {
+    const extra = { ...old, name: "1.5.2 ver9 E max plus" }
+    const copy = { ...old, name: "my max", builtin: false }
+    const items = [old, ...modern, extra, copy]
+    for (const order of [items, [...items].reverse()]) {
+      const groups = groupNfqwsStrategies(order, {}, old.name)
+      expect(groups.profiles.map((p) => p.name)).toEqual([
+        "1.5.2 01 safe",
+        "1.5.2 02 balanced",
+        "1.5.2 03 max",
+      ])
+      expect(groups.profiles.every((p) => !p.active)).toBe(true)
+      expect(groups.legacyNames).toEqual([old.name])
+      expect(groups.modernNames).toEqual([extra.name])
+      expect(groups.customNames).toEqual([copy.name])
+    }
+  })
+  test("a saved override stays labelled, a draft never substitutes the old Apply target", () => {
+    const edited = {
+      ...modern[1]!,
+      overridden: true,
+      canonical: false,
+      content: "edited",
+    }
+    expect(
+      groupNfqwsStrategies([old, edited], {}, edited.name).profiles
+    ).toEqual([
+      {
+        name: edited.name,
+        content: "edited",
+        tier: "safe",
+        active: true,
+        modified: true,
+      },
+    ])
+    const draft = groupNfqwsStrategies(
+      [old, edited],
+      { [edited.name]: "draft", fresh: "" },
+      edited.name
+    )
+    expect(draft.profiles).toEqual([])
+    expect(draft.customNames).toEqual([edited.name, "fresh"])
+    expect(draft.legacyNames).toEqual([old.name])
+  })
+  test("a user copy cannot displace the fallback profile on older packages", () => {
+    const copy = { ...modern[1]!, builtin: false }
+    const groups = groupNfqwsStrategies([copy, old], {}, old.name)
+    expect(groups.profiles.map((p) => p.name)).toEqual([old.name])
+    expect(groups.customNames).toEqual([copy.name])
   })
 })
 

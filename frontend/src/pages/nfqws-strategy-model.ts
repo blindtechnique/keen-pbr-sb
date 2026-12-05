@@ -608,6 +608,7 @@ export function parseNfqwsProfileMarker(
 }
 
 export interface NfqwsProfileCandidate {
+  readonly name?: string
   readonly builtin: boolean
   readonly overridden: boolean
   /** Absent on backends that predate the bit — see below. */
@@ -615,28 +616,21 @@ export interface NfqwsProfileCandidate {
   readonly content: string
 }
 
-/**
- * A marker alone is not authority to use the profile-card treatment: a custom
- * strategy carrying the same comment must stay in the table where its origin
- * and delete action remain visible.
- *
- * Applying a strategy creates an override, so `overridden` alone is not proof
- * of a user edit. The backend's `canonical` bit compares normalized strategy
- * identity with the current packaged profile (including rendered WAN and
- * owned telemetry differences). A copied marker therefore has no authority.
- *
- * Ступень определяется маркером и признаком `builtin`. Расхождение с
- * пакетом карточку **не убирает** — его показывает
- * `nfqwsProfileMatchesPackage`, и оно подписывает карточку. Ступеней ровно
- * три, и это выбор: спрятать одну значит молча отнять у человека вариант,
- * который продукт поставляет, — а если спрятанной окажется применённая, то
- * раздел ещё и перестанет показывать, что сейчас работает. Ровно это и
- * происходило на роутере.
- */
+// The 1.5.2 generator replaced the old first-line role marker with a
+// rollback note. Use exact package IDs, never a substring such as "max"
+// (also present in ver8/ver9) or the contents of a user-created copy.
+const MODERN_PROFILES = new Map<string, NfqwsProfileTier>([
+  ["1.5.2 01 safe", "safe"],
+  ["1.5.2 02 balanced", "balanced"],
+  ["1.5.2 03 max", "max"],
+])
+
 export function canonicalNfqwsProfileTier(
   strategy: NfqwsProfileCandidate
 ): NfqwsProfileTier | undefined {
   if (!strategy.builtin) return undefined
+  if (strategy.name?.startsWith("1.5.2 "))
+    return MODERN_PROFILES.get(strategy.name)
   return parseNfqwsProfileMarker(strategy.content)?.tier
 }
 
@@ -721,6 +715,62 @@ export const NFQWS_PROFILE_ORDER: readonly NfqwsProfileTier[] = [
   "balanced",
   "max",
 ]
+
+export function groupNfqwsStrategies(
+  strategies: readonly (NfqwsProfileCandidate & { readonly name: string })[],
+  drafts: Readonly<Record<string, string>>,
+  activeName: string
+) {
+  // Prefer one generation for the entire top row. Editing a new profile
+  // must not silently redirect its Apply button to its rollback counterpart.
+  const modern = strategies.some(
+    (s) => s.builtin && MODERN_PROFILES.has(s.name)
+  )
+  const profiles = []
+  const customNames: string[] = []
+  const modernNames: string[] = []
+  const legacyNames: string[] = []
+  const saved = new Set(strategies.map((s) => s.name))
+  for (const item of strategies) {
+    const { name, content } = item
+    if (
+      !item.builtin ||
+      (Object.hasOwn(drafts, name) && drafts[name] !== content)
+    ) {
+      customNames.push(name)
+      continue
+    }
+    const current = name.startsWith("1.5.2 ")
+    const tier = canonicalNfqwsProfileTier(item)
+    const modified = !nfqwsProfileMatchesPackage(item)
+    if (tier && current === modern) {
+      profiles.push({
+        name,
+        tier,
+        content,
+        active: name === activeName,
+        modified,
+      })
+    } else if (
+      modified ||
+      (!current && !tier && parseNfqwsProfileMarker(content))
+    ) {
+      customNames.push(name)
+    } else if (current) {
+      modernNames.push(name)
+    } else {
+      legacyNames.push(name)
+    }
+  }
+  for (const name of Object.keys(drafts)) {
+    if (!saved.has(name)) customNames.push(name)
+  }
+  profiles.sort(
+    (a, b) =>
+      NFQWS_PROFILE_ORDER.indexOf(a.tier) - NFQWS_PROFILE_ORDER.indexOf(b.tier)
+  )
+  return { profiles, customNames, modernNames, legacyNames }
+}
 
 export function nfqwsProtocolLabel(protocol: string): string {
   const labels: Record<string, string> = {
