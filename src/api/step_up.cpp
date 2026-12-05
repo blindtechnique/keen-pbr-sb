@@ -80,6 +80,8 @@ const std::vector<StepUpProtectedAction>& step_up_protected_actions() {
     // Pre-routing cannot enforce them because req.body does not exist there.
     static const std::vector<StepUpProtectedAction> actions = {
         {"POST", "/api/nfqws", "install"},
+        {"POST", "/api/nfqws", "install_version"},
+        {"POST", "/api/nfqws", "upgrade_version"},
         // Neither `upgrade` nor `capture_restore_point` is here, and the
         // second follows from the first. The owner asked for the upgrade to
         // stop prompting; that upgrade captures the component's files

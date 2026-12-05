@@ -392,6 +392,54 @@ TEST_CASE("native AWG request emits complete base and extended parameters") {
     CHECK_FALSE(request.has_pending_secret_body());
 }
 
+TEST_CASE("AWG3 protection key and ranges survive the exact stock import, including size") {
+    const auto make = [](char secret, const std::string& range) {
+        auto config = awg_conf();
+        config.insert(config.find("[Peer]"), "HeaderProtectionKey = " + key(secret) +
+            "\nContentPaddingAddition = " + range +
+            "\nRekeyAfterTime = 100-120\nRekeyTimeout = 3-5\nRejectAfterTime = 170-190"
+            "\nKeepaliveTimeout = 8-12\nMaxHandshakeAttempts = 16-20\n\n");
+        return config;
+    };
+    auto request = make_ndms_native_wireguard_import_request(make('Z', "10-100"));
+    auto other = make_ndms_native_wireguard_import_request(make('Y', "10-100"));
+    CHECK(request.candidate_revision() != other.candidate_revision());
+    CapturingSecretSink sink(request.content_length());
+    REQUIRE(request.write_stock_rci_body_once(sink));
+    const auto encoded = nlohmann::json::parse(sink.body()).at(0).at("interface")
+        .at("wireguard").at("import").at("import").get<std::string>();
+    // Check the contiguous encoded block for any base64 alignment without
+    // writing or printing the secret-bearing request.
+    const std::string fields = "HeaderProtectionKey = " + key('Z') +
+        "\nContentPaddingAddition = 10-100\nRekeyAfterTime = 100-120\nRekeyTimeout = 3-5"
+        "\nRejectAfterTime = 170-190\nKeepaliveTimeout = 8-12\nMaxHandshakeAttempts = 16-20\n";
+    bool found = false;
+    for (std::size_t skip=0; skip<3; ++skip) {
+        const auto size = (fields.size()-skip)/3*3;
+        found |= encoded.find(base64_encode_for_test(fields.substr(skip,size))) != std::string::npos;
+    }
+    CHECK(found);
+    CHECK_THROWS(make_ndms_native_wireguard_import_request(make('Z', "9-2")));
+    CHECK_THROWS(make_ndms_native_wireguard_import_request(make('Z', "4294967296")));
+    CHECK_THROWS(make_ndms_native_wireguard_import_request(make('Z', "2-3-4")));
+    auto ranged = make('Z', "(off)");
+    ranged.insert(ranged.find("[Peer]"), "RandomTrailers = true\nDisableCookies = false\n");
+    ranged.replace(ranged.find("PersistentKeepalive = 25"), 24, "PersistentKeepalive = 22-30");
+    auto with_range = make_ndms_native_wireguard_import_request(std::string(ranged));
+    CapturingSecretSink range_sink(with_range.content_length());
+    REQUIRE(with_range.write_stock_rci_body_once(range_sink));
+    const auto wire = nlohmann::json::parse(range_sink.body()).at(0).at("interface")
+        .at("wireguard").at("import").at("import").get<std::string>();
+    const std::string keepalive = "PersistentKeepalive = 22-30\n";
+    bool present = false;
+    for (std::size_t skip = 0; skip < 3; ++skip)
+        present |= wire.find(base64_encode_for_test(keepalive.substr(
+            skip, (keepalive.size()-skip)/3*3))) != std::string::npos;
+    CHECK(present);
+    ranged.replace(ranged.find("22-30"), 5, "30-22");
+    CHECK_THROWS(make_ndms_native_wireguard_import_request(std::move(ranged)));
+}
+
 TEST_CASE("prepared native import prefixes its private marker with the chosen name") {
     auto prepared = prepare_ndms_native_import(
         awg_conf(), "Мой AWG");

@@ -1132,9 +1132,11 @@ function NativeWireGuardImportFieldsContent({
                 value={
                   state.preview.persistent_keepalive === undefined
                     ? t("common.noneShort")
-                    : t("transports.nativeImport.preview.seconds", {
-                        count: state.preview.persistent_keepalive,
-                      })
+                    : typeof state.preview.persistent_keepalive === "string"
+                      ? state.preview.persistent_keepalive
+                      : t("transports.nativeImport.preview.seconds", {
+                          count: state.preview.persistent_keepalive,
+                        })
                 }
               />
               <PreviewField

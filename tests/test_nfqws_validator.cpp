@@ -693,10 +693,13 @@ TEST_CASE("nfqws validator: all packaged Keenetic strategies pass structural val
         const std::string content{std::istreambuf_iterator<char>(input),
                                   std::istreambuf_iterator<char>()};
         INFO(entry.path().string());
-        CHECK(validate_nfqws_candidate(content).empty());
+        const auto issues = validate_nfqws_candidate(content);
+        for (const auto& issue : issues) {
+            FAIL_CHECK(issue.path << ": " << issue.message);
+        }
         ++checked;
     }
-    CHECK(checked == 18U);
+    CHECK(checked == 34U);
 }
 
 TEST_CASE("nfqws strategy comparison ignores only an independent runtime IPv6 toggle") {

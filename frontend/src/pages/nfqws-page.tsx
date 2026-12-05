@@ -27,7 +27,15 @@ import { toast } from "sonner"
 
 import { KeenPencilIcon, KeenTrashIcon } from "@/components/shared/keen-icons"
 import { NfqwsProfileCards } from "@/components/nfqws/profile-cards"
-import { NfqwsLegacyStrategies } from "@/components/nfqws/legacy-strategies"
+import {
+  ActivityPanel,
+  Studio,
+  Versions,
+  type Activity,
+  type Release,
+} from "@/components/nfqws/studio"
+import { neededLists, listSources } from "@/lib/nfqws-studio"
+import { NfqwsPresetGroup } from "@/components/nfqws/preset-group"
 import { NfqwsValidationErrorMessage } from "@/components/nfqws/validation-error-message"
 import {
   NfqwsFileContent,
@@ -151,13 +159,10 @@ import {
 } from "@/lib/nfqws-upgrade-capability"
 import {
   canSnapshotActiveNfqwsConfig,
-  canonicalNfqwsProfileTier,
+  groupNfqwsStrategies,
   nfqwsBreakdownSubject,
-  nfqwsProfileMatchesPackage,
   nfqwsStrategyIsApplied,
-  NFQWS_PROFILE_ORDER,
   nfqwsBuiltinStrategyDisplayKey,
-  parseNfqwsProfileMarker,
 } from "@/pages/nfqws-strategy-model"
 
 type NfqwsFile = {
@@ -184,7 +189,7 @@ type Status = {
   files: NfqwsFile[]
   strategies: Strategy[]
   active_strategy: string
-  rotator_state: NfqwsRotatorState
+  rotator_state: NfqwsRotatorState & { events?: Activity[] }
   // Optional so a page talking to an older backend degrades to "nothing to
   // say" rather than to a confident wrong answer.
   transaction_state?: string
@@ -265,6 +270,7 @@ export function NfqwsPage() {
   const [filesCategory, setFilesCategory] = useState<"list" | "lua">("list")
   const [upgradeOpen, setUpgradeOpen] = useState(false)
   const [installOpen, setInstallOpen] = useState(false)
+  const [release, setRelease] = useState<Release>()
   const [restoreOpen, setRestoreOpen] = useState(false)
   // The component update already captures its restore point. Downloading a
   // separate secret-bearing archive is optional and may ask for a password.
@@ -377,7 +383,14 @@ export function NfqwsPage() {
     }
     const completed = await runOperation(
       t("nfqws.upgrade"),
-      () => nfqwsAction({ action: "upgrade" }),
+      () =>
+        release
+          ? nfqwsAction({
+              action: "upgrade_version",
+              version: release.version,
+              sha256: release.sha256,
+            })
+          : nfqwsAction({ action: "upgrade" }),
       t("nfqws.operationCompleted"),
       t("nfqws.operationFailed")
     )
@@ -400,7 +413,16 @@ export function NfqwsPage() {
     setInstallOpen(false)
     await runOperation(
       t("nfqws.install"),
-      () => nfqwsAction({ action: "install" }),
+      () =>
+        nfqwsAction(
+          release
+            ? {
+                action: "install_version",
+                version: release.version,
+                sha256: release.sha256,
+              }
+            : { action: "install" }
+        ),
       t("nfqws.operationCompleted"),
       t("nfqws.operationFailed")
     )
@@ -591,6 +613,271 @@ export function NfqwsPage() {
     label: t(`nfqws.tabs.${value}`),
   }))
 
+  const versions = !query.isLoading && (
+    <Versions
+      current={status?.version}
+      blocked={
+        operation.pending ||
+        configScopeDirty ||
+        listDraftCount > 0 ||
+        !!(status?.transaction_state && status.transaction_state !== "none") ||
+        (status?.installed === true &&
+          status.upgrade_capability?.available === false)
+      }
+      choose={(r) => {
+        setRelease(r)
+        if (status?.installed) setUpgradeOpen(true)
+        else setInstallOpen(true)
+      }}
+    />
+  )
+  const serviceControls = status?.installed ? (
+    <NfqwsSection
+      title={
+        // Знак вопроса у названия раздела — приём KeeneticOS: объяснение
+        // под рукой, но не занимает экран у того, кто и так знает. По
+        // подписям не видно, чем «Перезапустить» отличается от
+        // «Перечитать конфигурацию», а «Обновить данные» — от «Обновить
+        // пакет», и держать это в голове человек не обязан.
+        <span className="inline-flex flex-wrap items-center gap-1">
+          {t("nfqws.service")}
+          <HelpHint
+            label={t("nfqws.serviceHelp.label")}
+            text={<ServiceActionsHelp />}
+          />
+        </span>
+      }
+      // Версия и обе плашки — одной строкой под заголовком. Раньше
+      // версия стояла слева, а плашки уезжали в правый угол секции, и
+      // одно состояние службы читалось по разным углам экрана.
+      description={
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span>{t("nfqws.version", { version: status.version || "—" })}</span>
+          <KeeneticStatus tone={status.running ? "success" : "neutral"}>
+            {status.running ? t("nfqws.running") : t("nfqws.stopped")}
+          </KeeneticStatus>
+          <KeeneticStatus
+            tone={updateQuery.data?.available ? "success" : "neutral"}
+          >
+            {updateQuery.data?.available
+              ? t("common.updateStatus.available")
+              : updateQuery.data
+                ? t("common.updateStatus.current")
+                : t("common.updateStatus.checking")}
+          </KeeneticStatus>
+        </span>
+      }
+    >
+      {/* Выключатель и три кнопки — одной строкой слева. Пока кнопок
+                было семь, ряд разводился `justify-between`; с тремя это
+                оставляло посреди блока пустоту в пол-экрана. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+        <label className="flex cursor-pointer items-center gap-2">
+          <Switch
+            aria-label={status.running ? t("nfqws.stop") : t("nfqws.start")}
+            checked={status.running}
+            disabled={serviceToggleMutation.isPending || operation.pending}
+            onCheckedChange={(checked) =>
+              serviceToggleMutation.mutate({
+                action: "service",
+                command: checked ? "start" : "stop",
+              })
+            }
+          />
+          <span className="text-sm text-muted-foreground">
+            {status.running ? t("nfqws.stop") : t("nfqws.start")}
+          </span>
+        </label>
+        {/* На телефоне — сетка в две равные колонки, как в панели действий
+                  на остальных страницах. В обычном `flex-wrap` каждая кнопка
+                  занимала ширину своей подписи, и пять кнопок вставали лесенкой
+                  2 + 2 + 1 разной длины.
+
+                  Подписи стали длиннее («Перезапустить службу» вместо
+                  «Перезапустить»), и в половину телефонного экрана они больше
+                  не влезают: у кнопок базовый `whitespace-nowrap` и жёсткая
+                  высота, поэтому текст вылезал за рамку на соседнюю кнопку.
+                  На узком экране разрешаем перенос и высоту по содержимому —
+                  с `items-stretch` кнопки в ряду всё равно одной высоты. */}
+        {/* A package operation that never reported an end. Shown here
+                  and not only when the next upgrade refuses: a reboot in the
+                  middle of one leaves this record, and the moment to learn
+                  about it is before deciding what to do next. */}
+        {status?.transaction_state === "abandoned" ||
+        status?.transaction_state === "unreadable" ? (
+          <Alert variant="destructive">
+            <AlertTitle>{t("nfqws.interruptedTransactionTitle")}</AlertTitle>
+            <AlertDescription>
+              {t("nfqws.interruptedTransactionDescription")}
+              {/* The daemon already looked at this journal at boot -
+                        the backend only publishes the record when it talks
+                        about this very journal. Without this line "did not
+                        finish" reads as "nobody did anything"; the wording
+                        must still not overclaim, so a failed recovery says
+                        failed, not "kept on purpose". */}
+              {status.upgrade_capability?.boot_recovery_last ? (
+                <>
+                  {" "}
+                  {t(
+                    status.upgrade_capability.boot_recovery_last.outcome ===
+                      "failed"
+                      ? "nfqws.bootRecoveryFailed"
+                      : "nfqws.bootRecoveryRan",
+                    {
+                      plan: status.upgrade_capability.boot_recovery_last.plan,
+                      outcome:
+                        status.upgrade_capability.boot_recovery_last.outcome,
+                    }
+                  )}
+                </>
+              ) : null}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+        {status.upgrade_capability?.available === false ? (
+          <Alert>
+            <AlertTitle>{t("nfqws.upgradeUnavailableTitle")}</AlertTitle>
+            <AlertDescription>{upgradeBlockedDescription}</AlertDescription>
+          </Alert>
+        ) : null}
+        {/* Ежедневных действий здесь два: перезапустить службу и
+                  перечитать состояние. Остальные пять — про обслуживание
+                  пакета и про то, как вернуться назад; они редкие и лежат
+                  под одной кнопкой. Семь равнозначных кнопок в два ряда
+                  занимали 190 px на широком экране и 358 px на телефоне
+                  раньше, чем начиналось содержимое, и не давали понять, что
+                  из этого делают каждый день. */}
+        <div className="grid grid-cols-2 items-stretch gap-2 *:h-auto *:min-h-8 *:w-full *:py-1 *:leading-tight *:whitespace-normal sm:flex sm:flex-wrap sm:items-center sm:*:h-8 sm:*:w-auto sm:*:py-0 sm:*:whitespace-nowrap">
+          <Button
+            disabled={operation.pending}
+            onClick={() =>
+              void runOperation(
+                t("nfqws.restart"),
+                () =>
+                  nfqwsAction({
+                    action: "service",
+                    command: "restart",
+                  }),
+                t("nfqws.operationCompleted")
+              )
+            }
+            title={t("nfqws.serviceHelp.restart")}
+            variant="outline"
+          >
+            {/* Перезапуск — это выключение и включение службы, отсюда
+                      знак питания. С RefreshCwIcon он был неотличим от
+                      «Обновить данные». */}
+            <PowerIcon />
+            {t("nfqws.restart")}
+          </Button>
+          <Button
+            disabled={
+              query.isFetching || updateQuery.isFetching || refreshPending
+            }
+            onClick={() => void refreshAll()}
+            title={t("nfqws.serviceHelp.refresh")}
+            variant="outline"
+          >
+            <RefreshCwIcon
+              className={
+                query.isFetching || updateQuery.isFetching || refreshPending
+                  ? "animate-spin"
+                  : ""
+              }
+            />
+            {t("nfqws.refresh")}
+          </Button>
+          {/* Обновление уехало из «Обслуживания» на видное место: это не
+                    редкое действие, а то, ради чего страницу и открывают,
+                    когда вышла новая версия. Логика — та же, что у кнопки
+                    sing-box: кнопка не исчезает, когда обновлять нечего, а
+                    гаснет и подсказкой говорит, почему. */}
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span className="flex py-0! sm:inline-flex">
+                  {/* Обёртка нужна: выключенная кнопка не шлёт события
+                            мыши, а подсказка на выключенной кнопке — ровно
+                            та, которая оператору нужнее всего.
+
+                            Но обёртка не должна менять размер кнопки, а она
+                            меняла — потому что размеры этому ряду раздаются
+                            через `*:`, а `*:` достаётся только прямым детям.
+                            Прямой ребёнок здесь — обёртка, и весь рецепт
+                            (`h-auto min-h-8 py-1 leading-tight
+                            whitespace-normal`) оседал на ней, пока кнопка
+                            внутри оставалась с жёстким `h-8`. Поэтому рецепт
+                            повторён на самой кнопке, а обёртке отменён
+                            вертикальный отступ — её `py-1` лежал бы снаружи
+                            рамки кнопки и сдвигал бы её от края ячейки.
+
+                            `leading-tight` здесь не лишний: кнопка объявляет
+                            свою `line-height` через `text-sm`, и объявление
+                            бьёт унаследованное. Уберёте — двухстрочная
+                            подпись станет выше соседних. */}
+                  <Button
+                    className="h-auto min-h-8 w-full py-1 leading-tight whitespace-normal sm:h-8 sm:w-auto sm:py-0 sm:whitespace-nowrap"
+                    disabled={!upgradeButton.enabled}
+                    onClick={() => {
+                      setRelease(undefined)
+                      setUpgradeOpen(true)
+                    }}
+                    variant="outline"
+                  >
+                    <DownloadIcon />
+                    {t("nfqws.upgrade")}
+                  </Button>
+                </span>
+              }
+            />
+            <TooltipContent>{t(upgradeButton.tooltipKey)}</TooltipContent>
+          </Tooltip>
+          <NfqwsMaintenanceMenu
+            items={[
+              {
+                key: "captureRestorePoint",
+                icon: BookmarkIcon,
+                label: t("nfqws.captureRestorePoint"),
+                hint: t("nfqws.serviceHelp.captureRestorePoint"),
+                disabled: operation.pending || !status?.installed,
+                onSelect: () =>
+                  void runOperation(
+                    t("nfqws.captureRestorePoint"),
+                    () => nfqwsAction({ action: "capture_restore_point" }),
+                    t("nfqws.operationCompleted")
+                  ),
+              },
+              {
+                key: "restoreComponent",
+                icon: RotateCcwIcon,
+                label: t("nfqws.restoreComponent"),
+                hint: t("nfqws.serviceHelp.restoreComponent"),
+                disabled:
+                  operation.pending ||
+                  !status?.installed ||
+                  status?.restore_point !== "usable",
+                disabledReason:
+                  status?.restore_point === "usable"
+                    ? undefined
+                    : t("nfqws.restorePointMissing"),
+                onSelect: () => setRestoreOpen(true),
+              },
+              {
+                key: "backup",
+                icon: ArchiveIcon,
+                label: t("nfqws.backup.button"),
+                hint: t("nfqws.serviceHelp.backup"),
+                disabled: !status?.installed || backupPending !== null,
+                onSelect: () => setBackupOpen(true),
+              },
+            ]}
+          />
+        </div>
+      </div>
+      {versions}
+    </NfqwsSection>
+  ) : null
+
   return (
     <div className="space-y-3">
       {/* Действия страницы уехали в раздел «Служба»: это единственная страница,
@@ -631,285 +918,36 @@ export function NfqwsPage() {
             status.transaction_state !== undefined &&
             status.transaction_state !== "none"
           }
-          onInstall={() => setInstallOpen(true)}
+          onInstall={() => {
+            setRelease(undefined)
+            setInstallOpen(true)
+          }}
         />
       ) : null}
 
+      {!status?.installed && versions}
       {status?.installed ? (
         <>
-          <NfqwsSection
-            title={
-              // Знак вопроса у названия раздела — приём KeeneticOS: объяснение
-              // под рукой, но не занимает экран у того, кто и так знает. По
-              // подписям не видно, чем «Перезапустить» отличается от
-              // «Перечитать конфигурацию», а «Обновить данные» — от «Обновить
-              // пакет», и держать это в голове человек не обязан.
-              <span className="inline-flex flex-wrap items-center gap-1">
-                {t("nfqws.service")}
-                <HelpHint
-                  label={t("nfqws.serviceHelp.label")}
-                  text={<ServiceActionsHelp />}
-                />
-              </span>
-            }
-            // Версия и обе плашки — одной строкой под заголовком. Раньше
-            // версия стояла слева, а плашки уезжали в правый угол секции, и
-            // одно состояние службы читалось по разным углам экрана.
-            description={
-              <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span>
-                  {t("nfqws.version", { version: status.version || "—" })}
-                </span>
-                <KeeneticStatus tone={status.running ? "success" : "neutral"}>
-                  {status.running ? t("nfqws.running") : t("nfqws.stopped")}
-                </KeeneticStatus>
-                <KeeneticStatus
-                  tone={updateQuery.data?.available ? "success" : "neutral"}
-                >
-                  {updateQuery.data?.available
-                    ? t("common.updateStatus.available")
-                    : updateQuery.data
-                      ? t("common.updateStatus.current")
-                      : t("common.updateStatus.checking")}
-                </KeeneticStatus>
-              </span>
-            }
-          >
-            {/* Выключатель и три кнопки — одной строкой слева. Пока кнопок
-                было семь, ряд разводился `justify-between`; с тремя это
-                оставляло посреди блока пустоту в пол-экрана. */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
-              <label className="flex cursor-pointer items-center gap-2">
-                <Switch
-                  aria-label={
-                    status.running ? t("nfqws.stop") : t("nfqws.start")
-                  }
-                  checked={status.running}
-                  disabled={
-                    serviceToggleMutation.isPending || operation.pending
-                  }
-                  onCheckedChange={(checked) =>
-                    serviceToggleMutation.mutate({
-                      action: "service",
-                      command: checked ? "start" : "stop",
-                    })
-                  }
-                />
-                <span className="text-sm text-muted-foreground">
-                  {status.running ? t("nfqws.stop") : t("nfqws.start")}
-                </span>
-              </label>
-              {/* На телефоне — сетка в две равные колонки, как в панели действий
-                  на остальных страницах. В обычном `flex-wrap` каждая кнопка
-                  занимала ширину своей подписи, и пять кнопок вставали лесенкой
-                  2 + 2 + 1 разной длины.
-
-                  Подписи стали длиннее («Перезапустить службу» вместо
-                  «Перезапустить»), и в половину телефонного экрана они больше
-                  не влезают: у кнопок базовый `whitespace-nowrap` и жёсткая
-                  высота, поэтому текст вылезал за рамку на соседнюю кнопку.
-                  На узком экране разрешаем перенос и высоту по содержимому —
-                  с `items-stretch` кнопки в ряду всё равно одной высоты. */}
-              {/* A package operation that never reported an end. Shown here
-                  and not only when the next upgrade refuses: a reboot in the
-                  middle of one leaves this record, and the moment to learn
-                  about it is before deciding what to do next. */}
-              {status?.transaction_state === "abandoned" ||
-              status?.transaction_state === "unreadable" ? (
-                <Alert variant="destructive">
-                  <AlertTitle>
-                    {t("nfqws.interruptedTransactionTitle")}
-                  </AlertTitle>
-                  <AlertDescription>
-                    {t("nfqws.interruptedTransactionDescription")}
-                    {/* The daemon already looked at this journal at boot -
-                        the backend only publishes the record when it talks
-                        about this very journal. Without this line "did not
-                        finish" reads as "nobody did anything"; the wording
-                        must still not overclaim, so a failed recovery says
-                        failed, not "kept on purpose". */}
-                    {status.upgrade_capability?.boot_recovery_last ? (
-                      <>
-                        {" "}
-                        {t(
-                          status.upgrade_capability.boot_recovery_last
-                            .outcome === "failed"
-                            ? "nfqws.bootRecoveryFailed"
-                            : "nfqws.bootRecoveryRan",
-                          {
-                            plan: status.upgrade_capability.boot_recovery_last
-                              .plan,
-                            outcome:
-                              status.upgrade_capability.boot_recovery_last
-                                .outcome,
-                          }
-                        )}
-                      </>
-                    ) : null}
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-              {status.upgrade_capability?.available === false ? (
-                <Alert>
-                  <AlertTitle>{t("nfqws.upgradeUnavailableTitle")}</AlertTitle>
-                  <AlertDescription>
-                    {upgradeBlockedDescription}
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-              {/* Ежедневных действий здесь два: перезапустить службу и
-                  перечитать состояние. Остальные пять — про обслуживание
-                  пакета и про то, как вернуться назад; они редкие и лежат
-                  под одной кнопкой. Семь равнозначных кнопок в два ряда
-                  занимали 190 px на широком экране и 358 px на телефоне
-                  раньше, чем начиналось содержимое, и не давали понять, что
-                  из этого делают каждый день. */}
-              <div className="grid grid-cols-2 items-stretch gap-2 *:h-auto *:min-h-8 *:w-full *:py-1 *:leading-tight *:whitespace-normal sm:flex sm:flex-wrap sm:items-center sm:*:h-8 sm:*:w-auto sm:*:py-0 sm:*:whitespace-nowrap">
-                <Button
-                  disabled={operation.pending}
-                  onClick={() =>
-                    void runOperation(
-                      t("nfqws.restart"),
-                      () =>
-                        nfqwsAction({
-                          action: "service",
-                          command: "restart",
-                        }),
-                      t("nfqws.operationCompleted")
-                    )
-                  }
-                  title={t("nfqws.serviceHelp.restart")}
-                  variant="outline"
-                >
-                  {/* Перезапуск — это выключение и включение службы, отсюда
-                      знак питания. С RefreshCwIcon он был неотличим от
-                      «Обновить данные». */}
-                  <PowerIcon />
-                  {t("nfqws.restart")}
-                </Button>
-                <Button
-                  disabled={
-                    query.isFetching || updateQuery.isFetching || refreshPending
-                  }
-                  onClick={() => void refreshAll()}
-                  title={t("nfqws.serviceHelp.refresh")}
-                  variant="outline"
-                >
-                  <RefreshCwIcon
-                    className={
-                      query.isFetching ||
-                      updateQuery.isFetching ||
-                      refreshPending
-                        ? "animate-spin"
-                        : ""
-                    }
-                  />
-                  {t("nfqws.refresh")}
-                </Button>
-                {/* Обновление уехало из «Обслуживания» на видное место: это не
-                    редкое действие, а то, ради чего страницу и открывают,
-                    когда вышла новая версия. Логика — та же, что у кнопки
-                    sing-box: кнопка не исчезает, когда обновлять нечего, а
-                    гаснет и подсказкой говорит, почему. */}
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span className="flex py-0! sm:inline-flex">
-                        {/* Обёртка нужна: выключенная кнопка не шлёт события
-                            мыши, а подсказка на выключенной кнопке — ровно
-                            та, которая оператору нужнее всего.
-
-                            Но обёртка не должна менять размер кнопки, а она
-                            меняла — потому что размеры этому ряду раздаются
-                            через `*:`, а `*:` достаётся только прямым детям.
-                            Прямой ребёнок здесь — обёртка, и весь рецепт
-                            (`h-auto min-h-8 py-1 leading-tight
-                            whitespace-normal`) оседал на ней, пока кнопка
-                            внутри оставалась с жёстким `h-8`. Поэтому рецепт
-                            повторён на самой кнопке, а обёртке отменён
-                            вертикальный отступ — её `py-1` лежал бы снаружи
-                            рамки кнопки и сдвигал бы её от края ячейки.
-
-                            `leading-tight` здесь не лишний: кнопка объявляет
-                            свою `line-height` через `text-sm`, и объявление
-                            бьёт унаследованное. Уберёте — двухстрочная
-                            подпись станет выше соседних. */}
-                        <Button
-                          className="h-auto min-h-8 w-full py-1 leading-tight whitespace-normal sm:h-8 sm:w-auto sm:py-0 sm:whitespace-nowrap"
-                          disabled={!upgradeButton.enabled}
-                          onClick={() => setUpgradeOpen(true)}
-                          variant="outline"
-                        >
-                          <DownloadIcon />
-                          {t("nfqws.upgrade")}
-                        </Button>
-                      </span>
-                    }
-                  />
-                  <TooltipContent>{t(upgradeButton.tooltipKey)}</TooltipContent>
-                </Tooltip>
-                <NfqwsMaintenanceMenu
-                  items={[
-                    {
-                      key: "captureRestorePoint",
-                      icon: BookmarkIcon,
-                      label: t("nfqws.captureRestorePoint"),
-                      hint: t("nfqws.serviceHelp.captureRestorePoint"),
-                      disabled: operation.pending || !status?.installed,
-                      onSelect: () =>
-                        void runOperation(
-                          t("nfqws.captureRestorePoint"),
-                          () =>
-                            nfqwsAction({ action: "capture_restore_point" }),
-                          t("nfqws.operationCompleted")
-                        ),
-                    },
-                    {
-                      key: "restoreComponent",
-                      icon: RotateCcwIcon,
-                      label: t("nfqws.restoreComponent"),
-                      hint: t("nfqws.serviceHelp.restoreComponent"),
-                      disabled:
-                        operation.pending ||
-                        !status?.installed ||
-                        status?.restore_point !== "usable",
-                      disabledReason:
-                        status?.restore_point === "usable"
-                          ? undefined
-                          : t("nfqws.restorePointMissing"),
-                      onSelect: () => setRestoreOpen(true),
-                    },
-                    {
-                      key: "backup",
-                      icon: ArchiveIcon,
-                      label: t("nfqws.backup.button"),
-                      hint: t("nfqws.serviceHelp.backup"),
-                      disabled: !status?.installed || backupPending !== null,
-                      onSelect: () => setBackupOpen(true),
-                    },
-                  ]}
-                />
-              </div>
-            </div>
-          </NfqwsSection>
-
           <SectionTabs
             ariaLabel={t("nfqws.tabs.ariaLabel")}
             onValueChange={setTab}
             tabs={nfqwsTabs}
             value={tab}
           />
+          {tab !== "strategies" && serviceControls}
 
           {tab === "settings" ? (
             <SettingsEditor
               key={`settings-${backupRevision}`}
               onDirtyChange={setConfigDirty}
+              blockLists={listDraftCount > 0}
               status={status}
               refresh={() => void query.refetch()}
             />
           ) : null}
           {tab === "strategies" ? (
             <StrategiesEditor
+              serviceControls={serviceControls}
               onDirtyChange={setStrategyDirty}
               refresh={() => void query.refetch()}
               runOperation={runOperation}
@@ -968,7 +1006,8 @@ export function NfqwsPage() {
           <NfqwsUpgradeDialog
             capability={status.upgrade_capability}
             downloadBackup={downloadUpgradeBackup}
-            latest={updateQuery.data?.latest}
+            latest={release?.version ?? updateQuery.data?.latest}
+            selected={release}
             onDownloadBackupChange={setDownloadUpgradeBackup}
             onOpenChange={setUpgradeOpen}
             onUpgrade={() => void runUpgrade()}
@@ -1007,7 +1046,11 @@ export function NfqwsPage() {
       />
       <NfqwsConfirmDialog
         confirmLabel={t("nfqws.install")}
-        description={t("nfqws.installConfirmDescription")}
+        description={
+          release
+            ? t("nfqws.studio.confirm", { version: release.filename })
+            : t("nfqws.installConfirmDescription")
+        }
         destructive={false}
         onConfirm={() => void runInstall()}
         onOpenChange={setInstallOpen}
@@ -1067,7 +1110,7 @@ function NfqwsOperationDialog({
     >
       <DialogContent
         className="overflow-hidden sm:max-w-xl"
-        showCloseButton={false}
+        closeDisabled={operation.pending}
       >
         <DialogHeader>
           <DialogTitle>{operation.title}</DialogTitle>
@@ -1174,7 +1217,7 @@ function NfqwsBackupDialog({
     >
       <DialogContent
         className="overflow-hidden max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-h-[calc(100dvh-0.75rem)] max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:border-x-0 max-sm:border-b-0 sm:max-w-[640px]"
-        showCloseButton={!busy}
+        closeDisabled={Boolean(busy)}
       >
         <DialogHeader>
           <DialogTitle>{t("nfqws.backup.title")}</DialogTitle>
@@ -1237,6 +1280,7 @@ function NfqwsBackupDialog({
 }
 
 function NfqwsUpgradeDialog({
+  selected,
   capability,
   downloadBackup,
   latest,
@@ -1246,6 +1290,7 @@ function NfqwsUpgradeDialog({
   open,
 }: {
   capability?: NfqwsUpgradeCapability
+  selected?: Release
   downloadBackup: boolean
   latest?: string
   onDownloadBackupChange: (checked: boolean) => void
@@ -1259,11 +1304,15 @@ function NfqwsUpgradeDialog({
   const missingGuarantees = nfqwsUpgradeMissingGuarantees(capability)
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent showCloseButton={false}>
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("nfqws.upgradeConfirmTitle")}</DialogTitle>
           <DialogDescription>
-            {t("nfqws.upgradeConfirmDescription", { version: latest ?? "—" })}
+            {selected
+              ? t("nfqws.studio.confirm", { version: selected.filename })
+              : t("nfqws.upgradeConfirmDescription", {
+                  version: latest ?? "—",
+                })}
           </DialogDescription>
         </DialogHeader>
         <Alert>
@@ -1326,7 +1375,7 @@ function NfqwsRestoreComponentDialog({
   const { t } = useTranslation()
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent showCloseButton={false}>
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("nfqws.restoreComponentConfirmTitle")}</DialogTitle>
           <DialogDescription>
@@ -1414,6 +1463,7 @@ async function readFile(file: NfqwsFile) {
 }
 
 function SettingsEditor({
+  blockLists,
   onDirtyChange,
   status,
   refresh,
@@ -1421,6 +1471,7 @@ function SettingsEditor({
   onDirtyChange: (dirty: boolean) => void
   status: Status
   refresh: () => void
+  blockLists: boolean
 }) {
   const { t } = useTranslation()
   const file = status.files.find(
@@ -1508,10 +1559,23 @@ function SettingsEditor({
     try {
       if (configDirty) {
         const nextSource = formatNfqwsConfig(source, form)
+        for (const name of neededLists(form)) {
+          if (
+            status.files.some((f) => f.category === "list" && f.name === name)
+          )
+            continue
+          await nfqwsAction({
+            action: "create_file",
+            category: "list",
+            name,
+            content: (await listSources[name]()).default,
+          })
+        }
         await nfqwsAction({
           action: "save_file",
           category: "config",
           name: file.name,
+          expected: source,
           content: nextSource,
         })
         setSource(nextSource)
@@ -1606,6 +1670,16 @@ function SettingsEditor({
       <SectionHeading
         description={t("nfqws.settingsDescription")}
         title={t("nfqws.settingsTitle")}
+      />
+      <Studio
+        form={settingsForm}
+        source={source}
+        change={setForm}
+        refresh={refresh}
+        version={status.version}
+        strategies={status.strategies}
+        files={status.files.map((f) => f.name)}
+        blockLists={blockLists || connectivityDirty}
       />
 
       {/* Настройки разложены по смыслу, а не в порядке строк в файле: сначала
@@ -1820,11 +1894,13 @@ function NfqwsField({
 }
 
 export function StrategiesEditor({
+  serviceControls,
   onDirtyChange,
   refresh,
   runOperation,
   status,
 }: {
+  serviceControls?: ReactNode
   onDirtyChange: (dirty: boolean) => void
   refresh: () => void
   runOperation: RunOperation
@@ -2000,62 +2076,12 @@ export function StrategiesEditor({
       toast.error(message, { richColors: true })
     }
   }
-  const names = [
-    ...new Set([
-      ...status.strategies.map((item) => item.name),
-      ...Object.keys(draftContent),
-    ]),
-  ]
-
-  const managedProfiles = status.strategies
-    .flatMap((item) => {
-      const hasChangedDraft =
-        Object.hasOwn(draftContent, item.name) &&
-        draftContent[item.name] !== item.content
-      const tier = hasChangedDraft ? undefined : canonicalNfqwsProfileTier(item)
-      return tier
-        ? [
-            {
-              name: item.name,
-              tier,
-              content: item.content,
-              active: item.name === status.active_strategy,
-              modified: !nfqwsProfileMatchesPackage(item),
-            },
-          ]
-        : []
-    })
-    .sort((left, right) => {
-      const tierOrder =
-        NFQWS_PROFILE_ORDER.indexOf(left.tier) -
-        NFQWS_PROFILE_ORDER.indexOf(right.tier)
-      return tierOrder || left.name.localeCompare(right.name)
-    })
-  const profileNames = new Set(managedProfiles.map((profile) => profile.name))
-  const legacyNames = names.filter((name) => {
-    const item = status.strategies.find((candidate) => candidate.name === name)
-    const hasChangedDraft =
-      item !== undefined &&
-      Object.hasOwn(draftContent, name) &&
-      draftContent[name] !== item.content
-    // Ни `overridden`, ни `canonical` здесь не участвуют. Старый пресет —
-    // это встроенная стратегия без маркера профиля, и он остаётся ею,
-    // сколько бы раз его ни применяли и ни правили: происхождение
-    // («Встроенная, изменена») видно в колонке строки, а место записи от
-    // этого не меняется. Пока флаги участвовали, пресет уезжал из
-    // сворачиваемого блока в «Свои и изменённые» — и владелец видел все
-    // десять ver* развёрнутым списком, потому что `canonical` на роутере
-    // ложный у каждой невзятой в работу встроенной стратегии.
-    return Boolean(
-      item?.builtin &&
-      !hasChangedDraft &&
-      parseNfqwsProfileMarker(item.content) === undefined
+  const { profiles, customNames, modernNames, legacyNames } =
+    groupNfqwsStrategies(
+      status.strategies,
+      draftContent,
+      status.active_strategy
     )
-  })
-  const legacySet = new Set(legacyNames)
-  const customNames = names.filter(
-    (name) => !profileNames.has(name) && !legacySet.has(name)
-  )
   const displayStrategyName = (name: string | null): string => {
     if (!name) return ""
     const item = status.strategies.find((candidate) => candidate.name === name)
@@ -2172,6 +2198,19 @@ export function StrategiesEditor({
 
   return (
     <div className="space-y-3">
+      <NfqwsProfileCards
+        onApply={(name) => {
+          setSelected(name)
+          setApplying(name)
+        }}
+        onOpen={openDetails}
+        // Тот же диалог, что у карандаша в таблице: «Вернуть встроенную»
+        // отбрасывает пользовательскую копию и возвращает файл поставки.
+        onRestore={setDeleting}
+        profiles={profiles}
+      />
+      {serviceControls}
+      <ActivityPanel events={status.rotator_state?.events} />
       <SectionHeading
         description={t("nfqws.strategiesDescription")}
         title={t("nfqws.strategiesTitle")}
@@ -2224,9 +2263,7 @@ export function StrategiesEditor({
         </Alert>
       ) : null}
 
-      {/* Current profiles, custom entries and the applied preset stay visible.
-          Other legacy built-ins are collapsed until the user opens them. */}
-      {names.length === 0 ? (
+      {status.strategies.length === 0 && customNames.length === 0 ? (
         <ListPlaceholder
           action={
             <Button onClick={() => setCreating(true)}>
@@ -2239,18 +2276,6 @@ export function StrategiesEditor({
         />
       ) : (
         <div className="space-y-5">
-          <NfqwsProfileCards
-            onApply={(name) => {
-              setSelected(name)
-              setApplying(name)
-            }}
-            onOpen={openDetails}
-            // Тот же диалог, что у карандаша в таблице: «Вернуть встроенную»
-            // отбрасывает пользовательскую копию и возвращает файл поставки.
-            onRestore={setDeleting}
-            profiles={managedProfiles}
-          />
-
           {customNames.length > 0 ? (
             <div className="space-y-2">
               <SectionHeading
@@ -2266,7 +2291,16 @@ export function StrategiesEditor({
             </div>
           ) : null}
 
-          <NfqwsLegacyStrategies
+          <NfqwsPresetGroup
+            kind="modern"
+            activeName={status.active_strategy}
+            columnClassNames={strategyColumnClassNames}
+            headers={strategyHeaders}
+            names={modernNames}
+            renderRow={strategyRow}
+          />
+          <NfqwsPresetGroup
+            kind="legacy"
             activeName={status.active_strategy}
             columnClassNames={strategyColumnClassNames}
             headers={strategyHeaders}
@@ -2927,7 +2961,7 @@ function NfqwsNameDialog({
 
   return (
     <Dialog onOpenChange={changeOpen} open={open}>
-      <DialogContent showCloseButton={false}>
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description ? (
@@ -2987,7 +3021,7 @@ function NfqwsConfirmDialog({
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent showCloseButton={false}>
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

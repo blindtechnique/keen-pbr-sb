@@ -80,6 +80,7 @@ import {
 import { NativeInterfaceDetails } from "@/components/transports/native-interface-details"
 import { NativeInterfaceDeleteDialog } from "@/components/transports/native-interface-delete-dialog"
 import { summarizeNativeDeleteDependencies } from "@/components/transports/native-interface-delete-guard"
+import { showNativeLinkError } from "@/components/transports/native-import-notification"
 import { NativeMutationRecovery } from "@/components/transports/native-mutation-recovery"
 import { NativeRetainedDeletions } from "@/components/transports/native-retained-deletions"
 import { NativeRouteOffer } from "@/components/transports/native-route-offer"
@@ -955,7 +956,8 @@ export function TransportsPage({
   }
 
   const completeRecoveredImportIdentity = async (
-    identity: NativeWireGuardImportedIdentity
+    identity: NativeWireGuardImportedIdentity,
+    reportError = showNativeLinkError
   ): Promise<boolean | undefined> => {
     const { firmwareInterface, kernelInterface } = identity
     rememberNativeWireGuardImportedIdentity(identity)
@@ -1039,10 +1041,7 @@ export function TransportsPage({
         )
         return true
       } catch (mutationError) {
-        toast.error(<OperationErrorMessage error={mutationError} />, {
-          id: NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID,
-          richColors: true,
-        })
+        reportError(<OperationErrorMessage error={mutationError} />)
         return false
       }
     }
@@ -1130,9 +1129,9 @@ export function TransportsPage({
     })
   }
 
-  const reconnectNoWorkImportFromInventory = async (): Promise<
-    boolean | undefined
-  > => {
+  const reconnectNoWorkImportFromInventory = async (
+    reportError = showNativeLinkError
+  ): Promise<boolean | undefined> => {
     const stagedPlan = readStagedNativeWireGuardImportCompletion()
     if (!stagedPlan) return false
     const [inventoryResult, configuredResult] = await Promise.all([
@@ -1161,7 +1160,9 @@ export function TransportsPage({
     )
     // A clean native journal does not prove that the inventory cache already
     // includes the new interface. Preserve the plan for the next observation.
-    return identity ? completeRecoveredImportIdentity(identity) : undefined
+    return identity
+      ? completeRecoveredImportIdentity(identity, reportError)
+      : undefined
   }
   const dismissRouteOffer = (candidate: NativeRouteOfferCandidate) => {
     setDismissedRouteOffers((current) =>

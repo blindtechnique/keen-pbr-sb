@@ -495,12 +495,14 @@ void RuntimeFirewallOperationOwner::retain_trailing_intent(
     context->trailing_prepared_native_vpn_catalog =
         std::move(newest_catalog);
     context->force_successor = true;
-    context->successor_mode = Context::SuccessorMode::defer_same_attempt;
-    if (runtime_generation >= context->successor_runtime_generation) {
-        context->successor_attempt = attempt;
-        context->successor_runtime_generation = runtime_generation;
-        context->successor_schedule_catalog_refresh =
-            schedule_catalog_refresh;
+    if (!runtime_firewall_lifecycle_is_preapply(context->lifecycle_kind)) {
+        context->successor_mode = Context::SuccessorMode::defer_same_attempt;
+        if (runtime_generation >= context->successor_runtime_generation) {
+            context->successor_attempt = attempt;
+            context->successor_runtime_generation = runtime_generation;
+            context->successor_schedule_catalog_refresh =
+                schedule_catalog_refresh;
+        }
     }
     if (context->terminal_ready.load(std::memory_order_acquire)) {
         request_terminal_drain(context);
@@ -515,6 +517,15 @@ void RuntimeFirewallOperationOwner::merge_pending_intent(
     PreparedNativeVpnCatalogPtr prepared_catalog,
     bool schedule_catalog_refresh) {
     if (!pending_successor_) return;
+
+    if (runtime_firewall_lifecycle_is_preapply(
+            pending_successor_->lifecycle_kind)) {
+        // The request owns its generation and bounded retry counter. Preserve
+        // exact cleanup work; the post-retry refresh reads the live catalog.
+        pending_successor_->snat_recovery = merge_owned_snat_recovery(
+            pending_successor_->snat_recovery, std::move(snat_recovery));
+        return;
+    }
 
     // Prepare every allocating copy/merge beside the durable slot. The final
     // move assignment is statically non-throwing, so a failure leaves the old
@@ -1227,14 +1238,15 @@ bool RuntimeFirewallOperationOwner::retain_pending_successor(
         std::move(snat_recovery),
         std::move(prepared_catalog),
         schedule_catalog_refresh,
-        // A background successor is a new observation/publication attempt,
-        // not a continuation of the completed terminal. Carrying its domain
-        // state also carries prepared core and finished publication-tail
-        // flags: the new worker runs, but its result and recovery release are
-        // skipped forever. Attached lifecycle/point operations still need
-        // their exact transaction state across transport handoffs.
-        !detach_foreground && completed_context->lifecycle_kind !=
-            RuntimeFirewallLifecycleKind::background
+        // Background and config pre-apply both make a fresh observation.
+        // Reusing a prepared publication skips the next worker's result.
+        // Pre-apply carries its writer, continuation and commit fact below;
+        // candidate/rollback and point mutations still own domain transactions.
+        !detach_foreground &&
+                completed_context->lifecycle_kind !=
+                    RuntimeFirewallLifecycleKind::background &&
+                !runtime_firewall_lifecycle_is_preapply(
+                    completed_context->lifecycle_kind)
             ? completed_context->domain_state
             : DomainStatePtr{},
         detach_foreground
@@ -1276,7 +1288,7 @@ bool RuntimeFirewallOperationOwner::launch_pending_successor() {
     if (shutdown_requested() || active_context_) return false;
 
     if (!pending_successor_->domain_state) {
-        // Allocate the fresh background state beside the durable intent.
+        // Allocate fresh per-attempt state beside the durable intent.
         // On allocation failure the existing watchdog can retry without
         // losing the catalog/recovery request or reusing a finished tail.
         try {

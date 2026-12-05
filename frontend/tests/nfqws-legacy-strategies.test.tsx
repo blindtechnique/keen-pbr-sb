@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { createInstance } from "i18next"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
-import { NfqwsLegacyStrategies } from "../src/components/nfqws/legacy-strategies"
+import { NfqwsPresetGroup } from "../src/components/nfqws/preset-group"
 import { enTranslation } from "../src/i18n/en"
 import { ruTranslation } from "../src/i18n/ru"
 
@@ -11,7 +11,8 @@ const presets = ["default", stock, "ver1", "ver1 (alt)", "ver2"]
 async function render(
   language: "ru" | "en",
   activeName: string,
-  names = presets
+  names = presets,
+  kind: "modern" | "legacy" = "legacy"
 ) {
   const i18n = createInstance()
   await i18n.init({
@@ -24,7 +25,8 @@ async function render(
   })
   return renderToStaticMarkup(
     <I18nextProvider i18n={i18n}>
-      <NfqwsLegacyStrategies
+      <NfqwsPresetGroup
+        kind={kind}
         names={names}
         activeName={activeName}
         headers={["Strategy"]}
@@ -80,4 +82,23 @@ describe("unused nfqws presets stay collapsed", () => {
     expect(await render("en", stock, [stock])).not.toContain("<details")
     expect(await render("en", "", [])).toBe("")
   })
+  test.each(["ru", "en"] as const)(
+    "keeps an active 1.5.2 alternative outside the closed group in %s",
+    async (language) => {
+      const active = "1.5.2 ver1"
+      const other = "1.5.2 ver2"
+      const html = await render(language, active, [active, other], "modern")
+      const [visible, collapsed] = html.split("<details")
+      expect(visible).toContain(active)
+      expect(visible).not.toContain(other)
+      expect(collapsed).toContain(other)
+      expect(collapsed).not.toContain(active)
+      expect(collapsed).toContain(
+        language === "ru"
+          ? "Другие стратегии 1.5.2 (1)"
+          : "Other 1.5.2 strategies (1)"
+      )
+      expect(html).not.toContain("nfqws.")
+    }
+  )
 })

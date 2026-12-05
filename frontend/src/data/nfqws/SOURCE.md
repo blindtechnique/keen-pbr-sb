@@ -1,0 +1,1 @@
+Catalog and four IP lists: [nfqws-keenetic-web v3.1.2](https://github.com/nfqws/nfqws-keenetic-web/tree/v3.1.2/web/public/strategies), MIT (see LICENSE). The catalog identifies its nfqws-menu revision. Lists are stored as JSON strings for offline use. No remote configuration is executed.

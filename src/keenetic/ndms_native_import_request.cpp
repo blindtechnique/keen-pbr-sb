@@ -222,7 +222,7 @@ CanonicalNumberText number_text(
         result.persistent_keepalive.push_back(
             peer.persistent_keepalive
                 ? std::to_string(*peer.persistent_keepalive)
-                : std::string{});
+                : peer.awg_keepalive.value_or(std::string{}));
     }
     return result;
 }
@@ -270,6 +270,11 @@ std::size_t canonical_conf_size(
                     signature.first, signature.second->value()));
             }
         }
+        if (awg.header_protection_key)
+            size = checked_add(size, line_size("HeaderProtectionKey = ",
+                awg.header_protection_key->reveal_for_typed_rci()));
+        for (const auto& item : awg.extended_fields)
+            size = checked_add(size, line_size(item.first + " = ", item.second));
     }
 
     for (std::size_t index = 0U;
@@ -286,7 +291,7 @@ std::size_t canonical_conf_size(
         size = checked_add(size, line_size("Endpoint = ", peer.endpoint));
         size = checked_add(size, joined_line_size(
             "AllowedIPs = ", peer.allowed_ips));
-        if (peer.persistent_keepalive) {
+        if (!numbers.persistent_keepalive[index].empty()) {
             size = checked_add(size, line_size(
                 "PersistentKeepalive = ",
                 numbers.persistent_keepalive[index]));
@@ -365,6 +370,11 @@ std::string build_canonical_conf(
                     output, signature.first, signature.second->value());
             }
         }
+        if (awg.header_protection_key)
+            append_line(output, "HeaderProtectionKey = ",
+                        awg.header_protection_key->reveal_for_typed_rci());
+        for (const auto& item : awg.extended_fields)
+            append_line(output, item.first + " = ", item.second);
     }
 
     for (std::size_t index = 0U;
@@ -379,7 +389,7 @@ std::string build_canonical_conf(
         }
         append_line(output, "Endpoint = ", peer.endpoint);
         append_joined_line(output, "AllowedIPs = ", peer.allowed_ips);
-        if (peer.persistent_keepalive) {
+        if (!numbers.persistent_keepalive[index].empty()) {
             append_line(output, "PersistentKeepalive = ",
                         numbers.persistent_keepalive[index]);
         }

@@ -182,6 +182,10 @@ public:
 
     // Reads and verifies; installs nothing. Safe to call without a journal.
     ComponentPackagePreparation prepare(const std::string& installed_version);
+    // Explicitly selected, independently pinned official release. Use the
+    // same store, journal and verified install paths as a feed candidate.
+    ComponentPackagePreparation prepare_selected(const std::string& installed_version,
+        const FeedPackageEntry& target, const std::string& bytes);
 
     // The retention half of prepare on its own: refresh the feed and, when
     // it still serves the installed version, keep an exact copy of it. A
@@ -270,6 +274,7 @@ private:
                           const ScriptedNoteSink& note);
 
     ComponentPackageOptions options_;
+    bool selected_downgrade_{false};
     ComponentIpkStore& store_;
     ComponentCommandRunner run_;
 };

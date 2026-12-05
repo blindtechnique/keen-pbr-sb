@@ -303,7 +303,31 @@ void ComponentPackageTransaction::finish_interrupted_promotion(
 
 ComponentPackagePreparation ComponentPackageTransaction::prepare(
     const std::string& installed_version) {
+    selected_downgrade_ = false;
     return prepare_impl(installed_version, /*stage_target=*/true);
+}
+
+ComponentPackagePreparation ComponentPackageTransaction::prepare_selected(
+    const std::string& installed, const FeedPackageEntry& target, const std::string& bytes) {
+    ComponentPackagePreparation result;
+    result.installed_version = installed;
+    selected_downgrade_ = false;
+    if (!target.identifies_ipk() || target.package != options_.package ||
+        target.version == installed) {
+        result.error = "Invalid or already installed package version";
+        result.output = result.error;
+        return result;
+    }
+    finish_interrupted_promotion(installed, result.output);
+    const auto current = store_.inspect(IpkSlot::current);
+    result.previous_exact = current.state == IpkSlotState::usable &&
+        current.retained->version == installed;
+    store_.adopt(IpkSlot::candidate, bytes, target);
+    selected_downgrade_ = !installed.empty() && !feed_version_newer(target.version, installed);
+    result.target = target;
+    result.candidate_verified = true;
+    append_line(result.output, "Verified selected release " + target.version + " (size and SHA-256).");
+    return result;
 }
 
 ComponentPackagePreparation ComponentPackageTransaction::retain_installed(
@@ -541,9 +565,10 @@ ExecCaptureResult ComponentPackageTransaction::install_candidate() {
                         "(candidate slot is ") +
             ipk_slot_state_name(candidate.state) + ")");
     }
-    return run_({options_.opkg, "install",
-                 store_.ipk_path(IpkSlot::candidate).string()},
-                options_.timeouts, {});
+    std::vector<std::string> argv{options_.opkg, "install"};
+    if (selected_downgrade_) argv.push_back("--force-downgrade");
+    argv.push_back(store_.ipk_path(IpkSlot::candidate).string());
+    return run_(argv, options_.timeouts, {});
 }
 
 ExecCaptureResult ComponentPackageTransaction::reinstall_current(
@@ -580,7 +605,9 @@ void ComponentPackageTransaction::scripted_install_candidate(
                         "(candidate slot is ") +
             ipk_slot_state_name(candidate.state) + ")");
     }
-    scripted_install(IpkSlot::candidate, {}, upgrade, report, stop_service, note);
+    std::vector<std::string> flags;
+    if (selected_downgrade_) flags.push_back("--force-downgrade");
+    scripted_install(IpkSlot::candidate, flags, upgrade, report, stop_service, note);
 }
 
 void ComponentPackageTransaction::scripted_reinstall_current(

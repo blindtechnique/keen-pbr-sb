@@ -17,14 +17,20 @@ Unknown members are ignored. An unrecognised `action` is a 400.
 
 **Files.** `category` and `name` together identify a file, and the category decides what is allowed: `config` and `log` cannot be deleted, a `log` cannot be created, and only `list` and `lua` can be batch-saved. Names are validated; a bad one is a 400, not a path.
 
-**Step-up.** `install` and `restore_component` need a live grant. The rest do not, because guarding the whole path once put a password prompt in front of opening a list. `upgrade` is deliberately not among them: it installs a file this daemon verified against the feed index, captures the component before mutating it, and repairs an interrupted attempt at the next start. Whether a failure also restores opkg's record depends on the store holding the installed version's exact IPK - `upgrade_capability` reports that per router. `capture_restore_point` is not protected either: the upgrade's own capture replaces the same restore point without prompting, so guarding the standalone one bought nothing.
+**Step-up.** `install`, `install_version`, `upgrade_version` and `restore_component` need a live grant. A version selection uses the official architecture-specific GitHub asset, not a client URL. The server checks version, size and digest again before installation. `list_versions` returns versions with sha256 and prerelease flags. `compare_defaults` returns current and incoming config/list pairs. The rest do not, because guarding the whole path once put a password prompt in front of opening a list. `upgrade` is deliberately not among them: it installs a file this daemon verified against the feed index, captures the component before mutating it, and repairs an interrupted attempt at the next start. Whether a failure also restores opkg's record depends on the store holding the installed version's exact IPK - `upgrade_capability` reports that per router. `capture_restore_point` is not protected either: the upgrade's own capture replaces the same restore point without prompting, so guarding the standalone one bought nothing.
 **`install`.** A fresh installation of the official `nfqws2-keenetic` package for a router that does not have it: prepares the HTTPS prerequisites and the feed definition the way the shell installer does, then runs the same verified path the upgrade uses - the IPK is downloaded by opkg, checked against the feed index's size and SHA-256 and installed from the verified file, whose exact copy is retained for future rollback from day one. Refused (409) when the package is already installed; `upgrade` is the action for that. A feed definition already present with different content is treated as the operator's mirror choice and left untouched.
 
  */
 export interface NfqwsActionRequest {
-  /** `install` and `restore_component` require a live step-up grant; the rest, `upgrade` and `capture_restore_point` included, do not.
+  /** `install`, both version selections and `restore_component` require a live step-up grant; the rest, `upgrade` and `capture_restore_point` included, do not.
    */
   action: NfqwsActionRequestAction;
+  /** Exact version returned by list_versions, for an explicit package selection. */
+  version?: string;
+  /** Expected release asset digest from list_versions. */
+  sha256?: string;
+  /** Optional exact previous file contents. Reject stale save_file edits with 409. */
+  expected?: string;
   /** Which set the file belongs to. Read by `read_file`, `save_file`, `create_file` and `delete_file`.
    */
   category?: NfqwsActionRequestCategory;

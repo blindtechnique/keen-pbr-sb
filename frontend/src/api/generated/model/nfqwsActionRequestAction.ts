@@ -7,7 +7,7 @@
  */
 
 /**
- * `install` and `restore_component` require a live step-up grant; the rest, `upgrade` and `capture_restore_point` included, do not.
+ * `install`, both version selections and `restore_component` require a live step-up grant; the rest, `upgrade` and `capture_restore_point` included, do not.
 
  */
 export type NfqwsActionRequestAction = typeof NfqwsActionRequestAction[keyof typeof NfqwsActionRequestAction];
@@ -19,12 +19,15 @@ export const NfqwsActionRequestAction = {
   check_update: 'check_update',
   check_url: 'check_url',
   clear_log: 'clear_log',
+  compare_defaults: 'compare_defaults',
   create_file: 'create_file',
   delete_file: 'delete_file',
   delete_strategy: 'delete_strategy',
   import_bundle: 'import_bundle',
   import_lists: 'import_lists',
   install: 'install',
+  install_version: 'install_version',
+  list_versions: 'list_versions',
   read_file: 'read_file',
   restore_component: 'restore_component',
   save_file: 'save_file',
@@ -32,4 +35,5 @@ export const NfqwsActionRequestAction = {
   save_strategy: 'save_strategy',
   service: 'service',
   upgrade: 'upgrade',
+  upgrade_version: 'upgrade_version',
 } as const;

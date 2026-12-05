@@ -2215,6 +2215,30 @@ struct StrategyWorld {
 
 } // namespace
 
+TEST_CASE("nfqws rollback copies are private, exact, reusable and never overwrite user edits") {
+    StrategyWorld world;
+    const std::string original = "# local\nNFQWS_ARGS_CUSTOM=\"preserve this\"\n";
+    const auto save = [&] {
+        return preserve_nfqws_strategy_for_testing(original, world.user_root().string());
+    };
+    const auto name = save();
+    REQUIRE(world.override_present(name));
+    const auto file = world.user_root() / (name + ".conf");
+    const auto forbidden = std::filesystem::perms::group_all | std::filesystem::perms::others_all;
+    CHECK((std::filesystem::status(file).permissions() & forbidden) == std::filesystem::perms::none);
+    CHECK(save() == name);
+    world.lay_override(name, "edited");
+    CHECK_THROWS(save());
+    std::string line;
+    std::ifstream input(file);
+    std::getline(input, line);
+    CHECK(line == "edited");
+    const auto target = world.user_root() / "other.conf";
+    std::filesystem::rename(file, target);
+    std::filesystem::create_symlink(target, file);
+    CHECK_THROWS(save());
+}
+
 TEST_CASE("restoring a built-in strategy does not bury it") {
     // The panel calls the action "restore the built-in" when an override
     // exists, and the owner pressed it on the balanced strategy: the

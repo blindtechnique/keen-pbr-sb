@@ -29,6 +29,12 @@ WRITABLE=$work "$lua_bin" \
     "$repo_root/tests/nfqws_rotator_memory_bound.lua" \
     "$repo_root/packages/keenetic/keen-pbr/files/opt/usr/share/keen-pbr/nfqws-lua/rotator-telemetry.lua"
 
+mkdir "$work/video"
+WRITABLE="$work/video" KEEN_PBR_NFQWS_ROTATOR_LEARNED_PREFIX="$work/video/learned" \
+    "$lua_bin" "$repo_root/tests/nfqws_video_progress.lua" \
+    "$repo_root/tests/fixtures/zapret2-v1.0.8/zapret-auto.lua" \
+    "$repo_root/packages/keenetic/keen-pbr/files/opt/usr/share/keen-pbr/nfqws-lua/rotator-telemetry.lua"
+
 check_fixture() {
     fixture="$repo_root/tests/fixtures/$1"
     fixture_work="$work/$1"

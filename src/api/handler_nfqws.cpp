@@ -6,6 +6,8 @@
 #include "maintenance_api.hpp"
 #include "../update/component_capture.hpp"
 #include "../update/nfqws_script_effects.hpp"
+#include "../update/nfqws_releases.hpp"
+#include "../update/sing_box_install_observation.hpp"
 #include "../update/component_package_transaction.hpp"
 #include "../update/component_transaction_journal.hpp"
 #include "../update/package_footprint.hpp"
@@ -253,6 +255,28 @@ NfqwsFileWriteResult save_nfqws_file(
     } catch (const std::exception& error) {
         throw ApiError(error.what(), 500);
     }
+}
+
+// A rollback is a regular user strategy, not a rotating package restore
+// point. Never replace an edited copy, follow a link or expose private
+// parameters from the live configuration through a world-readable file.
+std::string preserve_active_strategy(const std::string& previous,
+                                     const fs::path& directory = kUserStrategies) {
+    const auto name = "before-edit-" + Sha256::hex(previous).substr(0, 16);
+    const auto path = directory / (name + ".conf");
+    const auto status = fs::symlink_status(path);
+    if (fs::exists(status)) {
+        if (!fs::is_regular_file(status) || read_file(path, kMaxNfqwsFileSize) != previous)
+            throw ApiError("Existing backup differs from active configuration", 409);
+    } else {
+        AtomicFileWriteOptions options;
+        options.replace_existing = false;
+        options.create_parent_directories = true;
+        options.created_directory_mode = 0755;
+        options.default_file_mode = 0600;
+        write_file_atomically(path.string(), previous, options);
+    }
+    return name;
 }
 
 void merge_durability(bool& durable, const NfqwsFileWriteResult& result) {
@@ -770,12 +794,51 @@ void run_scripted_or_plain_install(ComponentPackageTransaction& transaction,
     }
 }
 
+struct SelectedNfqws {
+    FeedPackageEntry entry;
+    std::string bytes;
+};
+
+nlohmann::json release_choices() {
+    const auto options = nfqws_package_options({});
+    const auto arch = run_nfqws_package_command({options.opkg, "print-architecture"},
+        SafeExecTimeouts{std::chrono::seconds{5}, std::chrono::seconds{1}}, {});
+    if (arch.exit_code || arch.truncated || arch.timed_out || arch.termination_uncertain)
+        throw ApiError("Cannot determine Entware architecture", 502);
+    HttpClient client;
+    client.set_timeout(std::chrono::seconds(12));
+    client.set_max_response_size(2U * 1024U * 1024U);
+    return nfqws_release_choices(nlohmann::json::parse(client.download(
+        "https://api.github.com/repos/nfqws/nfqws2-keenetic/releases?per_page=10")),
+        select_entware_architecture(arch.stdout_output));
+}
+
+SelectedNfqws selected_release(const nlohmann::json& request) {
+    const auto choices = release_choices();
+    for (const auto& a : choices) {
+        if (a.at("version") != request.value("version", "") ||
+            a.at("sha256") != request.value("sha256", "")) continue;
+        FeedPackageEntry entry{kNfqwsPackage, a.at("version").get<std::string>(),
+            a.at("filename").get<std::string>(), a.at("size").get<std::uint64_t>(),
+            a.at("sha256").get<std::string>()};
+        HttpClient client;
+        client.set_timeout(std::chrono::seconds(90));
+        client.set_max_response_size(entry.size);
+        auto bytes = client.download(a.at("url").get<std::string>());
+        if (bytes.size() != entry.size || Sha256::hex(bytes) != entry.sha256)
+            throw ApiError("Selected IPK failed size or SHA-256 verification", 502);
+        return {std::move(entry), std::move(bytes)};
+    }
+    throw ApiError("Selected nfqws2 release changed or is unavailable; refresh versions", 409);
+}
+
 BoundedOpkgUpgradeResult run_bounded_nfqws_opkg_upgrade(
     const NfqwsExecCapture& execute,
     const std::string& installed_version,
     const NfqwsPackagePaths& paths = {},
     const NfqwsPreparedHook& on_prepared = {},
-    const ScriptedServiceStop& stop_service = {}) {
+    const ScriptedServiceStop& stop_service = {},
+    const std::optional<SelectedNfqws>& selected = {}) {
     BoundedOpkgUpgradeResult combined;
     const auto run_annotated = [&](const std::vector<std::string>& argv,
                                    SafeExecTimeouts timeouts,
@@ -789,7 +852,9 @@ BoundedOpkgUpgradeResult run_bounded_nfqws_opkg_upgrade(
     ComponentPackageTransaction transaction(
         nfqws_package_options(paths), store, run_annotated);
 
-    const auto preparation = transaction.prepare(installed_version);
+    const auto preparation = selected
+        ? transaction.prepare_selected(installed_version, selected->entry, selected->bytes)
+        : transaction.prepare(installed_version);
     combined.output += preparation.output;
     combined.previous_exact = preparation.previous_exact;
     if (preparation.target) {
@@ -833,10 +898,11 @@ BoundedOpkgUpgradeResult run_bounded_nfqws_opkg_upgrade(
 BoundedOpkgUpgradeResult run_bounded_nfqws_opkg_upgrade(
     const std::string& installed_version,
     const NfqwsPreparedHook& on_prepared,
-    const ScriptedServiceStop& stop_service = {}) {
+    const ScriptedServiceStop& stop_service = {},
+    const std::optional<SelectedNfqws>& selected = {}) {
     return run_bounded_nfqws_opkg_upgrade(run_nfqws_package_command,
                                           installed_version, {}, on_prepared,
-                                          stop_service);
+                                          stop_service, selected);
 }
 
 // The official feed definition, exactly as the shell installer writes it.
@@ -883,7 +949,8 @@ BoundedOpkgInstallResult run_bounded_nfqws_opkg_install(
     const NfqwsExecCapture& execute,
     const NfqwsPackagePaths& paths = {},
     const fs::path& feed_conf = kNfqwsFeedConf,
-    const NfqwsPreparedHook& on_prepared = {}) {
+    const NfqwsPreparedHook& on_prepared = {},
+    const std::optional<SelectedNfqws>& selected = {}) {
     BoundedOpkgInstallResult combined;
     const auto run_annotated = [&](const std::vector<std::string>& argv,
                                    SafeExecTimeouts timeouts,
@@ -1018,7 +1085,9 @@ BoundedOpkgInstallResult run_bounded_nfqws_opkg_install(
     // verifies it against the index and stages it as the candidate.
     ComponentIpkStore store(paths.store_root, kNfqwsPackage);
     ComponentPackageTransaction transaction(options, store, run_annotated);
-    const auto preparation = transaction.prepare(std::string{});
+    const auto preparation = selected
+        ? transaction.prepare_selected({}, selected->entry, selected->bytes)
+        : transaction.prepare(std::string{});
     combined.output += preparation.output;
     if (preparation.target) {
         combined.target_version = preparation.target->version;
@@ -2254,7 +2323,8 @@ NfqwsFileWriteResult provision_rotator_reporter(
 NfqwsStrategyAssetSync provision_strategy_assets(
     const std::string& name, const std::string& content, bool& durable) {
     merge_durability(durable, provision_rotator_reporter(content));
-    if (!builtin_strategy(name)) return {};
+    if (!builtin_strategy(name))
+        return sync_mixed_nfqws_assets(content, kBuiltinBlobs, fs::path(kConfigDir)/"blobs");
     const auto strategy_directory = fs::path(kBuiltinStrategies) / name;
     try {
         return sync_nfqws_strategy_assets(
@@ -2283,7 +2353,12 @@ std::map<std::string, std::string> strategy_asset_validation_paths(
             fs::path(kLiveRotatorReporter).lexically_normal().string(),
             fs::path(kPackagedRotatorReporter).lexically_normal().string());
     }
-    if (!builtin_strategy(name)) return result;
+    if (!builtin_strategy(name)) {
+        for (const auto& asset : inspect_mixed_nfqws_assets(
+                content, kBuiltinBlobs, fs::path(kConfigDir)/"blobs"))
+            result.emplace(asset.destination.string(), asset.verification_path.string());
+        return result;
+    }
     const auto strategy_directory = fs::path(kBuiltinStrategies) / name;
     try {
         for (const auto& asset : inspect_nfqws_strategy_assets(
@@ -2334,6 +2409,54 @@ nlohmann::json rotator_histogram_json(
     return rendered;
 }
 
+nlohmann::json rotator_events(const NfqwsProcessGeneration& process) {
+    auto events = nlohmann::json::array();
+    std::istringstream lines(read_rotator_activity(kRotatorStateDirectory));
+    std::string line;
+    if (!std::getline(lines, line) || line != std::to_string(process.pid) + "-" +
+        std::to_string(process.start_ticks)) return events;
+    while (events.size() < 32 && std::getline(lines, line)) {
+        std::istringstream row(line);
+        std::int64_t time{}, bytes{};
+        unsigned slot{}, next{};
+        std::string pool, server, protocol, reason, extra;
+        if (!(row >> time >> pool >> server >> protocol >> slot >> next >> reason >> bytes) ||
+            (row >> extra) || time <= 0 || bytes < 0 || !slot || !next || slot > 4096 || next > 4096 ||
+            pool.size() > 128 || server.size() > 45 || reason.size() > 32 ||
+            server.find_first_not_of("0123456789.:abcdefABCDEF") != std::string::npos ||
+            (protocol != "udp" && protocol != "tcp")) continue;
+        events.push_back({{"time",time}, {"pool",pool}, {"server",server}, {"protocol",protocol},
+                          {"slot",slot}, {"next",next}, {"reason",reason}, {"bytes",bytes}});
+    }
+    return events;
+}
+
+nlohmann::json pending_nfqws_defaults() {
+    auto changes = nlohmann::json::array();
+    std::size_t total = 0;
+    const auto compare = [&](const fs::path& active, const std::string& category) {
+        const fs::path incoming = active.string() + "-opkg";
+        std::error_code ec;
+        if (!fs::is_regular_file(fs::symlink_status(incoming, ec)) ||
+            !fs::is_regular_file(fs::symlink_status(active, ec))) return;
+        const auto old = read_file(active, kMaxNfqwsFileSize);
+        const auto fresh = read_file(incoming, kMaxNfqwsFileSize);
+        if (old == fresh) return;
+        total += old.size() + fresh.size();
+        if (total > 4U*1024U*1024U || changes.size() >= 64)
+            throw ApiError("Too many pending nfqws changes", 413);
+        changes.push_back({{"name",active.filename().string()}, {"category",category},
+                           {"current",old}, {"incoming",fresh}});
+    };
+    compare(fs::path(kConfigDir)/"nfqws2.conf", "config");
+    std::error_code ec;
+    for (const auto& file : fs::directory_iterator(kListsDir, ec)) {
+        const auto name = file.path().filename().string();
+        if (valid_name(name) && file.path().extension() == ".list") compare(file.path(),"list");
+    }
+    return changes;
+}
+
 nlohmann::json nfqws_rotator_state_json(
     const std::string& active_content,
     const std::vector<pid_t>& processes) {
@@ -2364,6 +2487,8 @@ nlohmann::json nfqws_rotator_state_json(
         {"observed_at", nullptr},
         {"truncated", false},
         {"pools", nlohmann::json::object()},
+        {"events", selection.process_generation ? rotator_events(*selection.process_generation)
+                                                : nlohmann::json::array()},
     };
     if (!state.snapshot.has_value()) return rendered;
 
@@ -3413,7 +3538,17 @@ void register_nfqws_handler_impl(
         nlohmann::json request;
         try { request = nlohmann::json::parse(body); }
         catch (const nlohmann::json::exception&) { throw ApiError("invalid nfqws request", 400); }
-        const auto action = request.value("action", std::string{});
+        auto action = request.value("action", std::string{});
+        if (action == "list_versions") return nlohmann::json{{"versions", release_choices()}}.dump();
+        if (action == "compare_defaults") {
+            const std::lock_guard lock(nfqws_operation_mutex());
+            return nlohmann::json{{"changes",pending_nfqws_defaults()}}.dump();
+        }
+        std::optional<SelectedNfqws> selected;
+        if (action == "install_version" || action == "upgrade_version") {
+            selected = selected_release(request);
+            action = action == "install_version" ? "install" : "upgrade";
+        }
 
         if (action == "check_update") {
             return nfqws_update_status(request.value("force", false)).dump();
@@ -3439,6 +3574,19 @@ void register_nfqws_handler_impl(
             }
             const bool active_config =
                 path == fs::path(kConfigDir) / "nfqws2.conf";
+            if (request.contains("expected")) {
+                if (!fs::is_regular_file(fs::symlink_status(path)) ||
+                    read_file(path, kMaxNfqwsFileSize) != request.at("expected").get<std::string>())
+                    throw ApiError("File changed since preview; reload before merging", 409);
+                if (active_config) {
+                    validate_candidate_or_throw({}, request.value("content", ""), true);
+                    const auto old = request.at("expected").get<std::string>();
+                    preserve_active_strategy(old);
+                    bool durable = true;
+                    provision_strategy_assets({},request.value("content", ""),durable);
+                    if (!durable) throw ApiError("Cannot confirm durable nfqws dependencies",500);
+                }
+            }
             // Saving the active file does not restart nfqws2.  It can
             // therefore make the durable configuration disagree with the
             // live process argv.  Reconcile immediately so PPE is removed on
@@ -3568,7 +3716,7 @@ void register_nfqws_handler_impl(
                         return false;
                     }
                     return true;
-                });
+                }, selected);
             std::string output = result.output;
             bool journal_cleared = false;
 
@@ -3964,7 +4112,7 @@ void register_nfqws_handler_impl(
                                                           stop_status);
                             if (!stopped.empty()) note(stopped);
                             return stop_status == 0;
-                        });
+                        }, selected);
                     package_command_returned = true;
                     package_mutation_started = opkg.upgrade_started;
                     termination_uncertain = opkg.termination_uncertain;
@@ -4647,6 +4795,16 @@ void register_nfqws_handler_impl(
                 validate_candidate_or_throw(name, content);
             }
 
+            std::string rollback;
+            if (!apply_hooks && name.rfind("1.5.2 ", 0) == 0) {
+                const auto active = fs::path(kConfigDir) / "nfqws2.conf";
+                if (fs::exists(active)) {
+                    if (!fs::is_regular_file(fs::symlink_status(active)))
+                        throw ApiError("Cannot back up a non-regular active configuration", 409);
+                    const auto previous = read_file(active, kMaxNfqwsFileSize);
+                    if (previous != content) rollback = preserve_active_strategy(previous);
+                }
+            }
             NfqwsNetfilterRefreshGuard refresh_guard(ctx);
             bool durable = true;
             const auto assets = apply_hooks.has_value()
@@ -4663,6 +4821,7 @@ void register_nfqws_handler_impl(
             auto output = apply_hooks.has_value()
                               ? apply_hooks->restart(status)
                               : run_nfqws_service_command("restart", status);
+            if (!rollback.empty()) output = "Rollback strategy: " + rollback + "\n" + output;
             if (!assets.installed.empty()) {
                 std::ostringstream details;
                 details << "Installed missing strategy blobs:";
@@ -4851,6 +5010,11 @@ void register_nfqws_handler(ApiServer& server, ApiContext& ctx) {
 NfqwsBootRecoveryResult run_nfqws_boot_recovery_for_testing(
     const NfqwsBootRecoveryHooks& hooks) {
     return run_nfqws_boot_recovery_with(hooks);
+}
+
+std::string preserve_nfqws_strategy_for_testing(const std::string& content,
+                                               const std::string& directory) {
+    return preserve_active_strategy(content, directory);
 }
 
 NfqwsStrategyDeleteOutcome delete_nfqws_strategy_for_testing(

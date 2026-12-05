@@ -1,5 +1,6 @@
 import { AlertTriangleIcon, RotateCcwIcon } from "lucide-react"
 import {
+  type ReactNode,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -98,10 +99,9 @@ export function NativeMutationRecovery({
   readonly onImportCompleted?: (
     result: NdmsNativeImportRecoveryResult
   ) => boolean | void | Promise<boolean | void>
-  readonly onImportNoWork?: () =>
-    | boolean
-    | undefined
-    | Promise<boolean | undefined>
+  readonly onImportNoWork?: (
+    reportError?: (detail: ReactNode) => void
+  ) => boolean | undefined | Promise<boolean | undefined>
   readonly onImportCompletionStalled?: () => void
   readonly onInventoryRefresh: () => Promise<void>
 }) {
@@ -279,9 +279,14 @@ export function NativeMutationRecovery({
     }
     setBusy("import")
     try {
-      const result = await Promise.resolve(onImportNoWork?.()).catch(
-        () => undefined
-      )
+      // Present one notification: replacing the operation error with a
+      // generic retry prompt hid the actual reason the link was not saved.
+      let detail: ReactNode
+      const result = await Promise.resolve(
+        onImportNoWork?.((message) => {
+          detail = message
+        })
+      ).catch(() => undefined)
       if (readStagedNativeWireGuardImportCompletion()?.tag !== tag) return
       if (result === true) {
         setSettledCompletionTag(tag)
@@ -289,16 +294,22 @@ export function NativeMutationRecovery({
         // Keep the plan: retry continues linking, never recreates the VPN.
         setSettledCompletionTag(tag)
         onImportCompletionStalled?.()
-        toast.error(t("transports.nativeImport.completionPending"), {
-          id: NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID,
-          action: {
-            label: t("common.retry"),
-            onClick: () => {
-              completionAttempts.current = { tag, count: 0 }
-              setSettledCompletionTag(undefined)
+        toast.error(
+          <div className="space-y-2">
+            <div>{t("transports.nativeImport.completionPending")}</div>
+            {detail}
+          </div>,
+          {
+            id: NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID,
+            action: {
+              label: t("common.retry"),
+              onClick: () => {
+                completionAttempts.current = { tag, count: 0 }
+                setSettledCompletionTag(undefined)
+              },
             },
-          },
-        })
+          }
+        )
       }
     } finally {
       setBusy(null)

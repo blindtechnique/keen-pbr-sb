@@ -1,6 +1,10 @@
 #include "nfqws_rotator_state.hpp"
 
 #include <algorithm>
+#include <arpa/inet.h>
+#include <ctime>
+#include <fstream>
+#include <cstdio>
 #include <array>
 #include <cerrno>
 #include <charconv>
@@ -347,8 +351,8 @@ std::optional<NfqwsProcessGeneration> read_nfqws_process_generation(
                : std::nullopt;
 }
 
-std::vector<std::string> read_nfqws_rotator_snapshot_candidates(
-    const std::string& directory) {
+static std::vector<std::string> read_publications(
+    const std::string& directory, std::initializer_list<const char*> names) {
     std::vector<std::string> result;
     FileDescriptor directory_descriptor(::open(
         directory.c_str(),
@@ -362,7 +366,7 @@ std::vector<std::string> read_nfqws_rotator_snapshot_candidates(
         return result;
     }
 
-    for (const auto* name : {"rotator-state.0", "rotator-state.1"}) {
+    for (const auto* name : names) {
         FileDescriptor descriptor(::openat(
             directory_descriptor.get(), name,
             O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
@@ -396,6 +400,114 @@ std::vector<std::string> read_nfqws_rotator_snapshot_candidates(
         result.push_back(std::move(*content));
     }
     return result;
+}
+
+std::vector<std::string> read_nfqws_rotator_snapshot_candidates(const std::string& directory) {
+    return read_publications(directory, {"rotator-state.0", "rotator-state.1"});
+}
+
+std::string read_rotator_activity(const std::string& directory) {
+    const auto files = read_publications(directory, {"activity"});
+    return files.empty() ? std::string{} : files.front();
+}
+
+namespace {
+std::string canonical_ip(const std::string& ip) {
+    unsigned char addr[16]{};
+    char value[INET6_ADDRSTRLEN]{};
+    const int family = ip.find(':') == std::string::npos ? AF_INET : AF_INET6;
+    if (ip.find('\0') != std::string::npos || inet_pton(family, ip.c_str(), addr) != 1 ||
+        !inet_ntop(family, addr, value, sizeof value)) return {};
+    return value;
+}
+
+bool decimal_counter(const std::string& s) {
+    return !s.empty() && s.size() <= 15 && s.find_first_not_of("0123456789") == std::string::npos;
+}
+}
+
+// Original tuple only: the reply destination can be the router after SNAT.
+// Never infer progress from missing accounting, duplicated zones or a partial scan.
+std::string sample_video_counters(std::istream& requests, std::istream& conntrack,
+                                  std::int64_t now) {
+    std::int64_t stamp = 0;
+    std::string generation;
+    if (!(requests >> stamp >> generation) || stamp < now - 4 || stamp > now + 1 ||
+        generation.empty() || generation.size() > 64 ||
+        generation.find_first_not_of("0123456789-") != std::string::npos) return {};
+    struct Watch { std::string id, counters; unsigned matches{}; };
+    std::map<std::string, Watch> wanted;
+    std::set<std::string> ids;
+    std::string id, client, port, server;
+    while (requests >> id >> client >> port >> server) {
+        client = canonical_ip(client);
+        server = canonical_ip(server);
+        if (client.empty() || server.empty() || !decimal_counter(id) || !decimal_counter(port) ||
+            port.size() > 5 || ids.size() >= 64 || !ids.insert(id).second) return {};
+        const auto key = client + " " + port + " " + server;
+        const auto inserted = wanted.emplace(key, Watch{id, {}, 0});
+        // Reused source port: neither observation can own these counters.
+        // Keep sampling unrelated endpoints in this publication.
+        if (!inserted.second) inserted.first->second.matches = 2;
+    }
+    if (wanted.empty() || !requests.eof()) return {};
+    std::string line;
+    unsigned lines = 0;
+    while (std::getline(conntrack, line)) {
+        if (++lines > 32768 || line.size() > 4096) return {};
+        if (line.find(" udp ") == std::string::npos ||
+            line.find(" dport=443 ") == std::string::npos) continue;
+        std::istringstream row(line);
+        std::string word, src, dst, sport, dport, packets, bytes, reply;
+        int direction = 0;
+        while (row >> word) {
+            if (word.compare(0, 4, "src=") == 0) {
+                ++direction;
+                if (direction == 1) src = canonical_ip(word.substr(4));
+                else if (direction == 2) reply = canonical_ip(word.substr(4));
+            } else if (direction == 1) {
+                if (word.compare(0, 4, "dst=") == 0) dst = canonical_ip(word.substr(4));
+                if (word.compare(0, 6, "sport=") == 0) sport = word.substr(6);
+                if (word.compare(0, 6, "dport=") == 0) dport = word.substr(6);
+                if (word.compare(0, 8, "packets=") == 0) packets = word.substr(8);
+            } else if (direction == 2 && word.compare(0, 6, "bytes=") == 0) bytes = word.substr(6);
+        }
+        if (direction != 2 || dport != "443" || dst != reply) continue;
+        const auto it = wanted.find(src + " " + sport + " " + dst);
+        if (it == wanted.end()) continue;
+        auto& watch = it->second;
+        ++watch.matches;
+        if (decimal_counter(packets) && decimal_counter(bytes))
+            watch.counters = watch.id + " " + packets + " " + bytes + "\n";
+    }
+    if (!conntrack.eof() || conntrack.bad()) return {};
+    std::string output = generation + " " + std::to_string(now) + "\n";
+    for (const auto& entry : wanted)
+        if (entry.second.matches == 1) output += entry.second.counters;
+    return output;
+}
+
+void publish_video_counters() noexcept {
+    try {
+        const auto requests = read_publications("/var/run/keen-pbr-nfqws", {"video-watch"});
+        if (requests.empty()) return;
+        std::istringstream watch(requests.front());
+        std::ifstream table("/proc/net/nf_conntrack");
+        if (!table) return;
+        const auto result = sample_video_counters(watch, table, std::time(nullptr));
+        if (result.empty()) return;
+        // Never write as root inside the nfqws-owned directory. Only opaque
+        // request ids and counters are published; no LAN or server addresses.
+        char path[] = "/var/run/keen-pbr-video.XXXXXX";
+        const int fd = ::mkstemp(path);
+        if (fd < 0) return;
+        const bool written = ::write(fd, result.data(), result.size()) ==
+            static_cast<ssize_t>(result.size()) && ::fchmod(fd, 0644) == 0;
+        if (::close(fd) != 0 || !written || ::rename(path, "/var/run/keen-pbr-video") != 0)
+            ::unlink(path);
+    } catch (...) {
+        // Observability must not affect forwarding.
+    }
 }
 
 const char* nfqws_rotator_state_status_name(

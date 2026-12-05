@@ -734,18 +734,14 @@ local function restore_learned_selection(desync, host_record)
     host_record.nstrategy = entry.slot
 end
 
-local function mark_learned_success(desync)
+local function remember_success(pool, revision, host, slot_count, host_record)
     if state.persistent_disabled
         or not state.persistent_time_ready
-        or not upstream_automate_host_record then
+        or not ELIGIBLE_PERSISTENT_POOLS[pool]
+        or not valid_revision(revision) or not valid_host_key(host) then
         return
     end
-    local pool, revision, host = rotator_identity(desync)
-    local slot_count = plan_strategy_count(desync)
-    if not pool or not slot_count then
-        return
-    end
-    local host_record = upstream_automate_host_record(desync)
+    if not slot_count then return end
     local slot = type(host_record) == "table" and host_record.nstrategy or nil
     if not integer_in_range(slot, 1, slot_count) then
         return
@@ -775,6 +771,14 @@ local function mark_learned_success(desync)
     }) then return end
     if not state.persistent_first_dirty_unix then
         state.persistent_first_dirty_unix = now
+    end
+end
+
+local function mark_learned_success(desync)
+    local pool, revision, host = rotator_identity(desync)
+    if pool and upstream_automate_host_record then
+        remember_success(pool, revision, host, plan_strategy_count(desync),
+            upstream_automate_host_record(desync))
     end
 end
 
@@ -1123,6 +1127,179 @@ function keen_pbr_rotator_telemetry_timer()
         if not persisted then
             disable_persistence(persistence_error)
         end
+    end
+end
+
+-- A QUIC reply proves reachability, not video delivery. Only register
+-- tuples on the inbound (post-DNAT) path. The daemon samples kernel counters
+-- off the packet path; neither process changes accounting or queue ranges.
+local watches, recent, serial, timer_started, dirty = {}, {}, 0, false, false
+local generation
+local function event(pool, server, protocol, slot, next_slot, reason, bytes)
+    if type(server) ~= "string" or not server:match("^[%x:.]+$") then return end
+    if type(pool) ~= "string" or not pool:match("^[%w_%-]+$") then return end
+    table.insert(recent, 1, table.concat({os.time(), pool, server, protocol,
+        slot, next_slot, reason, bytes or 0}, " "))
+    recent[33], dirty = nil, true
+end
+
+local function start_activity()
+    if timer_started or not state.directory then return end
+    local pid, ticks = read_process_generation()
+    if not pid then return end
+    generation = string.format("%.0f-%.0f", pid, ticks)
+    timer_set("keen_pbr_video", "keen_pbr_video_timer", 1000, false, nil)
+    timer_started = true
+end
+
+local function watch_reply(d, c)
+    if c.video_id or d.outgoing or not d.dis.udp or not generation then return end
+    local ip = d.dis.ip or d.dis.ip6
+    local port = d.dis.udp.uh_dport
+    if not ip or not port or d.dis.udp.uh_sport ~= 443 then return end
+    local server, client = host_ip(d), ntop(ip.ip_dst or ip.ip6_dst)
+    local h = autostate.yt_quic[server]
+    if not h or not client then return end
+    local count = 0
+    for _ in pairs(watches) do count = count + 1 end
+    if count >= 64 then return end
+    serial = serial + 1
+    c.video_id = serial
+    -- Retain only plain values and the two upstream Lua records, never
+    -- packet pointers, plans or userdata past the callback.
+    watches[serial] = {tuple = client.." "..port.." "..server, server = server,
+        host = h, connection = c, slot = c.kpbr_slot, revision = d.arg.kpbr_rev,
+        since = os.time(), epoch = c.kpbr_epoch}
+end
+
+function keen_pbr_video_progress(d, c)
+    pcall(watch_reply, d, c)
+    return false
+end
+
+function keen_pbr_video_retry(d, c)
+    -- Preserve detection of completely unanswered Initial retries. A small
+    -- reply must go through the measured path, never the packet-count test.
+    if not d.outgoing or d.l7payload ~= "quic_initial" then return false end
+    local p = d.track and d.track.pos
+    if not p or not p.reverse or p.reverse.pcounter ~= 0 then return false end
+    return standard_failure_detector(d, c)
+end
+
+local function observe(w, now, packets, bytes)
+    if w.last and (now <= w.last or now - w.last > 4 or
+        bytes < w.bytes or packets < w.packets) then return "unknown" end
+    if not w.last then
+        w.first, w.base, w.sent = now, bytes, packets
+    end
+    w.last, w.packets, w.bytes = now, packets, bytes
+    -- Two separate 32 KiB advances; one big sample plus keepalives is not enough.
+    if not w.checkpoint and bytes - w.base >= 32768 then
+        w.checkpoint = bytes
+    elseif w.checkpoint and bytes - w.checkpoint >= 32768 then
+        return "growth"
+    end
+    -- Never penalise an idle, short, unaccounted or already productive flow.
+    if now - w.first >= 12 and packets - w.sent >= 4 and bytes < 16384 then
+        return "small_replies"
+    end
+end
+
+local function finish_video(w, reason)
+    local h, c = w.host, w.connection
+    if c.nocheck or h.nstrategy ~= w.slot or (h.kpbr_epoch or 0) ~= w.epoch then return end
+    if reason == "growth" then
+        c.nocheck = true
+        automate_failure_counter_reset(h)
+        -- Same revision and slot contract as the synchronous TCP learner.
+        remember_success("yt_quic", w.revision, w.server, h.ctstrategy, h)
+        h.kpbr_epoch = w.epoch + 1
+    elseif reason == "small_replies" then
+        c.nocheck = true
+        if automate_failure_counter(h, c, 2, 300) then
+            h.nstrategy = h.nstrategy % h.ctstrategy + 1
+            h.kpbr_epoch = w.epoch + 1
+        end
+    end
+    event("yt_quic", w.server, "udp", w.slot, h.nstrategy, reason, w.bytes)
+end
+
+local function publish(name, value)
+    local path = state.directory.."/"..name
+    local f = assert(io.open(path..".tmp", "w"))
+    local wrote = f:write(value)
+    local closed = f:close()
+    if wrote and closed then return os.rename(path..".tmp", path) end
+end
+
+local function video_tick()
+    local now = os.time()
+    local replies = {}
+    if next(watches) then
+        local f = io.open("/var/run/keen-pbr-video", "r")
+        if f then
+            local raw = f:read(8192) or ""
+            f:close()
+            local gen, stamp = raw:match("^([%d%-]+) (%d+)\n")
+            stamp = tonumber(stamp)
+            if gen == generation and stamp <= now and now - stamp <= 3 then
+                for id, tx, rx in raw:gmatch("\n(%d+) (%d+) (%d+)") do
+                    replies[tonumber(id)] = {stamp, tonumber(tx), tonumber(rx)}
+                end
+            end
+        end
+        local requests = {now.." "..generation}
+        for id,w in pairs(watches) do
+            local sample = replies[id]
+            local verdict
+            if sample and sample[1] ~= w.last and sample[1] >= w.since then
+                verdict = observe(w, sample[1], sample[2], sample[3])
+            end
+            if now < w.since or now - w.since >= 90 then verdict = verdict or "unknown" end
+            if verdict or w.connection.nocheck or w.host.nstrategy ~= w.slot
+                or (w.host.kpbr_epoch or 0) ~= w.epoch then
+                watches[id] = nil
+                if verdict then finish_video(w, verdict) end
+            else
+                requests[#requests+1] = id.." "..w.tuple
+            end
+        end
+        if #requests > 1 then
+            publish("video-watch", table.concat(requests, "\n").."\n")
+        else
+            os.remove(state.directory.."/video-watch")
+        end
+    end
+    if dirty and publish("activity", generation.."\n"..table.concat(recent, "\n").."\n") then
+        dirty = false
+    end
+end
+
+function keen_pbr_video_timer()
+    pcall(video_tick)
+end
+
+local function record_result(d, h, c, rotate)
+    local slot = h.nstrategy
+    local next_slot = rotate and slot % h.ctstrategy + 1 or slot
+    if rotate then h.kpbr_epoch = (h.kpbr_epoch or 0) + 1 end
+    local reason = c.nocheck and (c.failure and "failure" or "detector_success") or "attempt"
+    if reason == "attempt" and c.kpbr_reported then return end
+    c.kpbr_reported = true
+    event(d.arg.key, host_ip(d), d.dis.tcp and "tcp" or "udp", slot, next_slot, reason)
+end
+
+local check = automate_failure_check
+if type(check) == "function" then
+    automate_failure_check = function(d, h, c)
+        if c.nocheck or d.arg.kpbr_watch ~= "1" then return check(d, h, c) end
+        pcall(start_activity)
+        if not c.kpbr_slot then
+            c.kpbr_slot, c.kpbr_epoch = h.nstrategy, h.kpbr_epoch or 0
+        end
+        local rotate = check(d, h, c)
+        pcall(record_result, d, h, c, rotate)
+        return rotate
     end
 end
 
