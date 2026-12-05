@@ -45,19 +45,8 @@ private:
     std::optional<std::string> previous_;
 };
 
-inline std::string missing_auth_path(int port) {
-    return "/tmp/keen-pbr-missing-auth-" + std::to_string(::getpid()) +
-           "-" + std::to_string(port) + ".json";
-}
-
-inline int isolated_api_port(int slot) {
-    constexpr int kBasePort = 20000;
-    constexpr int kProcessBuckets = 5000;
-    constexpr int kPortsPerProcess = 8;
-    return kBasePort +
-           (static_cast<int>(::getpid()) % kProcessBuckets) *
-               kPortsPerProcess +
-           slot;
+inline std::string missing_auth_path() {
+    return "/tmp/keen-pbr-missing-auth-" + std::to_string(::getpid()) + ".json";
 }
 
 inline ApiContext make_minimal_api_context(

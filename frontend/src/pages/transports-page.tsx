@@ -121,7 +121,7 @@ import { makeTechnicalId } from "@/lib/technical-id"
 import {
   buildStagedNativeWireGuardTransport,
   clearStagedNativeWireGuardImportCompletion,
-  findStagedNativeWireGuardImportIdentity,
+  reconnectStagedNativeWireGuardImport,
   NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID,
   offerNativeWireGuardImportCompletion,
   readStagedNativeWireGuardImportCompletion,
@@ -905,10 +905,8 @@ export function TransportsPage({
     endpointHost?: string,
     completionTag?: string
   ) => {
-    if (transport.geo_mode !== "auto" || !endpointHost) {
-      clearStagedNativeWireGuardImportCompletion(completionTag)
-      return
-    }
+    clearStagedNativeWireGuardImportCompletion(completionTag)
+    if (transport.geo_mode !== "auto" || !endpointHost) return
     void persistNativeWireGuardImportCountry(transport, endpointHost)
       .then(async (updated) => {
         if (!updated) return
@@ -917,7 +915,6 @@ export function TransportsPage({
         })
       })
       .catch(() => undefined)
-      .finally(() => clearStagedNativeWireGuardImportCompletion(completionTag))
   }
 
   // «Да» из вопроса о новом туннеле: маршрут создаётся сразу, с настройками
@@ -982,6 +979,7 @@ export function TransportsPage({
         ])
         const currentConfig = selectConfig(configResult.data)
         if (
+          readStagedNativeWireGuardImportCompletion() !== stagedPlan ||
           configuredResult.isError ||
           configResult.isError ||
           configuredResult.data?.status !== 200 ||
@@ -1023,6 +1021,8 @@ export function TransportsPage({
             )
           }
         }
+        if (readStagedNativeWireGuardImportCompletion() !== stagedPlan)
+          return undefined
         persistRecoveredImportCountry(
           transport,
           stagedPlan.endpointHost,
@@ -1129,40 +1129,18 @@ export function TransportsPage({
     })
   }
 
-  const reconnectNoWorkImportFromInventory = async (
+  const reconnectNoWorkImport = async (
     reportError = showNativeLinkError
   ): Promise<boolean | undefined> => {
-    const stagedPlan = readStagedNativeWireGuardImportCompletion()
-    if (!stagedPlan) return false
-    const [inventoryResult, configuredResult] = await Promise.all([
-      ndmsInventoryQuery.refetch(),
-      configQuery.refetch(),
-    ])
-    if (
-      inventoryResult.isError ||
-      configuredResult.isError ||
-      inventoryResult.data?.status !== 200 ||
-      !inventoryResult.data.data.available ||
-      configuredResult.data?.status !== 200
-    ) {
-      return undefined
-    }
-    const identity = findStagedNativeWireGuardImportIdentity(
-      stagedPlan,
-      inventoryResult.data.data.interfaces,
-      configuredResult.data.data
-        .filter(
-          (item) =>
-            item.type === TransportSpecType.native &&
-            item.tag !== stagedPlan.tag
-        )
-        .map((item) => item.interface)
+    return reconnectStagedNativeWireGuardImport(
+      {
+        transports: configQuery.refetch,
+        config: keenConfigQuery.refetch,
+        inventory: ndmsInventoryQuery.refetch,
+      },
+      () => toast.dismiss(NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID),
+      (identity) => completeRecoveredImportIdentity(identity, reportError)
     )
-    // A clean native journal does not prove that the inventory cache already
-    // includes the new interface. Preserve the plan for the next observation.
-    return identity
-      ? completeRecoveredImportIdentity(identity, reportError)
-      : undefined
   }
   const dismissRouteOffer = (candidate: NativeRouteOfferCandidate) => {
     setDismissedRouteOffers((current) =>
@@ -2051,7 +2029,7 @@ export function TransportsPage({
         inventoryStatus={nativeMutationStatus}
         onDeleteTerminal={() => undefined}
         onImportCompleted={createRouteAfterRecoveredImport}
-        onImportNoWork={reconnectNoWorkImportFromInventory}
+        onImportNoWork={reconnectNoWorkImport}
         onInventoryRefresh={refreshNativeMutationInventory}
       />
 

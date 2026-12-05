@@ -2172,6 +2172,7 @@ export const enTranslation = {
     nativeImport: {
       title: "Import WireGuard / AmneziaWG",
       importingToast: "Importing VPN",
+      checkPaused: "The saved link check for “{{name}}” is paused.",
       completionPending:
         "The panel has not confirmed the VPN link yet. Select Retry to check and finish linking. There is no need to import the VPN again.",
       importedToast: "VPN added and route connected",

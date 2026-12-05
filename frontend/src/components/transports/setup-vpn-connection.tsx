@@ -30,7 +30,7 @@ import { Button } from "@/components/ui/button"
 import {
   buildStagedNativeWireGuardTransport,
   clearStagedNativeWireGuardImportCompletion,
-  findStagedNativeWireGuardImportIdentity,
+  reconnectStagedNativeWireGuardImport,
   NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID,
   offerNativeWireGuardImportCompletion,
   readStagedNativeWireGuardImportCompletion,
@@ -122,12 +122,14 @@ export function SetupVpnConnection({
     )
       return false
     saving.current = true
+    const submittedPlan = readStagedNativeWireGuardImportCompletion()
     try {
       // Always one server transaction: no tracker without its selectable route.
       await applyMutation.mutateAsync({
         data: createLinkedTransportApplyRequest(transport),
       })
-      finish(transport)
+      if (readStagedNativeWireGuardImportCompletion() === submittedPlan)
+        finish(transport)
       return true
     } catch (error) {
       reportError(<OperationErrorMessage error={error} />)
@@ -151,6 +153,7 @@ export function SetupVpnConnection({
     ])
     const active = selectConfig(config.data)
     if (
+      readStagedNativeWireGuardImportCompletion() !== plan ||
       transports.isError ||
       config.isError ||
       transports.data?.status !== 200 ||
@@ -180,28 +183,18 @@ export function SetupVpnConnection({
   const reconnect = async (
     reportError = showNativeLinkError
   ): Promise<boolean | undefined> => {
-    const plan = readStagedNativeWireGuardImportCompletion()
-    if (!plan) return false
-    const [inventoryResult, transports] = await Promise.all([
-      inventoryQuery.refetch(),
-      transportsQuery.refetch(),
-    ])
-    if (
-      inventoryResult.isError ||
-      transports.isError ||
-      inventoryResult.data?.status !== 200 ||
-      !inventoryResult.data.data.available ||
-      transports.data?.status !== 200
+    return reconnectStagedNativeWireGuardImport(
+      {
+        transports: transportsQuery.refetch,
+        config: configQuery.refetch,
+        inventory: inventoryQuery.refetch,
+      },
+      (transport) => {
+        toast.dismiss(NATIVE_WIREGUARD_IMPORT_PROGRESS_TOAST_ID)
+        onCreated(transport.tag, transport.display_name ?? transport.tag)
+      },
+      (identity) => completeIdentity(identity, reportError)
     )
-      return undefined
-    const identity = findStagedNativeWireGuardImportIdentity(
-      plan,
-      inventoryResult.data.data.interfaces,
-      transports.data.data
-        .filter((item) => item.type === "native" && item.tag !== plan.tag)
-        .map((item) => item.interface)
-    )
-    return identity ? completeIdentity(identity, reportError) : undefined
   }
 
   const refresh = async () => {

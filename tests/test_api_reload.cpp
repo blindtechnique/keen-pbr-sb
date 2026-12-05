@@ -22,27 +22,21 @@ namespace {
 
 class ReloadApiFixture {
 public:
-    explicit ReloadApiFixture(int port)
+    ReloadApiFixture()
         : auth_file("KEEN_PBR_AUTH_FILE",
-                    test_support::missing_auth_path(port))
+                    test_support::missing_auth_path())
         , context(test_support::make_minimal_api_context(
               broadcaster, "/tmp/keen-pbr-reload-test.json"))
-        , server(make_config(port)) {
+        , server(ApiConfig{}) {
         context.lifecycle_operations = &coordinator;
         register_reload_handler(server, context);
-        server.start();
+        const int port = server.start_on_loopback_for_testing();
         client = std::make_unique<httplib::Client>(
             "127.0.0.1", port);
     }
 
     ~ReloadApiFixture() {
         server.stop();
-    }
-
-    static ApiConfig make_config(int port) {
-        ApiConfig config;
-        config.listen = "127.0.0.1:" + std::to_string(port);
-        return config;
     }
 
     SseBroadcaster broadcaster;
@@ -79,9 +73,32 @@ void wire_runtime_mutation_admission(
 
 } // namespace
 
+TEST_CASE("loopback fixtures keep distinct live listeners even when the configured port is busy") {
+    test_support::EnvironmentVariableGuard auth_file(
+        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path());
+    ApiServer first(ApiConfig{});
+    first.get("/api/fixture", [] { return R"({"server":1})"; });
+    const int busy = first.start_on_loopback_for_testing();
+    REQUIRE(busy > 0);
+
+    ApiConfig config;
+    config.listen = "127.0.0.1:" + std::to_string(busy);
+    ApiServer second(config);
+    second.get("/api/fixture", [] { return R"({"server":2})"; });
+    const int assigned = second.start_on_loopback_for_testing();
+    REQUIRE(assigned > 0);
+    CHECK(assigned != busy);
+    auto one = httplib::Client("127.0.0.1", busy).Get("/api/fixture");
+    auto two = httplib::Client("127.0.0.1", assigned).Get("/api/fixture");
+    REQUIRE(one != nullptr);
+    REQUIRE(two != nullptr);
+    CHECK(one->body == R"({"server":1})");
+    CHECK(two->body == R"({"server":2})");
+}
+
 TEST_CASE("service lifecycle endpoints invoke exactly one matching action") {
     std::vector<std::string> actions;
-    ReloadApiFixture fixture(test_support::isolated_api_port(1));
+    ReloadApiFixture fixture;
     fixture.context.start_runtime_fn = [&] { actions.push_back("start"); };
     fixture.context.stop_runtime_fn = [&] { actions.push_back("stop"); };
     fixture.context.restart_runtime_fn = [&] {
@@ -117,7 +134,7 @@ TEST_CASE("service lifecycle endpoints invoke exactly one matching action") {
 
 TEST_CASE("failed service lifecycle action is terminal and releases the guard") {
     std::size_t calls = 0;
-    ReloadApiFixture fixture(test_support::isolated_api_port(2));
+    ReloadApiFixture fixture;
     fixture.context.start_runtime_fn = [&] {
         ++calls;
         throw std::runtime_error("injected start failure");
@@ -150,7 +167,7 @@ TEST_CASE("failed service lifecycle action is terminal and releases the guard") 
 
 TEST_CASE("service lifecycle rejects overlap before invoking runtime") {
     std::size_t restart_calls = 0;
-    ReloadApiFixture fixture(test_support::isolated_api_port(3));
+    ReloadApiFixture fixture;
     fixture.context.restart_runtime_fn = [&] { ++restart_calls; };
 
     LifecycleOperationSnapshot active;
@@ -172,7 +189,7 @@ TEST_CASE("service lifecycle rejects overlap before invoking runtime") {
 
 TEST_CASE("runtime mutation admission rejects before lifecycle projection") {
     std::size_t start_calls = 0;
-    ReloadApiFixture fixture(test_support::isolated_api_port(4));
+    ReloadApiFixture fixture;
     RuntimeMutationAdmission admission;
     fixture.context.acquire_runtime_mutation_fn =
         [&admission](std::string label, bool, bool) {
@@ -384,7 +401,7 @@ TEST_CASE(
 
 TEST_CASE("restart endpoint hands the exact production lease to its tail callback") {
     RuntimeMutationAdmission admission;
-    ReloadApiFixture fixture(test_support::isolated_api_port(5));
+    ReloadApiFixture fixture;
     wire_runtime_mutation_admission(fixture.context, admission);
 
     std::optional<RuntimeMutationAdmission::Lease> transferred;
@@ -415,7 +432,7 @@ TEST_CASE("restart endpoint hands the exact production lease to its tail callbac
 
 TEST_CASE("stop endpoint hands the exact production lease to its tail callback") {
     RuntimeMutationAdmission admission;
-    ReloadApiFixture fixture(test_support::isolated_api_port(8));
+    ReloadApiFixture fixture;
     wire_runtime_mutation_admission(fixture.context, admission);
 
     std::optional<RuntimeMutationAdmission::Lease> transferred;
@@ -446,7 +463,7 @@ TEST_CASE("stop endpoint hands the exact production lease to its tail callback")
 
 TEST_CASE("start endpoint hands the exact production lease to its tail callback") {
     RuntimeMutationAdmission admission;
-    ReloadApiFixture fixture(test_support::isolated_api_port(6));
+    ReloadApiFixture fixture;
     bool require_running = true;
     bool require_stopped = false;
     wire_runtime_mutation_admission(fixture.context, admission);
@@ -494,7 +511,7 @@ TEST_CASE("start endpoint hands the exact production lease to its tail callback"
 
 TEST_CASE("start endpoint releases its exact lease when tail handoff throws") {
     RuntimeMutationAdmission admission;
-    ReloadApiFixture fixture(test_support::isolated_api_port(7));
+    ReloadApiFixture fixture;
     wire_runtime_mutation_admission(fixture.context, admission);
     fixture.context.start_runtime_with_lease_fn =
         [](RuntimeMutationAdmission::Lease lease) {
@@ -517,7 +534,7 @@ TEST_CASE("start endpoint releases its exact lease when tail handoff throws") {
 
 TEST_CASE("stop endpoint releases its exact lease when tail handoff throws") {
     RuntimeMutationAdmission admission;
-    ReloadApiFixture fixture(test_support::isolated_api_port(9));
+    ReloadApiFixture fixture;
     wire_runtime_mutation_admission(fixture.context, admission);
     fixture.context.stop_runtime_with_lease_fn =
         [](RuntimeMutationAdmission::Lease lease) {

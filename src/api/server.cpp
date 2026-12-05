@@ -3540,6 +3540,26 @@ bool ApiServer::register_static_root(const std::string& frontend_root) {
 }
 
 void ApiServer::start() {
+    start_listener(false);
+}
+
+#ifdef KEEN_PBR3_TESTING
+int ApiServer::start_on_loopback_for_testing() {
+    if (impl_->listen_thread.joinable()) {
+        throw ApiError("Test API server already started");
+    }
+    impl_->host = "127.0.0.1";
+    impl_->port = impl_->server.bind_to_any_port(impl_->host);
+    if (impl_->port <= 0) {
+        throw ApiError("Failed to bind test API server on loopback");
+    }
+    // Keep the socket: probing a free port and reopening it races other tests.
+    start_listener(true);
+    return impl_->port;
+}
+#endif
+
+void ApiServer::start_listener(bool already_bound) {
     if (impl_->is_listening.load(std::memory_order_acquire) && impl_->server.is_running()) {
         impl_->start_credential_generation_worker();
         return;
@@ -3552,12 +3572,14 @@ void ApiServer::start() {
         impl_->listen_error_message.clear();
     }
 
-    impl_->listen_thread = std::thread([this]() {
+    impl_->listen_thread = std::thread([this, already_bound]() {
         std::string error_message;
         bool listen_ok = false;
 
         try {
-            listen_ok = impl_->server.listen(impl_->host, impl_->port);
+            listen_ok = already_bound
+                ? impl_->server.listen_after_bind()
+                : impl_->server.listen(impl_->host, impl_->port);
             if (!listen_ok) {
                 error_message = "listen() returned false";
                 const int listen_errno = errno;

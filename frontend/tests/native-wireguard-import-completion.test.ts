@@ -1,4 +1,9 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, mock, test } from "bun:test"
+import type {
+  NdmsInterfaceInventoryResponse,
+  Outbound,
+  TransportSpec,
+} from "@/api/generated/model"
 
 import {
   buildStagedNativeWireGuardTransport,
@@ -7,7 +12,8 @@ import {
   findStagedNativeWireGuardImportIdentity,
   offerNativeWireGuardImportCompletion,
   readStagedNativeWireGuardImportCompletion,
-  readBackgroundNativeWireGuardImportCompletionTag,
+  readBackgroundNativeWireGuardImportCompletion,
+  reconnectStagedNativeWireGuardImport,
   rememberNativeWireGuardImportedIdentity,
   stagedNativeWireGuardLinkState,
   subscribeNativeWireGuardImportCompletion,
@@ -204,6 +210,179 @@ describe("panel completion after the native journal is gone", () => {
     interface: identity.kernelInterface,
   }
 
+  afterEach(() => clearStagedNativeWireGuardImportCompletion())
+
+  const ok = <T>(data: T) => ({
+    isError: false,
+    data: { status: 200 as const, headers: new Headers(), data },
+  })
+  const reads = (
+    transports: TransportSpec[] = [transport],
+    outbounds: Outbound[] = [outbound],
+    draft = false
+  ) => ({
+    transports: async () => ok(transports),
+    config: async () =>
+      ok({
+        config: { schema_version: 2, outbounds },
+        is_draft: draft,
+        revision: "0".repeat(64),
+      }),
+    inventory: mock(async () => ({ isError: true })),
+  })
+
+  test("opening Interfaces retires an applied link silently without NDMS or a second save", async () => {
+    stageNativeWireGuardImportCompletion({ ...plan, identity })
+    const renamed = { ...transport, display_name: "Renamed after recovery" }
+    const read = reads([renamed])
+    const saved = mock(() => {})
+    const resume = mock(async () => false)
+    expect(
+      await reconnectStagedNativeWireGuardImport(read, saved, resume)
+    ).toBe(true)
+    expect(saved).toHaveBeenCalledWith(renamed)
+    expect(read.inventory).not.toHaveBeenCalled()
+    expect(resume).not.toHaveBeenCalled()
+    expect(readStagedNativeWireGuardImportCompletion()).toBeUndefined()
+  })
+
+  test("a plan without identity needs the exact alias, native WireGuard tracker and route", async () => {
+    stageNativeWireGuardImportCompletion(plan)
+    const saved = mock(() => {})
+    const resume = mock(async () => false)
+    for (const read of [
+      reads([{ ...transport, display_name: "Someone else" }]),
+      reads(
+        [{ ...transport, interface: "eth0" }],
+        [{ ...outbound, interface: "eth0" }]
+      ),
+      reads([{ ...transport, tag: "foreign" }]),
+    ]) {
+      expect(
+        await reconnectStagedNativeWireGuardImport(read, saved, resume)
+      ).toBeUndefined()
+    }
+    expect(saved).not.toHaveBeenCalled()
+    expect(
+      await reconnectStagedNativeWireGuardImport(reads(), saved, resume)
+    ).toBe(true)
+    expect(saved).toHaveBeenCalledTimes(1)
+    expect(resume).not.toHaveBeenCalled()
+  })
+
+  test("draft, stale response, wrong interface or incomplete link retain the plan", async () => {
+    stageNativeWireGuardImportCompletion({ ...plan, identity })
+    const saved = mock(() => {})
+    const resume = mock(async () => false)
+    const stale = reads()
+    for (const read of [
+      reads([transport], [outbound], true),
+      {
+        ...stale,
+        config: async () => ({ ...(await stale.config()), isError: true }),
+      },
+      {
+        ...stale,
+        transports: async () => ({
+          ...(await stale.transports()),
+          isError: true,
+        }),
+      },
+      reads([], [outbound]),
+      reads([transport], []),
+      reads([transport], [{ ...outbound, tag: "other" }]),
+      reads([transport], [{ ...outbound, interface: "nwg7" }]),
+      reads(
+        [{ ...transport, interface: "nwg7" }],
+        [{ ...outbound, interface: "nwg7" }]
+      ),
+    ]) {
+      expect(
+        await reconnectStagedNativeWireGuardImport(read, saved, resume)
+      ).toBeUndefined()
+      expect(readStagedNativeWireGuardImportCompletion()?.identity).toEqual(
+        identity
+      )
+    }
+    expect(saved).not.toHaveBeenCalled()
+    expect(resume).not.toHaveBeenCalled()
+  })
+
+  test("tracker-only imports do not require a route", async () => {
+    stageNativeWireGuardImportCompletion({
+      ...plan,
+      identity,
+      createOutbound: false,
+    })
+    expect(
+      await reconnectStagedNativeWireGuardImport(
+        reads([transport], []),
+        () => {},
+        async () => false
+      )
+    ).toBe(true)
+    expect(readStagedNativeWireGuardImportCompletion()).toBeUndefined()
+  })
+
+  test("an old read cannot clear a replacement submission reusing the tag", async () => {
+    stageNativeWireGuardImportCompletion(plan)
+    const attempt = readBackgroundNativeWireGuardImportCompletion()
+    rememberNativeWireGuardImportedIdentity(identity)
+    expect(readBackgroundNativeWireGuardImportCompletion()).toBe(attempt)
+    const read = reads()
+    const saved = mock(() => {})
+    const resume = mock(async () => true)
+    expect(
+      await reconnectStagedNativeWireGuardImport(
+        {
+          ...read,
+          config: async () => {
+            stageNativeWireGuardImportCompletion({ ...plan, identity })
+            return read.config()
+          },
+        },
+        saved,
+        resume
+      )
+    ).toBeUndefined()
+    expect(readBackgroundNativeWireGuardImportCompletion()).not.toBe(attempt)
+    expect(readStagedNativeWireGuardImportCompletion()?.tag).toBe(plan.tag)
+    expect(saved).not.toHaveBeenCalled()
+    expect(resume).not.toHaveBeenCalled()
+  })
+
+  test("an unfinished link still resumes only from the owned inventory row", async () => {
+    stageNativeWireGuardImportCompletion({ ...plan, identity })
+    const resume = mock(async () => false)
+    const saved = mock(() => {})
+    const inventory = {
+      available: true,
+      interfaces: [
+        {
+          firmware_interface_name: identity.firmwareInterface,
+          kernel_name: identity.kernelInterface,
+          kind: identity.kind,
+          label: plan.displayName,
+          native_mutation: { ownership_state: "panel_owned_active" },
+        },
+      ],
+    }
+    expect(
+      await reconnectStagedNativeWireGuardImport(
+        {
+          ...reads([], []),
+          inventory: async () =>
+            ok(inventory as NdmsInterfaceInventoryResponse),
+        },
+        saved,
+        resume
+      )
+    ).toBe(false)
+    expect(resume).toHaveBeenCalledWith(identity)
+    expect(saved).not.toHaveBeenCalled()
+    expect(readStagedNativeWireGuardImportCompletion()?.tag).toBe(plan.tag)
+  })
+
   test("a saved tab plan wakes recovery after reload but not while its form owns completion", () => {
     let changes = 0
     const stop = subscribeNativeWireGuardImportCompletion(() => {
@@ -211,15 +390,19 @@ describe("panel completion after the native journal is gone", () => {
     })
     try {
       stageNativeWireGuardImportCompletion(plan)
-      expect(readBackgroundNativeWireGuardImportCompletionTag()).toBe(plan.tag)
+      expect(readBackgroundNativeWireGuardImportCompletion()?.tag).toBe(
+        plan.tag
+      )
       const closeForm = registerActiveNativeWireGuardImportCompletion(
         () => true
       )
-      expect(readBackgroundNativeWireGuardImportCompletionTag()).toBeUndefined()
+      expect(readBackgroundNativeWireGuardImportCompletion()).toBeUndefined()
       closeForm()
-      expect(readBackgroundNativeWireGuardImportCompletionTag()).toBe(plan.tag)
+      expect(readBackgroundNativeWireGuardImportCompletion()?.tag).toBe(
+        plan.tag
+      )
       clearStagedNativeWireGuardImportCompletion(plan.tag)
-      expect(readBackgroundNativeWireGuardImportCompletionTag()).toBeUndefined()
+      expect(readBackgroundNativeWireGuardImportCompletion()).toBeUndefined()
       expect(changes).toBe(4)
     } finally {
       stop()

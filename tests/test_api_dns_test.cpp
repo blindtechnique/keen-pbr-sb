@@ -42,16 +42,15 @@ void configure_client(httplib::Client& client) {
 
 class DnsSseApiFixture {
 public:
-    explicit DnsSseApiFixture(int port_value)
-        : port(port_value)
-        , broadcaster(128, 1)
+    DnsSseApiFixture()
+        : broadcaster(128, 1)
         , auth_file("KEEN_PBR_AUTH_FILE",
-                    test_support::missing_auth_path(port))
+                    test_support::missing_auth_path())
         , context(test_support::make_minimal_api_context(
               broadcaster, "/tmp/keen-pbr-dns-sse-test.json"))
-        , server(make_config(port)) {
+        , server(ApiConfig{}) {
         register_dns_test_handler(server, context);
-        server.start();
+        port = server.start_on_loopback_for_testing();
     }
 
     ~DnsSseApiFixture() {
@@ -63,12 +62,6 @@ public:
             stopped_ = true;
             server.stop();
         }
-    }
-
-    static ApiConfig make_config(int port) {
-        ApiConfig config;
-        config.listen = "127.0.0.1:" + std::to_string(port);
-        return config;
     }
 
     int port;
@@ -84,7 +77,7 @@ private:
 } // namespace
 
 TEST_CASE("DNS SSE disconnect releases its slot and admits a replacement") {
-    DnsSseApiFixture fixture(test_support::isolated_api_port(7));
+    DnsSseApiFixture fixture;
 
     std::promise<void> first_frame_ready;
     auto first_frame_future = first_frame_ready.get_future();

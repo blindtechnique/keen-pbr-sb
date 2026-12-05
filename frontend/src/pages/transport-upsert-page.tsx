@@ -127,10 +127,10 @@ export function TransportUpsertPage({
     if (transport.type !== TransportSpecType.native) return
     const plan = readStagedNativeWireGuardImportCompletion()
     if (!plan || plan.tag !== transport.tag) return
-    if (plan.geoMode !== "auto" || !plan.endpointHost) {
-      clearStagedNativeWireGuardImportCompletion(plan.tag)
-      return
-    }
+    // The save is already acknowledged. Optional GeoIP work can outlive
+    // navigation and must not leave a stale import in this tab.
+    clearStagedNativeWireGuardImportCompletion(plan.tag)
+    if (plan.geoMode !== "auto" || !plan.endpointHost) return
 
     void persistNativeWireGuardImportCountry(transport, plan.endpointHost)
       .then(async (updated) => {
@@ -143,7 +143,6 @@ export function TransportUpsertPage({
         ])
       })
       .catch(() => undefined)
-      .finally(() => clearStagedNativeWireGuardImportCompletion(plan.tag))
   }
   const configMutation = usePostTransportConfigMutation({
     mutation: {

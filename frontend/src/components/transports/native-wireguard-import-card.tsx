@@ -80,6 +80,8 @@ import { parseNativeWireGuardInputPreview } from "@/lib/native-wireguard-vpn-uri
 import { looksLikeWireGuardConfig } from "@/components/transports/subscription-import-model"
 import { cn } from "@/lib/utils"
 import {
+  clearStagedNativeWireGuardImportCompletion,
+  readStagedNativeWireGuardImportCompletion,
   registerActiveNativeWireGuardImportCompletion,
   rememberNativeWireGuardImportedIdentity,
   type NativeWireGuardImportedIdentity,
@@ -737,6 +739,9 @@ function NativeWireGuardImportFieldsContent({
     }
 
     let pendingStarted = false
+    let submittedPlan: ReturnType<
+      typeof readStagedNativeWireGuardImportCompletion
+    >
     submissionActiveRef.current = true
     setOperation({ status: "preflighting" })
     try {
@@ -754,7 +759,10 @@ function NativeWireGuardImportFieldsContent({
                 if (!mountedRef.current || !beginPending()) return "denied"
                 pendingStarted = true
                 awaitingRecoveredCompletionRef.current = true
+                const previousPlan = readStagedNativeWireGuardImportCompletion()
                 onImportPending?.(state.preview.endpoint_host)
+                const nextPlan = readStagedNativeWireGuardImportCompletion()
+                if (nextPlan !== previousPlan) submittedPlan = nextPlan
                 setOperation({ status: "sending" })
                 return verdict
               },
@@ -764,6 +772,14 @@ function NativeWireGuardImportFieldsContent({
               !response.ok &&
               importWasDefinitelyNotStarted(response, payload)
             ) {
+              // The server rejected the request before any import. There is
+              // no panel link to recover when the tab next opens Interfaces.
+              if (
+                submittedPlan &&
+                readStagedNativeWireGuardImportCompletion() === submittedPlan
+              ) {
+                clearStagedNativeWireGuardImportCompletion(submittedPlan.tag)
+              }
               return {
                 disposition: { state: "clear" } as const,
                 value: { status: "not-imported" } as ImportOperationState,

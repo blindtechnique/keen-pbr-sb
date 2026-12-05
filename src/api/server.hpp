@@ -201,6 +201,9 @@ public:
     bool listening() const;
 
 #ifdef KEEN_PBR3_TESTING
+    // Bind an OS-assigned loopback port on the listener itself, before serving.
+    int start_on_loopback_for_testing();
+
     // Models grant expiry between pre-routing admission and serialized
     // publication without changing the production grant TTL.
     void revoke_step_up_grant_for_testing(const std::string& token);
@@ -219,6 +222,7 @@ public:
 #endif
 
 private:
+    void start_listener(bool already_bound);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

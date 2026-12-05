@@ -108,7 +108,7 @@ public:
           context_(test_support::make_minimal_api_context(
               broadcaster_,
               "/tmp/keen-pbr-native-import-api-config.json")),
-          server_(config()),
+          server_(ApiConfig{}),
           refusal_(std::move(refusal)) {
         if (callback) {
             context_.run_ndms_native_import_fn =
@@ -133,9 +133,9 @@ public:
             return reserve_for_request();
         };
         register_ndms_native_import_handler(server_, context_);
-        server_.start();
+        port_ = server_.start_on_loopback_for_testing();
         client_ = std::make_unique<httplib::Client>(
-            "127.0.0.1", port());
+            "127.0.0.1", port_);
     }
 
     ~NativeImportApiFixture() {
@@ -201,7 +201,7 @@ public:
 
     std::unique_ptr<httplib::Client> new_client() const {
         return std::make_unique<httplib::Client>(
-            "127.0.0.1", port());
+            "127.0.0.1", port_);
     }
 
 private:
@@ -228,16 +228,6 @@ private:
         }
     }
 
-    static int port() {
-        return test_support::isolated_api_port(0);
-    }
-
-    static ApiConfig config() {
-        ApiConfig value;
-        value.listen = "127.0.0.1:" + std::to_string(port());
-        return value;
-    }
-
     ImportAuthDirectory auth_directory_;
     test_support::EnvironmentVariableGuard auth_file_;
     std::atomic<bool> protected_transport_{true};
@@ -248,6 +238,7 @@ private:
     SseBroadcaster broadcaster_;
     ApiContext context_;
     ApiServer server_;
+    int port_{0};
     std::unique_ptr<httplib::Client> client_;
     std::optional<NdmsNativeFreshImportPreflightRefusal> refusal_;
 };

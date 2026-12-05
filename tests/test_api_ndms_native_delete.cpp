@@ -119,7 +119,7 @@ public:
           context_(test_support::make_minimal_api_context(
               broadcaster_,
               "/tmp/keen-pbr-native-delete-api-config.json")),
-          server_(config()) {
+          server_(ApiConfig{}) {
         if (delete_callback) {
             context_.run_ndms_native_delete_fn =
                 [this, callback = std::move(delete_callback)](
@@ -174,8 +174,8 @@ public:
             return reserve(recovery_reservation_purpose_);
         };
         register_ndms_native_delete_handler(server_, context_);
-        server_.start();
-        client_ = std::make_unique<httplib::Client>("127.0.0.1", port());
+        port_ = server_.start_on_loopback_for_testing();
+        client_ = std::make_unique<httplib::Client>("127.0.0.1", port_);
     }
 
     ~NativeDeleteApiFixture() { server_.stop(); }
@@ -290,18 +290,10 @@ public:
     httplib::Client& client() noexcept { return *client_; }
 
     std::unique_ptr<httplib::Client> new_client() const {
-        return std::make_unique<httplib::Client>("127.0.0.1", port());
+        return std::make_unique<httplib::Client>("127.0.0.1", port_);
     }
 
 private:
-    static int port() { return test_support::isolated_api_port(1); }
-
-    static ApiConfig config() {
-        ApiConfig value;
-        value.listen = "127.0.0.1:" + std::to_string(port());
-        return value;
-    }
-
     DeleteAuthDirectory auth_directory_;
     test_support::EnvironmentVariableGuard auth_file_;
     std::atomic<bool> protected_transport_{true};
@@ -319,6 +311,7 @@ private:
     SseBroadcaster broadcaster_;
     ApiContext context_;
     ApiServer server_;
+    int port_{0};
     std::unique_ptr<httplib::Client> client_;
 };
 

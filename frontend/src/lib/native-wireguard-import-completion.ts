@@ -1,9 +1,15 @@
+import type {
+  getConfigResponse,
+  getNdmsInterfaceInventoryResponse,
+  getTransportConfigResponse,
+} from "@/api/generated/keen-api"
 import {
   TransportSpecType,
   type NdmsTunnelInterface,
   type Outbound,
   type TransportSpec,
 } from "@/api/generated/model"
+import { kernelInterfaceKind } from "@/lib/kernel-interface-kind"
 
 export type NativeWireGuardImportedIdentity = Readonly<{
   firmwareInterface: string
@@ -36,6 +42,10 @@ let activeHandler:
   | undefined
 
 let stagedPlan: NativeWireGuardImportCompletionPlan | undefined
+// One timer per submission, even when that submission gains an identity.
+let backgroundAttempt:
+  | Pick<NativeWireGuardImportCompletionPlan, "tag" | "displayName">
+  | undefined
 const COMPLETION_PLAN_KEY = "keen-pbr.native-wireguard-import-completion.v1"
 const completionListeners = new Set<() => void>()
 const notifyCompletion = () => completionListeners.forEach((notify) => notify())
@@ -156,11 +166,16 @@ export function cancelActiveNativeWireGuardImportCompletion(): void {
 export function stageNativeWireGuardImportCompletion(
   plan: NativeWireGuardImportCompletionPlan
 ): void {
-  stagedPlan = {
+  backgroundAttempt = undefined
+  storePlan({
     ...plan,
     displayName: plan.displayName.trim(),
     endpointHost: plan.endpointHost?.trim() || undefined,
-  }
+  })
+}
+
+function storePlan(plan: NativeWireGuardImportCompletionPlan) {
+  stagedPlan = plan
   try {
     completionStorage()?.setItem(
       COMPLETION_PLAN_KEY,
@@ -176,16 +191,25 @@ export function rememberNativeWireGuardImportedIdentity(
   identity: NativeWireGuardImportedIdentity
 ): void {
   const plan = readStagedNativeWireGuardImportCompletion()
-  if (plan) stageNativeWireGuardImportCompletion({ ...plan, identity })
+  if (
+    !plan ||
+    (plan.identity?.firmwareInterface === identity.firmwareInterface &&
+      plan.identity.kernelInterface === identity.kernelInterface &&
+      plan.identity.kind === identity.kind)
+  )
+    return
+  storePlan({ ...plan, identity })
 }
 
 /** Resume the non-secret panel step even after the native WAL has retired. */
-export function readBackgroundNativeWireGuardImportCompletionTag():
-  | string
-  | undefined {
-  return activeHandler
-    ? undefined
-    : readStagedNativeWireGuardImportCompletion()?.tag
+export function readBackgroundNativeWireGuardImportCompletion() {
+  if (activeHandler) return undefined
+  const plan = readStagedNativeWireGuardImportCompletion()
+  if (!plan) return undefined
+  return (backgroundAttempt ??= {
+    tag: plan.tag,
+    displayName: plan.displayName,
+  })
 }
 
 export function subscribeNativeWireGuardImportCompletion(
@@ -209,7 +233,9 @@ export function readStagedNativeWireGuardImportCompletion():
       stagedPlan = undefined
     }
   }
-  return stagedPlan ? { ...stagedPlan } : undefined
+  // Immutable snapshot: an async recovery must not consume a replacement
+  // import, even if the user reused the same technical tag.
+  return stagedPlan
 }
 
 export function clearStagedNativeWireGuardImportCompletion(
@@ -217,6 +243,7 @@ export function clearStagedNativeWireGuardImportCompletion(
 ): void {
   const current = readStagedNativeWireGuardImportCompletion()
   if (expectedTag && current?.tag !== expectedTag) return
+  backgroundAttempt = undefined
   stagedPlan = undefined
   try {
     completionStorage()?.removeItem(COMPLETION_PLAN_KEY)
@@ -286,7 +313,7 @@ export function findStagedNativeWireGuardImportIdentity(
 /** A lost apply response must not cause a second create or a false failure. */
 export function stagedNativeWireGuardLinkState(
   plan: NativeWireGuardImportCompletionPlan,
-  identity: NativeWireGuardImportedIdentity,
+  identity: Pick<NativeWireGuardImportedIdentity, "kernelInterface">,
   transports: readonly TransportSpec[],
   outbounds: readonly Outbound[]
 ): "create" | "complete" | "conflict" {
@@ -313,4 +340,88 @@ export function stagedNativeWireGuardLinkState(
   )
     return "conflict"
   return "create"
+}
+
+type Refetch<T> = () => Promise<{ isError: boolean; data?: T }>
+
+/** After a lost reply the panel may already have BOTH sides of the link.
+ * Acknowledge that read-only result before consulting the slower NDMS cache.
+ * Only inventory evidence can authorize resuming an unfinished import.
+ */
+export async function reconnectStagedNativeWireGuardImport(
+  read: {
+    transports: Refetch<getTransportConfigResponse>
+    config: Refetch<getConfigResponse>
+    inventory: Refetch<getNdmsInterfaceInventoryResponse>
+  },
+  onSaved: (transport: TransportSpec) => void,
+  onIdentity: (
+    identity: NativeWireGuardImportedIdentity
+  ) => Promise<boolean | undefined>
+): Promise<boolean | undefined> {
+  const plan = readStagedNativeWireGuardImportCompletion()
+  if (!plan) return false
+  const [configured, config] = await Promise.all([
+    read.transports(),
+    read.config(),
+  ])
+  if (
+    readStagedNativeWireGuardImportCompletion() !== plan ||
+    configured.isError ||
+    configured.data?.status !== 200
+  )
+    return undefined
+
+  const transports = configured.data.data
+  const savedConfig =
+    !config.isError &&
+    config.data?.status === 200 &&
+    config.data.data.is_draft === false
+      ? config.data.data.config
+      : undefined
+  // An open dialog still owns its hand-off. Background work must wait for
+  // an authoritative configuration, not act on a draft or stale query data.
+  if (!activeHandler && !savedConfig) return undefined
+  const tracker = transports.find((item) => item.tag === plan.tag)
+  // Older plans may lack a confirmed identity. In that case require the
+  // exact alias as well as the tag and a firmware WireGuard interface.
+  if (
+    !activeHandler &&
+    savedConfig &&
+    tracker?.type === TransportSpecType.native &&
+    (plan.identity
+      ? tracker.interface === plan.identity.kernelInterface
+      : tracker.display_name?.trim() === plan.displayName &&
+        kernelInterfaceKind(tracker.interface) === "firmwareWg") &&
+    stagedNativeWireGuardLinkState(
+      plan,
+      { kernelInterface: tracker.interface },
+      transports,
+      savedConfig.outbounds ?? []
+    ) === "complete"
+  ) {
+    clearStagedNativeWireGuardImportCompletion(plan.tag)
+    onSaved(tracker)
+    return true
+  }
+
+  const inventory = await read.inventory()
+  if (
+    readStagedNativeWireGuardImportCompletion() !== plan ||
+    inventory.isError ||
+    inventory.data?.status !== 200 ||
+    !inventory.data.data.available
+  )
+    return undefined
+  const identity = findStagedNativeWireGuardImportIdentity(
+    plan,
+    inventory.data.data.interfaces,
+    transports
+      .filter(
+        (item) =>
+          item.type === TransportSpecType.native && item.tag !== plan.tag
+      )
+      .map((item) => item.interface)
+  )
+  return identity ? onIdentity(identity) : undefined
 }
