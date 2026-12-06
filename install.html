@@ -10,11 +10,13 @@
 <link rel="icon" href="assets/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <meta property="og:type" content="article">
+<meta property="og:url" content="https://blindtechnique.github.io/keen-pbr-sb/install.html">
+<meta property="og:image" content="https://blindtechnique.github.io/keen-pbr-sb/assets/img/dashboard.webp">
 <meta property="og:title" content="Установка keen-pbr-sb — шаг за шагом">
 <meta property="og:description" content="Подготовьте роутер, установите панель и выберите VPN для сайтов или устройства.">
 <link rel="preload" as="font" type="font/woff2" href="assets/fonts/roboto-cyrillic-400-normal.woff2" crossorigin>
-<link rel="stylesheet" href="assets/style.css?v=20260923">
-<link rel="stylesheet" href="assets/guide.css?v=20260923">
+<link rel="stylesheet" href="assets/style.css?v=20261206">
+<link rel="stylesheet" href="assets/guide.css?v=20261206">
 </head>
 <body class="guide-page">
 <a class="skip-link" href="#content">К инструкции</a>
@@ -45,6 +47,7 @@
     <h1>От подготовки роутера до первого VPN</h1>
     <p class="guide__lead">Установка состоит из двух частей: сначала подготовим Entware и запустим установщик по SSH, затем настроим VPN в браузере. Команда загрузки — только один из шагов.</p>
     <p>Для выхода через VPN понадобится ваш профиль, ссылка или подписка. Сам keen-pbr-sb не предоставляет VPN-сервер. Если программа уже установлена, переходите к <a href="#update">обновлению</a>, а не начинайте с нуля.</p>
+    <p>Для обычной установки выберите Stable. <a href="./#news">Что нового в стабильном выпуске</a> · <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#установка-alpha">Инструкция для Alpha</a>.</p>
     <div class="guide-note"><b>Работайте из домашней сети.</b> Перед началом сохраните настройки Keenetic/Netcraze на компьютер. Если keen-pbr-sb уже есть, скачайте и его резервную копию. Не открывайте SSH и порт панели в интернет ради установки.</div>
   </header>
 
@@ -73,6 +76,7 @@
       <li>Если будете использовать штатный WireGuard/AmneziaWG или OpenVPN, установите компонент соответствующего VPN в KeeneticOS. Для VLESS и других прокси нужен sing-box — его предложит наш установщик.</li>
     </ol>
     <p>Для AmneziaWG 2.0 нужна прошивка с его поддержкой: KeeneticOS 5.1 начиная с Alpha 3 или более новая совместимая версия. Наша панель не добавляет поддержку нового протокола в старую прошивку. <a href="https://docs.amnezia.org/documentation/instructions/keenetic-os-awg/">Проверить совместимость у Amnezia</a>.</p>
+    <p>Для <b>AmneziaWG 3</b> нужна совместимая прошивка (KeeneticOS 5.2.0 с поддержкой AWG 3) и компонент WireGuard VPN. Импортируйте исходный файл <code>.conf</code> с диапазонами параметров и <code>HeaderProtectionKey</code>. Не удаляйте ключ и не публикуйте файл. При предварительном просмотре значение ключа скрыто.</p>
     <div class="guide-note"><b>Проверьте место.</b> Во внутренней памяти его может не хватить для панели, sing-box и резервного IPK. Не форматируйте накопитель с нужными файлами и не удаляйте Entware ради повторной установки. Пакеты выпускаются для AArch64, MIPS и MIPSEL; аппаратные проверки на AArch64 не означают проверку всех моделей.</div>
   </section>
 
@@ -159,15 +163,17 @@ df -h /opt /tmp</code></pre>
       <li>Для <b>отдельных сайтов</b> выберите сервисы в мастере и завершите применение. Мастер создаст списки, правила и необходимые DNS-настройки. Остальные сервисы можно добавить позже из каталога.</li>
     </ol>
     <p>Если VPN нужен <b>всему устройству по IPv4</b>, после создания подключения перейдите к следующему шагу. Выбирать все каталоги сайтов не нужно. Если используете только nfqws2, настройте его раздел отдельно — создавать фиктивный VPN не требуется.</p>
+    <p>Если после импорта панель просит подтвердить привязку VPN, нажмите «Повторить». Панель проверит существующее подключение. Импортировать тот же файл ещё раз не нужно.</p>
+    <p>Для прямого подключения откройте <b>nfqws2 → Стратегии</b>. Перед сменой сохраните свой профиль. В версии 1.5.2 начните с Safe или Balanced. Max, дополнительные варианты и старые профили доступны там же. <a href="./#youtube">Как выглядит диагностика YouTube</a>.</p>
     <details class="guide-details" id="web-password">
-      <summary>Внутренний пароль панели в новых сборках</summary>
-      <p>Если вы выбрали вход через Keenetic, можно добавить второй способ входа с правами администратора панели. Пароли роутера и Entware не изменятся. Нужна сборка с командой <code>web-password</code>. Если её пока нет в Latest, проверьте <a href="https://github.com/blindtechnique/keen-pbr-sb/releases">описания выпусков</a>.</p>
+      <summary>Как добавить внутренний пароль панели</summary>
+      <p>При входе через Keenetic можно добавить второй способ входа с правами администратора панели. Он доступен в Stable. Это отдельный пароль, который вы задаёте в консоли Entware. Пароли роутера и SSH не изменятся. Введите пароль только после приглашения программы.</p>
       <p>При работающем сервисе войдите по SSH в Entware как <code>root</code> и выполните:</p>
       <div class="term">
         <div class="term__bar"><span class="term__ttl">Задать пароль панели</span><button class="term__copy" type="button" data-copy-target="cmd-password" aria-label="Скопировать команду задания пароля панели">Скопировать</button></div>
         <pre><code id="cmd-password">keen-pbr web-password set</code></pre>
       </div>
-      <p>Дважды введите новый пароль длиной от 12 символов. При вводе символы не отображаются. Обновите страницу входа, выберите <b>«Пароль keen-pbr»</b> и введите его без имени пользователя. Для подтверждения важных действий используйте этот же пароль.</p>
+      <p>Дважды введите новый пароль длиной от 12 символов. При вводе символы не отображаются. Обновите страницу входа, выберите <b>«Пароль keen-pbr»</b> и введите его без имени пользователя. Для подтверждения важных действий используйте этот же пароль. <a href="./#login">Посмотреть форму входа</a>.</p>
       <p>Пароль сохраняется после перезагрузки. Чтобы сменить забытый пароль, повторите команду. Проверить состояние: <code>keen-pbr web-password status</code>. Отключить дополнительный вход: <code>keen-pbr web-password remove</code>. Изменение пароля или отключение этого способа завершает текущие сеансы панели.</p>
     </details>
   </section>
@@ -204,6 +210,8 @@ df -h /opt /tmp</code></pre>
     <span class="eyebrow">Для уже установленной панели</span>
     <h2 id="update-title">Как обновляться дальше</h2>
     <p>Сначала скачайте резервную копию. Откройте <b>«Настройки → Обслуживание»</b>, выберите <b>Stable (main)</b>, сохраните канал, проверьте обновления и подтвердите нужный выпуск. Смена канала не устанавливает пакет сама. Если установленная Alpha новее Stable, панель не делает понижение версии.</p>
+    <p>В окне обновления панель показывает, что изменилось с установленной версии до предлагаемой, когда для этих выпусков есть данные. На сайте раздел <a href="./#news">«Что нового»</a> описывает один выпуск Stable. Для более ранних версий есть <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/main/CHANGELOG.md">полный журнал</a>.</p>
+    <p><a href="./#update-preview">Пример окна обновления до 3.5.0</a>. Если панель предлагает откат пакета, проверьте, какая версия доступна для возврата. Это не замена резервной копии настроек.</p>
     <p>Для обновления по SSH подготовьте curl и сертификаты, как в шаге 3. Команда сама узнаёт тег текущего <a href="https://github.com/blindtechnique/keen-pbr-sb/releases/latest">Stable/Latest</a> и скачивает установщик и пакет одного выпуска. Подставлять номер версии не нужно.</p>
     <div class="term">
       <div class="term__bar"><span class="term__ttl">Обновление до Latest</span><button class="term__copy" type="button" data-copy-target="cmd-update" aria-label="Скопировать команду обновления до Latest">Скопировать</button></div>
@@ -218,7 +226,7 @@ df -h /opt /tmp</code></pre>
   TMPDIR=/tmp KEEN_PBR_INSTALL_LANGUAGE=ru KEEN_PBR_UPDATE_RELEASE_TAG="$kpbr_tag" sh "$installer" --update
 )</code></pre>
     </div>
-    <p>Пока Beta помечена как Pre-release, она не попадает в обычную установку и обновления Stable. Режим <code>--update</code> сохраняет настройки, не повторяет вопросы первой установки и не обновляет sing-box или nfqws2.</p>
+    <p>Предварительные выпуски Alpha и Beta не устанавливаются по ссылке Latest. Режим <code>--update</code> сохраняет настройки, не повторяет вопросы первой установки и не обновляет sing-box или nfqws2.</p>
     <div class="guide-note"><b>Связь с панелью может временно пропасть.</b> Не запускайте повторное обновление, пока первое не завершилось. Установщик проверяет диск и RAM до замены пакета. Если места не хватает, он сообщает нужный и доступный объёмы; не обходите эту проверку и не удаляйте текущую резервную копию вручную.</div>
     <p>Для Alpha используйте <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#установка-alpha">актуальные команды ветки Alpha</a>. Оба канала проверяют подписи; недоступность Alpha не означает автоматического перехода на main.</p>
   </section>
@@ -245,7 +253,7 @@ df -h /opt /tmp</code></pre>
     <details class="guide-details">
       <summary>После установки панель не открывается или пароль не подходит</summary>
       <p>Дождитесь завершения установщика и откройте именно <code>http://адрес-роутера:12121</code>, не HTTPS и не адрес другого шлюза. Если порт меняли, используйте свой. Проверьте выбранный способ входа: пароль администратора роутера и пароль root Entware — разные. При неудаче сохраните последние строки установщика; не сбрасывайте Keenetic и не удаляйте Entware.</p>
-      <p>Если Keenetic принимает пароль, а панель нет, в новых сборках можно <a href="#web-password">задать внутренний пароль через SSH</a>.</p>
+    <p>Если Keenetic принимает пароль, а панель нет, причина может быть в несовместимости способа входа (например, NDW4). Сбрасывать пароль роутера не нужно. Войдите по SSH в Entware и <a href="#web-password">задайте внутренний пароль панели</a>. Затем на странице входа выберите «Пароль keen-pbr».</p>
     </details>
     <details class="guide-details">
       <summary>Сайт открывается, но нужный VPN не используется</summary>
@@ -256,10 +264,10 @@ df -h /opt /tmp</code></pre>
 </main>
 <footer class="ftr">
   <div class="wrap">
-    <p><a href="./">О проекте</a> · <a href="https://github.com/blindtechnique/keen-pbr-sb/releases/latest">Latest main</a> · <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/main/CHANGELOG.md">Что нового</a> · <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#установка-alpha">Установка Alpha</a></p>
+    <p><a href="./">О проекте</a> · <a href="https://github.com/blindtechnique/keen-pbr-sb/releases/latest">Latest main</a> · <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/main/CHANGELOG.md">Журнал изменений</a> · <a href="./#news">Что нового в Stable</a> · <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#установка-alpha">Установка Alpha</a></p>
     <p>keen-pbr-sb — независимый проект для Keenetic и Netcraze. Автор — <a href="https://github.com/blindtechnique">blindtechnique</a>. Открытый код, GPL-3.0.</p>
   </div>
 </footer>
-<script src="assets/app.js?v=20260923"></script>
+<script src="assets/app.js?v=20261206"></script>
 </body>
 </html>

@@ -4,13 +4,14 @@
 
   /* ── тема ─────────────────────────────────────── */
   const html = document.documentElement;
-  const saved = localStorage.getItem('kpbr-theme');
+  let saved;
+  try { saved = localStorage.getItem('kpbr-theme'); } catch { /* Хранилище может быть отключено. */ }
   const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   html.dataset.theme = saved || (prefersDark ? 'dark' : 'light');
 
   document.getElementById('theme').addEventListener('click', () => {
     html.dataset.theme = html.dataset.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('kpbr-theme', html.dataset.theme);
+    try { localStorage.setItem('kpbr-theme', html.dataset.theme); } catch { /* Только для этой страницы. */ }
   });
 
   /* ── мобильное меню ───────────────────────────── */
@@ -29,45 +30,72 @@
 
   /* ── вкладки галереи ──────────────────────────── */
   const tabs = [...document.querySelectorAll('.tab')];
-  const show = (id) => {
-    tabs.forEach((t) => {
-      const on = t.dataset.p === id;
-      t.setAttribute('aria-selected', String(on));
-      document.getElementById(t.dataset.p).hidden = !on;
+  function show(id) {
+    for (const tab of tabs) {
+      const selected = tab.dataset.p === id;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      document.getElementById(tab.dataset.p).hidden = !selected;
+    }
+  }
+
+  function followLink() {
+    const id = location.hash.slice(1);
+    const target = document.getElementById(id);
+    if (target?.tagName === 'DETAILS') target.open = true;
+    if (!tabs.some(t => t.dataset.p === id)) return;
+    show(id);
+    document.getElementById('shots').scrollIntoView({block: 'start'});
+  }
+
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => {
+      show(tab.dataset.p);
+      history.replaceState(null, '', '#' + tab.dataset.p);
     });
-  };
-  tabs.forEach((t) => t.addEventListener('click', () => show(t.dataset.p)));
-  tabs.forEach((t, i) =>
-    t.addEventListener('keydown', (e) => {
-      const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-      if (!d) return;
+    tab.addEventListener('keydown', e => {
+      const next = {
+        ArrowRight: (i + 1) % tabs.length, ArrowLeft: (i + tabs.length - 1) % tabs.length,
+        Home: 0, End: tabs.length - 1
+      }[e.key];
+      if (!Number.isInteger(next)) return;
       e.preventDefault();
-      const next = tabs[(i + d + tabs.length) % tabs.length];
-      next.focus();
-      show(next.dataset.p);
-    })
-  );
+      tabs[next].focus();
+      tabs[next].click();
+    });
+  });
+  if (tabs.length) {
+    show(tabs[0].dataset.p);
+    tabs[0].parentElement.hidden = false;
+  }
+  followLink();
+  window.addEventListener('hashchange', followLink);
 
   /* ── лайтбокс ─────────────────────────────────── */
   const lb = document.getElementById('lb');
   const lbimg = document.getElementById('lbimg');
-  document.querySelectorAll('.shot img, .hero__shot img').forEach((img) => {
-    img.parentElement.addEventListener('click', () => {
-      lbimg.src = img.src;
-      lbimg.alt = img.alt;
-      lb.hidden = false;
-      document.body.style.overflow = 'hidden';
+  const full = document.getElementById('lb-full');
+  if (lb?.showModal) {
+    document.querySelectorAll('.zoom').forEach(link => {
+      link.addEventListener('click', e => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        full.href = link.href;
+        lbimg.src = link.href;
+        lbimg.alt = link.querySelector('img').alt;
+        lb.showModal();
+        document.body.style.overflow = 'hidden';
+      });
     });
-  });
-  const closeLb = () => {
-    lb.hidden = true;
-    lbimg.src = '';
-    document.body.style.overflow = '';
-  };
-  lb?.addEventListener('click', closeLb);
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && lb && !lb.hidden) closeLb();
-  });
+    lb.addEventListener('click', e => {
+      if (e.target !== full) lb.close();
+    });
+    lb.addEventListener('close', () => {
+      lbimg.removeAttribute('src');
+      full.removeAttribute('href');
+      document.body.style.overflow = '';
+    });
+  }
 
   /* ── копирование команды ──────────────────────── */
   document.querySelectorAll('[data-copy-target], [data-cmd]').forEach((copy) => {
