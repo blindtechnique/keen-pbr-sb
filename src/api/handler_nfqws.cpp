@@ -22,6 +22,7 @@
 #include "../util/nfqws_config.hpp"
 #include "../util/nfqws_file_writer.hpp"
 #include "../util/nfqws_rotator_state.hpp"
+#include "../util/nfqws_cdn.hpp"
 #include "../util/nfqws_strategy_assets.hpp"
 #include "../util/nfqws_validator.hpp"
 #include "../util/safe_exec.hpp"
@@ -257,12 +258,16 @@ NfqwsFileWriteResult save_nfqws_file(
     }
 }
 
+std::string rollback_strategy_name(const std::string& content) {
+    return "before-edit-" + Sha256::hex(content).substr(0, 16);
+}
+
 // A rollback is a regular user strategy, not a rotating package restore
 // point. Never replace an edited copy, follow a link or expose private
 // parameters from the live configuration through a world-readable file.
 std::string preserve_active_strategy(const std::string& previous,
                                      const fs::path& directory = kUserStrategies) {
-    const auto name = "before-edit-" + Sha256::hex(previous).substr(0, 16);
+    const auto name = rollback_strategy_name(previous);
     const auto path = directory / (name + ".conf");
     const auto status = fs::symlink_status(path);
     if (fs::exists(status)) {
@@ -2292,6 +2297,25 @@ nlohmann::json list_strategies() {
     return result;
 }
 
+std::string active_strategy_name(const std::string& active,
+                                 const nlohmann::json& strategies) {
+    std::string fallback;
+    for (const auto& strategy : strategies) {
+        const auto& name = strategy.at("name").get_ref<const std::string&>();
+        const auto& saved = strategy.at("content").get_ref<const std::string&>();
+        const auto expected = automatic_wan_strategy(name)
+                                  ? render_wan_interfaces(saved) : saved;
+        if (!nfqws_config_matches_packaged_strategy(active, saved, expected)) continue;
+
+        // Keep the normal display order for ties. Only an unmodified automatic
+        // copy is a fallback; a user can also name or edit a before-edit-* file.
+        if (name.rfind("before-edit-", 0) != 0 || name != rollback_strategy_name(saved))
+            return name;
+        if (fallback.empty()) fallback = name;
+    }
+    return fallback;
+}
+
 fs::path strategy_source(const std::string& name) {
     if (!valid_name(name, true)) throw ApiError("invalid strategy name", 400);
     std::error_code ec;
@@ -3467,17 +3491,7 @@ void register_nfqws_handler_impl(
         const auto active_config = fs::path(kConfigDir) / "nfqws2.conf";
         if (fs::is_regular_file(active_config, ec)) {
             active_content = read_file(active_config);
-            for (const auto& strategy : strategies) {
-                const auto name = strategy.value("name", std::string{});
-                const auto saved = strategy.value("content", std::string{});
-                auto expected = saved;
-                if (automatic_wan_strategy(name)) expected = render_wan_interfaces(expected);
-                if (nfqws_config_matches_packaged_strategy(
-                        active_content, saved, expected)) {
-                    active_strategy = strategy.value("name", std::string{});
-                    break;
-                }
-            }
+            active_strategy = active_strategy_name(active_content, strategies);
         }
         std::string version;
         if (installed && initially_metadata_verified) {
@@ -3540,6 +3554,26 @@ void register_nfqws_handler_impl(
         catch (const nlohmann::json::exception&) { throw ApiError("invalid nfqws request", 400); }
         auto action = request.value("action", std::string{});
         if (action == "list_versions") return nlohmann::json{{"versions", release_choices()}}.dump();
+        if (action == "cdn_status" || action == "cdn_trial") {
+            const std::lock_guard lock(nfqws_operation_mutex());
+            nlohmann::json report = nullptr;
+            const auto processes = nfqws_processes();
+            if (processes.size() == 1) {
+                const auto gen = read_nfqws_process_generation(processes.front());
+                if (gen) {
+                    report = parse_cdn_report(read_cdn_publication(kRotatorStateDirectory),
+                        std::to_string(gen->pid) + "-" + std::to_string(gen->start_ticks),
+                        std::time(nullptr));
+                }
+            }
+            if (action == "cdn_status") return nlohmann::json{{"ok",true},{"cdn",report}}.dump();
+            const auto seq = cdn_uptime_ms();
+            const auto command = cdn_command(report, request, seq);
+            if (command.empty()) throw ApiError("Refresh the CDN trial and check the selected endpoint", 409);
+            if (!publish_cdn_command(command, report.at("ack").get<std::int64_t>()))
+                throw ApiError("CDN trial command pending or unavailable", 409);
+            return nlohmann::json{{"ok",true},{"sequence",seq}}.dump();
+        }
         if (action == "compare_defaults") {
             const std::lock_guard lock(nfqws_operation_mutex());
             return nlohmann::json{{"changes",pending_nfqws_defaults()}}.dump();
@@ -5015,6 +5049,11 @@ NfqwsBootRecoveryResult run_nfqws_boot_recovery_for_testing(
 std::string preserve_nfqws_strategy_for_testing(const std::string& content,
                                                const std::string& directory) {
     return preserve_active_strategy(content, directory);
+}
+
+std::string active_nfqws_strategy_for_testing(const std::string& active,
+                                             const nlohmann::json& strategies) {
+    return active_strategy_name(active, strategies);
 }
 
 NfqwsStrategyDeleteOutcome delete_nfqws_strategy_for_testing(

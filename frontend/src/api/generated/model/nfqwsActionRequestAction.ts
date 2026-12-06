@@ -16,6 +16,8 @@ export type NfqwsActionRequestAction = typeof NfqwsActionRequestAction[keyof typ
 export const NfqwsActionRequestAction = {
   apply_strategy: 'apply_strategy',
   capture_restore_point: 'capture_restore_point',
+  cdn_status: 'cdn_status',
+  cdn_trial: 'cdn_trial',
   check_update: 'check_update',
   check_url: 'check_url',
   clear_log: 'clear_log',

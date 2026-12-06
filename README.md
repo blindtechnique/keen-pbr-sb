@@ -20,7 +20,7 @@
 
 **[Установить Stable с нуля](#команда-установки)** · [Обновить до Latest](#обновление-и-удаление) · [Внутренний пароль панели](#внутренний-пароль-панели)
 
-[Latest](https://github.com/blindtechnique/keen-pbr-sb/releases/latest) — выпуск для обычной установки и обновления. В [списке выпусков](https://github.com/blindtechnique/keen-pbr-sb/releases) также есть кандидаты Beta и тестовые Alpha. Пока Beta помечена как Pre-release, канал Stable её не предлагает. Публикация кода в `main` сама по себе не меняет Latest. Для установки Alpha используйте [инструкцию тестового канала](https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#установка-alpha).
+В ветке `main` — исходники версии **3.5.0**. [Latest](https://github.com/blindtechnique/keen-pbr-sb/releases/latest) — выпуск для обычной установки и обновления. В [списке выпусков](https://github.com/blindtechnique/keen-pbr-sb/releases) также есть кандидаты Beta и тестовые Alpha. Пока Beta помечена как Pre-release, канал Stable её не предлагает. Публикация кода в `main` сама по себе не меняет Latest. Для установки Alpha используйте [инструкцию тестового канала](https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#установка-alpha).
 
 ## Что это
 

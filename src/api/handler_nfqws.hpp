@@ -22,6 +22,8 @@
 #include "../util/safe_exec.hpp"
 #include "../util/nfqws_strategy_assets.hpp"
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <chrono>
 #include <filesystem>
 #include <vector>
@@ -222,6 +224,8 @@ struct NfqwsRetentionBackfillHooks {
 #ifdef KEEN_PBR3_TESTING
 std::string preserve_nfqws_strategy_for_testing(const std::string& content,
                                                const std::string& directory);
+std::string active_nfqws_strategy_for_testing(const std::string& active,
+                                             const nlohmann::json& strategies);
 
 // Runs the production delete against directories the test owns, so the rule
 // that decides whether a tombstone is written is exercised rather than

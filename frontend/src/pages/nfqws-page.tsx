@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { CdnLab } from "@/components/nfqws/cdn-lab"
 import {
   ArchiveIcon,
   BookmarkIcon,
@@ -2211,6 +2212,7 @@ export function StrategiesEditor({
       />
       {serviceControls}
       <ActivityPanel events={status.rotator_state?.events} />
+      <CdnLab />
       <SectionHeading
         description={t("nfqws.strategiesDescription")}
         title={t("nfqws.strategiesTitle")}

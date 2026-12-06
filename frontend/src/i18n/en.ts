@@ -732,6 +732,53 @@ export const enTranslation = {
       failure: "Detector reported failure",
       success: "Detector reported success",
       activity: "Strategy switching history",
+      cdnTitle: "YouTube servers and trials",
+      cdnStalled:
+        "Requests continued after startup but the transfer nearly stopped",
+      cdnObserved: "A new connection to this server used the candidate.",
+      cdnNotObserved:
+        "No matching new connection yet. The player may be using another server, protocol or an existing connection.",
+      cdnHint:
+        "Servers with repeated failures appear first. Flags expire after 15 minutes and do not change traffic. Observations stay in memory. Traffic growth alone does not prove playback.",
+      cdnWaiting: "Waiting for connection counters",
+      cdnSampling: "Measuring transfer",
+      cdnTls: "Repeated ClientHello without a confirmed reply",
+      cdnNoSyn: "TCP start not observed. Window candidate not tested",
+      cdnNoSplit: "ClientHello split not confirmed",
+      cdnReady:
+        "Press Start video, then immediately open a new video on the selected device.",
+      cdnStarting:
+        "Waiting for the first frame. Report a stall if playback does not start.",
+      cdnFrameHint:
+        "Confirm after 10 seconds of uninterrupted playback and two traffic increases. Unconfirmed attempts are skipped 45 seconds after starting.",
+      cdnWinner:
+        "Using the best confirmed candidate for this target until the trial ends.",
+      cdnExpired: "Trial expired. Normal strategy restored.",
+      cdnStopped: "Trial stopped. Normal strategy restored.",
+      cdnError:
+        "No confirmation or fresh data. Check the trial status. The rollback deadline has not changed.",
+      cdnPending: "Waiting for nfqws2…",
+      cdnEmpty:
+        "No recent observations. An updated reporter, an active rotating profile and new googlevideo.com connections are required.",
+      cdnRemaining: "Rollback in {{seconds}} s.",
+      cdnBest: "Based on confirmed attempts:",
+      cdnGrowth: "Traffic growth: {{count}}/2",
+      cdnDelay: "First frame: {{seconds}} s",
+      cdnPlay: "Start video",
+      cdnFrame: "First frame visible",
+      cdnStable: "Playing without stalls",
+      cdnStall: "Failed to start or stalled",
+      cdnStop: "End trial",
+      cdnScore: "stable: {{good}}, failed: {{bad}}, unconfirmed: {{skipped}}",
+      cdnWarning:
+        "Open a new video for each attempt. The trial compares time to first frame for candidates with two confirmed starts and no failures. It ends after five minutes without changing the shared strategy.",
+      cdnWindowWarning:
+        "The TCP trial also tests window changes. Before the domain is known this can affect other HTTPS connections from this device to the same IP.",
+      cdnAuto: "Compare for 5 minutes",
+      cdnWindow: "Test wssize + multidisorder only",
+      cdnProblem: "Repeated failures · {{minutes}} min left",
+      cdnElapsed: "observed for {{seconds}} s",
+      cdnFailures: "failures: {{number}}",
       activityHint:
         "Up to 32 recent events for this process. An arrow marks a switch. Traffic growth does not confirm playback.",
       noEvents:
@@ -995,7 +1042,8 @@ export const enTranslation = {
     },
     modernShow: "Other 1.5.2 strategies ({{count}})",
     modernHide: "Hide other 1.5.2 strategies",
-    rollbackStrategies: "Switching requires confirmation. If you edited the active configuration, save a separate copy first.",
+    rollbackStrategies:
+      "Switching requires confirmation. If you edited the active configuration, save a separate copy first.",
     customStrategiesTitle: "Custom and edited strategies",
     legacyShow: "Show legacy presets ({{count}})",
     legacyHide: "Hide legacy presets",
@@ -4245,7 +4293,8 @@ export const enTranslation = {
           "The installed version is newer than the latest published release. A downgrade will not be offered.",
         changesTitle: "What changed in {{version}}",
         changesRange: "Changes from {{current}} to {{version}}",
-        partialHistory: "Only some changes are shown. See the full changelog for more entries.",
+        partialHistory:
+          "Only some changes are shown. See the full changelog for more entries.",
         noNewChanges: "No additional changes are listed for these versions.",
         releaseNotesMissing:
           "The changes between these versions could not be determined. See the full changelog.",
