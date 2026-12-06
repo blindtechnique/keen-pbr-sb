@@ -2231,21 +2231,26 @@ TEST_CASE("nfqws shows the named strategy before an identical automatic rollback
     const auto backup = preserve_nfqws_strategy_for_testing(saved, world.user_root().string());
     const nlohmann::json copy = {{"name", backup}, {"content", saved}};
     const nlohmann::json named = {{"name", "my8"}, {"content", saved}};
-    CHECK(active_nfqws_strategy_for_testing(saved, {copy, named}) == "my8");
-    CHECK(active_nfqws_strategy_for_testing(base + "IPV6_ENABLED=1\n", {copy, named}) ==
+    // A single {copy} can invoke the JSON copy constructor instead of making
+    // the array returned by list_strategies(). Keep the wire shape explicit.
+    using Json = nlohmann::json;
+    const auto both = Json::array({copy, named});
+    CHECK(active_nfqws_strategy_for_testing(saved, both) == "my8");
+    CHECK(active_nfqws_strategy_for_testing(base + "IPV6_ENABLED=1\n", both) ==
           "my8");
-    CHECK(active_nfqws_strategy_for_testing(saved, {named, copy}) == "my8");
-    CHECK(active_nfqws_strategy_for_testing(saved, {copy}) == backup);
-    CHECK(active_nfqws_strategy_for_testing("unrelated\n", {copy, named}).empty());
+    CHECK(active_nfqws_strategy_for_testing(saved, Json::array({named, copy})) == "my8");
+    CHECK(active_nfqws_strategy_for_testing(saved, Json::array({copy})) == backup);
+    CHECK(active_nfqws_strategy_for_testing("unrelated\n", both).empty());
 
     // A user's own name with the same prefix is not an automatic backup.
     const nlohmann::json custom = {{"name", "before-edit-mine"}, {"content", saved}};
-    CHECK(active_nfqws_strategy_for_testing(saved, {copy, custom, named}) ==
+    CHECK(active_nfqws_strategy_for_testing(saved, Json::array({copy, custom, named})) ==
           "before-edit-mine");
     const std::string edited = "ISP_INTERFACE=\"eth4\"\nNFQUEUE_NUM=300\n";
     const nlohmann::json changed_copy = {{"name", backup}, {"content", edited}};
     const nlohmann::json other = {{"name", "other"}, {"content", edited}};
-    CHECK(active_nfqws_strategy_for_testing(edited, {changed_copy, other}) == backup);
+    CHECK(active_nfqws_strategy_for_testing(edited, Json::array({changed_copy, other})) ==
+          backup);
 }
 
 TEST_CASE("restoring a built-in strategy does not bury it") {
