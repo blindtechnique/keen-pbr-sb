@@ -325,6 +325,42 @@ with workspace as tmp, socket.socket() as listener:
                                     sample_until(burst)
                         print("passive kernel replay: first suspect, second flagged for 15 min, "
                               "healthy connection cleared flag")
+
+                        # Reproduce the startup plateau after the queue cutoff.
+                        # Only outbound packets enter NFQUEUE here. The next
+                        # Initial must see the selected slot, not just a UI flag.
+                        with contextlib.ExitStack() as stack:
+                            def fresh():
+                                s = stack.enter_context(socket.socket(type=socket.SOCK_DGRAM))
+                                s.bind((phone, 0))
+                                s.sendto(packet, (server, 443))
+                                sample_until(lambda _: sampled(s))
+                                return s
+
+                            sender = fresh()
+                            original = int(endpoint_row()[5])
+                            count = int(endpoint_row()[6])
+                            assert count > 1
+                            for attempt in (1, 2):
+                                for _ in range(20):
+                                    sender.sendto(b"x", (server, 443))
+                                for _ in range(66):
+                                    receiver.sendto(bytes(1200), sender.getsockname())
+                                sample_until(lambda _: int(endpoint_row()[7]) >= 79000)
+                                end = time.monotonic() + 6
+
+                                def trickle(_):
+                                    receiver.sendto(bytes(80), sender.getsockname())
+                                    return time.monotonic() >= end
+
+                                sample_until(trickle)
+                                assert endpoint_row()[10] == str(attempt - 1)
+                                sender = fresh()
+                                expected = original if attempt == 1 else original % count + 1
+                                sample_until(lambda _: endpoint_row()[10] == str(attempt)
+                                             and int(endpoint_row()[5]) == expected)
+                            print("kernel QUIC: 80 KiB plateau beyond packet 15, first retry "
+                                  "counted once, second retry used the next slot")
         except Exception:
             log.seek(0)
             lines = log.read().decode(errors="replace").splitlines()

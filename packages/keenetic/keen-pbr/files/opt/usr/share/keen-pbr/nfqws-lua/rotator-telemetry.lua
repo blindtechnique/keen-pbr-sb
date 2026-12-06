@@ -1130,8 +1130,8 @@ function keen_pbr_rotator_telemetry_timer()
     end
 end
 
--- A QUIC reply proves reachability, not video delivery. Only register
--- tuples on the inbound (post-DNAT) path. The daemon samples kernel counters
+-- A QUIC reply proves reachability, not video delivery. Match the LAN tuple
+-- on the Initial or the post-DNAT reply. The daemon samples kernel counters
 -- off the packet path; neither process changes accounting or queue ranges.
 local watches, recent, serial, timer_started, dirty = {}, {}, 0, false, false
 local generation
@@ -1155,6 +1155,18 @@ end
 -- Per-device YouTube lab. The root-owned mailbox is a short lease, not a
 -- configuration file. No firewall or shared circular state is changed by a
 -- candidate. Only plain, bounded observations cross the process boundary.
+local function current_slot(w)
+    local h,c=w.host,w.connection
+    return c and not c.nocheck and h.nstrategy==w.slot and (h.kpbr_epoch or 0)==w.epoch
+end
+
+local function bind_video(w,h,c,revision)
+    c.video_id=w.id
+    w.host,w.connection,w.slot,w.epoch,w.revision=h,c,c.kpbr_slot,c.kpbr_epoch,revision
+end
+
+local finish_video
+
 local cdn = {}
 do
     local endpoints, trial, ack, last_report = {}, nil, 0, 0
@@ -1314,12 +1326,12 @@ do
         if t and t.tap and w.session==t.id and w.round==t.round and not t.ended then
             t.bytes=math.max(t.bytes,bytes)
             t.growth=math.max(t.growth,reason=="growth" and 2 or w.checkpoint and 1 or 0)
-            if reason=="tls_timeout" or reason=="small_replies" then t.failed=true end
+            if reason=="tls_timeout" or reason=="small_replies" or reason=="stalled" then t.failed=true end
         end
         if w.session or w.id<e.success then return end
         if reason=="growth" then
             e.failures,e.until_time,e.success=0,0,w.id
-        elseif reason=="small_replies" or reason=="tls_timeout" then
+        elseif reason=="small_replies" or reason=="tls_timeout" or reason=="stalled" then
             if e.failures==0 or now-e.first_failure>120 then
                 e.first_failure,e.failures=now,0
             end
@@ -1354,7 +1366,7 @@ do
         return client,server,proto,client.." "..server.." "..proto.." "..(d.arg.key or "")
     end
 
-    local function watch(d,e,v,t)
+    local function watch(d,e,v,t,pool_args)
         local ls=d.track.lua_state
         if ls.kpbr_cdn_seen then return end
         ls.kpbr_cdn_seen=true
@@ -1370,7 +1382,31 @@ do
             t.flow=t.flow or uptime()
         end
         watches[serial],ls.kpbr_cdn_id,e.latest=w,serial,serial
+        -- The reply may never hit NFQUEUE. Bind the same ordinary learner
+        -- while its actual slot is known; only sampled counters can score it.
+        if not t and e.proto=="udp" and pool_args.hostkey=="host_ip" and
+            pool_args.success_detector=="keen_pbr_video_progress" then
+            local c,h=automate_conn_record(d),autostate.yt_quic[e.server]
+            if h and c and not c.video_id and c.kpbr_slot==v then
+                bind_video(w,h,c,pool_args.kpbr_rev)
+            end
+        end
         cdn.result(w,nil,w.since)
+    end
+
+    -- A second Initial is corroboration, not proof by itself. Only use a
+    -- fresh trickle on the preceding socket of this exact client/CDN/pool.
+    -- Score before circular picks the new slot, never twice for one socket.
+    local function retry(e,d,now)
+        local w=watches[e.latest]
+        if not w or w.endpoint~=e or w.session or not w.trickle or
+            now<w.trickle or now-w.trickle>2 or not current_slot(w) or
+            w.id<e.success or w.revision~=d.arg.kpbr_rev or
+            d.arg.success_detector~="keen_pbr_video_progress" or
+            w.tuple==e.client.." "..d.dis.udp.uh_sport.." "..e.server then return end
+        watches[w.id]=nil
+        cdn.result(w,"stalled",now)
+        finish_video(w,"stalled")
     end
 
     local function retransmit(d,ls)
@@ -1554,6 +1590,10 @@ do
                 return true,verdict
             end
         end
+        if proto=="udp" and d.l7payload=="quic_initial" and not testing and
+            not pin and not ls.kpbr_cdn_seen and d.dis.udp.uh_sport then
+            retry(e,d,now)
+        end
         -- Let the unmodified pool run. Record its actual slot, never a guess.
         return false,nil,e
     end
@@ -1565,11 +1605,14 @@ do
             local ok,handled,verdict,e=pcall(dispatch,ctx,d)
             if ok and handled then return verdict end
             if ok and e then
+                -- Real plan_instance_execute replaces d.arg with the selected
+                -- action's arguments. Save the pool identity before dispatch.
+                local pool_args=d.arg
                 local result=original(ctx,d)
                 local v=d.track.lua_state.kpbr_cdn_slot
                 if v and v>=1 and v<=e.count then
                     e.base=v
-                    pcall(watch,d,e,v,nil)
+                    pcall(watch,d,e,v,nil,pool_args)
                 end
                 return result
             end
@@ -1590,9 +1633,7 @@ local function watch_reply(d, c)
     local id = d.track and d.track.lua_state and d.track.lua_state.kpbr_cdn_id
     local existing = watches[id]
     if existing and existing.tuple == client.." "..port.." "..server then
-        c.video_id = id
-        existing.host, existing.connection, existing.slot = h, c, c.kpbr_slot
-        existing.revision, existing.epoch = d.arg.kpbr_rev, c.kpbr_epoch
+        bind_video(existing,h,c,d.arg.kpbr_rev)
         return
     end
     local count = 0
@@ -1609,12 +1650,11 @@ local function watch_reply(d, c)
         watches[oldest]=nil
     end
     serial = serial + 1
-    c.video_id = serial
     -- Retain only plain values and the two upstream Lua records, never
     -- packet pointers, plans or userdata past the callback.
-    watches[serial] = {tuple = client.." "..port.." "..server, server = server,
-        host = h, connection = c, slot = c.kpbr_slot, revision = d.arg.kpbr_rev,
-        since = os.time(), epoch = c.kpbr_epoch}
+    watches[serial] = {id=serial, tuple=client.." "..port.." "..server,
+        server=server, since=os.time()}
+    bind_video(watches[serial],h,c,d.arg.kpbr_rev)
 end
 
 function keen_pbr_video_progress(d, c)
@@ -1631,6 +1671,37 @@ function keen_pbr_video_retry(d, c)
     return standard_failure_detector(d, c)
 end
 
+-- A short startup burst can exceed the tiny-reply limit and then stop.
+-- Keep at most nine samples per watched QUIC socket, not per
+-- server. Never treat mere silence or an already substantial buffer as
+-- failed startup. The original two growth checkpoints still take priority.
+local function slow_start(w, now, packets, bytes)
+    w.trickle=nil
+    if (w.endpoint and w.endpoint.proto~="udp") or bytes<16*1024 or bytes>=256*1024 then
+        w.window=nil
+        return
+    end
+    local samples=w.window or {}
+    if #samples>0 and now-samples[#samples].time>2 then samples={} end
+    while samples[1] and now-samples[1].time>8 do table.remove(samples,1) end
+    samples[#samples+1]={time=now,tx=packets,rx=bytes}
+    w.window=samples
+    local first,short=samples[1],nil
+    local replies,requests,last_tx=0,0,0
+    for i=2,#samples do
+        local a,b=samples[i-1],samples[i]
+        if now-a.time>=4 then short=a end
+        if b.rx>a.rx and now-b.time<4 then replies=replies+1 end
+        if b.tx>a.tx then requests,last_tx=requests+1,b.time end
+    end
+    -- A few tiny replies are only a hint until the same phone opens a
+    -- different QUIC socket. A delayed snapshot must not bridge a gap.
+    if short and replies>=3 and bytes-short.rx<4096 then w.trickle=now end
+    -- With continued outbound demand the same socket is sufficient.
+    if now-first.time>=8 and bytes-first.rx<4096 and requests>=4 and
+        now-last_tx<=1 then return "stalled" end
+end
+
 local function observe(w, now, packets, bytes)
     if w.last and (now <= w.last or now - w.last > 4 or
         bytes < w.bytes or packets < w.packets) then return "unknown" end
@@ -1644,29 +1715,33 @@ local function observe(w, now, packets, bytes)
     elseif w.checkpoint and bytes - w.checkpoint >= 32768 then
         return "growth"
     end
-    -- Never penalise an idle, short, unaccounted or already productive flow.
+    -- Preserve the established low-volume rule (including TCP observations).
     if now - w.first >= 12 and packets - w.sent >= 4 and bytes < 16384 then
         return "small_replies"
     end
+    return slow_start(w,now,packets,bytes)
 end
 
-local function finish_video(w, reason)
+finish_video = function(w, reason)
     local h, c = w.host, w.connection
-    if c.nocheck or h.nstrategy ~= w.slot or (h.kpbr_epoch or 0) ~= w.epoch then return end
+    if not current_slot(w) then return end
     if reason == "growth" then
         c.nocheck = true
         automate_failure_counter_reset(h)
         -- Same revision and slot contract as the synchronous TCP learner.
         remember_success("yt_quic", w.revision, w.server, h.ctstrategy, h)
         h.kpbr_epoch = w.epoch + 1
-    elseif reason == "small_replies" then
+    elseif reason == "small_replies" or reason == "stalled" then
         c.nocheck = true
         if automate_failure_counter(h, c, 2, 300) then
             h.nstrategy = h.nstrategy % h.ctstrategy + 1
             h.kpbr_epoch = w.epoch + 1
         end
     end
-    event("yt_quic", w.server, "udp", w.slot, h.nstrategy, reason, w.bytes)
+    -- Keep the existing activity wire vocabulary understood by installed
+    -- panels. The per-CDN view already distinguishes "stalled".
+    event("yt_quic", w.server, "udp", w.slot, h.nstrategy,
+        reason=="stalled" and "small_replies" or reason, w.bytes)
 end
 
 local function publish(name, value)
@@ -1706,8 +1781,7 @@ local function video_tick()
                 cdn.result(w,verdict,now)
                 verdict = cdn.follow(w,verdict)
             end
-            local invalid = w.connection and (w.connection.nocheck or w.host.nstrategy ~= w.slot
-                or (w.host.kpbr_epoch or 0) ~= w.epoch)
+            local invalid = w.connection and not current_slot(w)
             if verdict or (invalid and not w.endpoint) then
                 watches[id] = nil
                 if verdict and w.connection then finish_video(w, verdict) end

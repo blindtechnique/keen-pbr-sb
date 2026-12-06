@@ -2224,6 +2224,31 @@ TEST_CASE("nfqws rollback copies are private, exact, reusable and never overwrit
     CHECK_THROWS(save());
 }
 
+TEST_CASE("nfqws shows the named strategy before an identical automatic rollback") {
+    StrategyWorld world;
+    const std::string saved = "ISP_INTERFACE=\"eth3\"\nNFQUEUE_NUM=300\n";
+    const auto backup = preserve_nfqws_strategy_for_testing(saved, world.user_root().string());
+    const nlohmann::json copy = {{"name", backup}, {"content", saved}};
+    const nlohmann::json named = {{"name", "my8"}, {"content", saved}};
+    const auto active = saved;
+
+    CHECK(active_nfqws_strategy_for_testing(active, {copy, named}) == "my8");
+    CHECK(active_nfqws_strategy_for_testing(active + "IPV6_ENABLED=1\n", {copy, named}) ==
+          "my8");
+    CHECK(active_nfqws_strategy_for_testing(active, {named, copy}) == "my8");
+    CHECK(active_nfqws_strategy_for_testing(active, {copy}) == backup);
+    CHECK(active_nfqws_strategy_for_testing("unrelated\n", {copy, named}).empty());
+
+    // A user's own name with the same prefix is not an automatic backup.
+    const nlohmann::json custom = {{"name", "before-edit-mine"}, {"content", saved}};
+    CHECK(active_nfqws_strategy_for_testing(active, {copy, custom, named}) ==
+          "before-edit-mine");
+    const std::string edited = "ISP_INTERFACE=\"eth4\"\nNFQUEUE_NUM=300\n";
+    const nlohmann::json changed_copy = {{"name", backup}, {"content", edited}};
+    const nlohmann::json other = {{"name", "other"}, {"content", edited}};
+    CHECK(active_nfqws_strategy_for_testing(edited, {changed_copy, other}) == backup);
+}
+
 TEST_CASE("restoring a built-in strategy does not bury it") {
     // The panel calls the action "restore the built-in" when an override
     // exists, and the owner pressed it on the balanced strategy: the
