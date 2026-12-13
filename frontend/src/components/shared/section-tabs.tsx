@@ -22,7 +22,7 @@ export type SectionTab<T extends string> = {
 }
 
 export function SectionTabs<T extends string>({
-  mobileVisibleLimit,
+  inlineOnMobile = false,
   ariaLabel,
   tabs,
   value,
@@ -34,7 +34,8 @@ export function SectionTabs<T extends string>({
   value: T
   onValueChange: (value: T) => void
   className?: string
-  mobileVisibleLimit?: number
+  /** Use one row of visible tabs, letting long labels wrap on narrow screens. */
+  inlineOnMobile?: boolean
 }) {
   const listRef = useRef<HTMLDivElement | null>(null)
   const indicatorRef = useRef<HTMLDivElement | null>(null)
@@ -119,19 +120,21 @@ export function SectionTabs<T extends string>({
 
   return (
     <>
-      <MobileSectionTabs
-        mobileVisibleLimit={mobileVisibleLimit}
-        ariaLabel={ariaLabel}
-        className={className}
-        onValueChange={onValueChange}
-        tabs={tabs}
-        value={value}
-      />
+      {!inlineOnMobile && (
+        <MobileSectionTabs
+          ariaLabel={ariaLabel}
+          className={className}
+          onValueChange={onValueChange}
+          tabs={tabs}
+          value={value}
+        />
+      )}
 
       <div
         aria-label={ariaLabel}
         className={cn(
-          "relative hidden max-w-full min-w-0 flex-nowrap overflow-x-auto sm:flex",
+          "relative max-w-full min-w-0 flex-nowrap overflow-x-auto",
+          inlineOnMobile ? "flex" : "hidden sm:flex",
           className
         )}
         ref={listRef}
@@ -142,6 +145,8 @@ export function SectionTabs<T extends string>({
             aria-selected={value === tab.value}
             className={cn(
               "relative flex h-10 shrink-0 items-center border-b-2 border-border px-3 py-2 text-[14px] leading-[22px] font-normal transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary/25 focus-visible:ring-inset",
+              inlineOnMobile &&
+                "max-sm:min-w-min max-sm:flex-auto max-sm:justify-center max-sm:px-1 max-sm:py-0 max-sm:text-center max-sm:text-[clamp(12px,3.35vw,14px)] max-sm:leading-[16px] max-sm:text-balance max-sm:transition-[color] max-sm:aria-selected:border-primary",
               value === tab.value
                 ? "text-black dark:text-foreground"
                 : "text-[#6e6e6e] hover:text-black dark:text-muted-foreground dark:hover:text-foreground"
@@ -168,9 +173,14 @@ export function SectionTabs<T extends string>({
             ) : null}
           </button>
         ))}
+        {/* With wrapping labels the active button's own border stays aligned
+            even during a tab switch or a change in the available width. */}
         <div
           aria-hidden="true"
-          className="keen-tab-indicator pointer-events-none absolute bottom-0 left-0 z-10 h-0.5 w-0 bg-primary"
+          className={cn(
+            "keen-tab-indicator pointer-events-none absolute bottom-0 left-0 z-10 h-0.5 w-0 bg-primary",
+            inlineOnMobile && "max-sm:hidden"
+          )}
           ref={indicatorRef}
         />
       </div>
@@ -179,7 +189,6 @@ export function SectionTabs<T extends string>({
 }
 
 function MobileSectionTabs<T extends string>({
-  mobileVisibleLimit,
   ariaLabel,
   tabs,
   value,
@@ -191,12 +200,11 @@ function MobileSectionTabs<T extends string>({
   value: T
   onValueChange: (value: T) => void
   className?: string
-  mobileVisibleLimit?: number
 }) {
   const [overflowOpen, setOverflowOpen] = useState(false)
   const { visible, overflow } = useMemo(
-    () => getMobileTabPartition(tabs, value, mobileVisibleLimit),
-    [tabs, value, mobileVisibleLimit]
+    () => getMobileTabPartition(tabs, value),
+    [tabs, value]
   )
   const listRef = useRef<HTMLDivElement | null>(null)
   const indicatorRef = useRef<HTMLDivElement | null>(null)

@@ -979,8 +979,7 @@ export function NfqwsPage() {
               </Alert>
             )}
           <SectionTabs
-            mobileVisibleLimit={nfqwsTabs.length}
-            className="max-sm:[&>button]:flex-auto max-sm:[&>button]:px-0 max-sm:[&>button]:text-[12px] max-[370px]:[&>button:nth-child(3)]:flex-[0_0_58px] max-[370px]:[&>button:nth-child(3)]:py-0 max-[370px]:[&>button:nth-child(3)]:leading-[14px] max-[370px]:[&>button:nth-child(3)]:whitespace-normal"
+            inlineOnMobile
             ariaLabel={t("nfqws.tabs.ariaLabel")}
             onValueChange={setTab}
             tabs={nfqwsTabs}

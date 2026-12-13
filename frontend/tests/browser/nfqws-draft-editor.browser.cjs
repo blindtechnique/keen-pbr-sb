@@ -34,6 +34,58 @@ const status = {
     pools: {},
   },
 }
+async function checkTabStrip(page, label) {
+  const bar = page.getByRole("tablist", { name: "Разделы nfqws2" })
+  const button = bar.getByRole("tab", {
+    name: label,
+    exact: true,
+    selected: true,
+  })
+  const metrics = await button.evaluate(async (tab) => {
+    const strip = tab.parentElement
+    const indicator = strip.querySelector(".keen-tab-indicator")
+    const buttons = Array.from(strip.querySelectorAll('[role="tab"]'))
+    const rect = tab.getBoundingClientRect()
+    const center = (el) => {
+      const r = el.getBoundingClientRect()
+      return r.left + r.width / 2
+    }
+    const mobile = matchMedia("(width < 640px)").matches
+    // Sample the mobile border immediately: an animation or a screenshot
+    // that fast-forwards it must not mask a stale underline.
+    if (!mobile) {
+      await Promise.all(indicator.getAnimations().map((anim) => anim.finished))
+    }
+    const style = getComputedStyle(tab)
+    const line = mobile ? tab : indicator
+    return {
+      width: innerWidth,
+      visible: buttons.filter(
+        (b) =>
+          b.offsetWidth > 0 &&
+          b.scrollWidth <= b.clientWidth &&
+          b.scrollHeight <= b.clientHeight
+      ).length,
+      fits: strip.scrollWidth <= strip.clientWidth,
+      underline: mobile
+        ? indicator.offsetWidth === 0 &&
+          style.borderBottomWidth === "2px" &&
+          style.borderBottomColor ===
+            getComputedStyle(indicator).backgroundColor &&
+          buttons.every(
+            (b) =>
+              b === tab ||
+              getComputedStyle(b).borderBottomColor !== style.borderBottomColor
+          )
+        : Math.abs(indicator.getBoundingClientRect().width - rect.width) <= 1,
+      offset: Math.abs(center(line) - center(tab.querySelector("span"))),
+    }
+  })
+  const detail = label + " " + JSON.stringify(metrics)
+  assert.equal(metrics.visible, 4, detail)
+  assert.ok(metrics.fits && metrics.underline && metrics.offset <= 1, detail)
+}
+
 async function checkProfiles(browser, origin) {
   const root = path.resolve(
     __dirname,
@@ -225,23 +277,50 @@ async function checkProfiles(browser, origin) {
       (await editor.inputValue()).includes("@/opt/etc/nfqws2/blobs/demo.bin")
     )
     await page.getByRole("tab", { name: "Файлы и списки", exact: true }).click()
+    await checkTabStrip(page, "Файлы и списки")
     await page.getByRole("radio", { name: "Списки", exact: true }).waitFor()
     await page
       .getByText("user.list", { exact: true })
       .filter({ visible: true })
       .first()
       .waitFor()
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.screenshot({
+      path: path.join(output, "nfqws-tabs-" + width + ".png"),
+      clip: {
+        x: 0,
+        y: 0,
+        width: Math.min(width, 565),
+        height: width < 640 ? 250 : 196,
+      },
+    })
+    await page.screenshot({
+      path: path.join(output, "nfqws-files-" + width + ".png"),
+    })
+    if (width === 360) {
+      for (const w of [390, 430, 640, 844, 360]) {
+        await page.setViewportSize({ width: w, height: w >= 640 ? 390 : 940 })
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve))
+            )
+        )
+        await checkTabStrip(page, "Файлы и списки")
+        if (w === 390)
+          await page.screenshot({
+            path: path.join(output, "nfqws-files-390.png"),
+          })
+      }
+    }
     await page.getByRole("radio", { name: "Lua-скрипты", exact: true }).click()
     await page
       .getByText("example.lua", { exact: true })
       .filter({ visible: true })
       .first()
       .waitFor()
-    await page.screenshot({
-      path: path.join(output, "nfqws-files-" + width + ".png"),
-      animations: "disabled",
-    })
     await tabs.filter({ hasText: "Настройки" }).click()
+    await checkTabStrip(page, "Настройки")
     const builder = page
       .locator("summary")
       .filter({ hasText: "Конструктор стратегии" })
@@ -252,8 +331,10 @@ async function checkProfiles(browser, origin) {
       animations: "disabled",
     })
     await tabs.filter({ hasText: "Диагностика" }).click()
+    await checkTabStrip(page, "Диагностика")
     await page.getByText("История переключения стратегий").waitFor()
     await tabs.filter({ hasText: "Стратегии" }).click()
+    await checkTabStrip(page, "Стратегии")
     await editor.waitFor()
     assert.ok((await editor.inputValue()).includes("demo.bin"))
     assert.deepEqual(errors, [])
