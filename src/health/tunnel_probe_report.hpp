@@ -33,6 +33,10 @@ struct TunnelProbeReport {
     std::vector<std::string> routed;
     std::vector<std::string> held_back;
     std::uint64_t finished_at_unix_ms{0};
+    std::string registry_status;
+    std::uint64_t registry_updated_at_unix_ms{};
+    std::size_t registry_pending{};
+    std::vector<std::string> registry_unknown;
 };
 
 // Replaces what the last pass left. Safe to call from any thread.

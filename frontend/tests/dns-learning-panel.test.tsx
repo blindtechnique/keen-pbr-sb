@@ -9,6 +9,7 @@ import { getGetHealthServiceQueryKey } from "../src/api/generated/keen-api"
 import { applyStatusEvent } from "../src/api/status-event-cache"
 import { DnsLearningField } from "../src/components/settings/dns-learning-field"
 import { InterceptionPanel } from "../src/components/overview/interception-panel"
+import { DnsCheckWidget } from "../src/components/overview/dns-check-widget"
 import { enTranslation } from "../src/i18n/en"
 import { ruTranslation } from "../src/i18n/ru"
 
@@ -63,10 +64,23 @@ for (const language of ["ru", "en"] as const) {
     const panel = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <Router ssrPath="/">
-          <InterceptionPanel health={health} configIsDraft />
+          <DnsCheckWidget dnsProbeEnabled interception={health} configIsDraft />
         </Router>
       </I18nextProvider>
     )
+    expect(panel.match(/id="learning"/g)).toHaveLength(1)
+    let embedded = false
+    new HTMLRewriter()
+      .on(
+        '[data-slot="card"] [data-slot="card-content"] details#learning:not([open])',
+        {
+          element() {
+            embedded = true
+          },
+        }
+      )
+      .transform(panel)
+    expect(embedded).toBe(true)
     expect(panel).toContain(copy.states.fail_open_unconfirmed)
     expect(panel).toContain(copy.states.active)
     expect(panel).toContain(copy.draftHint)

@@ -330,6 +330,58 @@ TEST_CASE("runtime resolver completion stays bound to attempt pointer and stream
         candidate));
 }
 
+TEST_CASE("only a rule edit reuses a complete DNS generation with the new config") {
+    RuntimeResolverGenerationInput input;
+    input.generation = 41;
+    input.list_max_file_size_bytes = 1024U * 1024U;
+    input.list_cache_snapshot = std::make_shared<ListCacheGenerationSnapshot>();
+    input.config.dns = nlohmann::json::parse(R"({
+        "servers":[{"tag":"primary","address":"192.0.2.53"}],
+        "fallback":["primary"],"system_resolver":{"address":"127.0.0.1"}
+    })").get<DnsConfig>();
+    RouteRule rule;
+    rule.outbound = "wan";
+    rule.dest_addr = "192.0.2.0/24";
+    input.config.route.emplace().rules = std::vector<RouteRule>{rule};
+    auto old = build_runtime_resolver_generation_snapshot(input);
+    old.stream_epoch = 27;
+    ++input.generation;
+    input.list_cache_snapshot = std::make_shared<ListCacheGenerationSnapshot>();
+    CHECK_FALSE(reuse_rule_edit_generation(old, input));
+    input.config.route->rules->front().outbound = "vpn";
+    input.config.route->rules->front().enabled = true;
+    input.config.route->rules->front().list = std::vector<std::string>{};
+    const auto fresh = build_runtime_resolver_generation_snapshot(input);
+    const auto reused = reuse_rule_edit_generation(old, input);
+    REQUIRE(reused);
+    CHECK(reused->expected_hash == fresh.expected_hash);
+    CHECK(reused->generation == 42);
+    CHECK(reused->stream_epoch == 0);
+    CHECK(reused->config.route->rules->front().outbound == "vpn");
+    CHECK(old.config.route->rules->front().outbound == "wan");
+    CHECK(reused->dns_registry == old.dns_registry);
+    CHECK(reused->list_cache_snapshot == input.list_cache_snapshot);
+
+    SUBCASE("different generation") { ++input.generation; }
+    SUBCASE("missing pinned snapshot") { input.list_cache_snapshot.reset(); }
+    SUBCASE("unprepared previous resolver") { old.dns_registry.reset(); }
+    SUBCASE("DNS upstream") { input.config.dns->servers->front().address = "192.0.2.54"; }
+    SUBCASE("Keenetic DNS changed") {
+        old.keenetic_dns.snapshot.emplace().addresses = {"192.0.2.53"};
+        input.keenetic_dns.snapshot.emplace().addresses = {"192.0.2.54"};
+    }
+    SUBCASE("trusted VPN interfaces") { input.trusted_dns_interfaces = {"Wireguard1"}; }
+    SUBCASE("different IPv6 policy") { input.ipv6_policy.targets_enabled = false; }
+    SUBCASE("firewall backend") { input.resolver_type = ResolverType::DNSMASQ_NFTSET; }
+    SUBCASE("set schema") { input.config.daemon.emplace().ipset_maxelem = 16384; }
+    SUBCASE("new rule") { input.config.route->rules->push_back(rule); }
+    SUBCASE("different list binding") {
+        input.config.route->rules->front().list = std::vector<std::string>{"added"};
+    }
+    SUBCASE("disabled rule") { input.config.route->rules->front().enabled = false; }
+    CHECK_FALSE(reuse_rule_edit_generation(old, input));
+}
+
 TEST_CASE("runtime resolver generation is built only from its candidate input") {
     const auto pinned_lists =
         std::make_shared<ListCacheGenerationSnapshot>();

@@ -17,6 +17,7 @@ import {
   confirmedConfigApply,
   summarizeConfigEffects,
 } from "@/lib/config-apply-guidance"
+import { startApplyTiming } from "@/lib/config-apply-timing"
 import { PostApplyDescription } from "@/components/layout/post-apply-feedback"
 import { OperationErrorMessage } from "@/components/shared/operation-error-message"
 import { Button } from "@/components/ui/button"
@@ -134,10 +135,12 @@ export function WarningBanner({
   )
   const handleApplyAndReload = () => {
     if (state.hasDraftConfig) {
+      const finishTiming = startApplyTiming()
       // Capture only the effect category at the click: invalidation may replace
       // the cached candidate before the callback. Never retain the config body.
       const impact = compareConfigEffects(activeEffects.current, visibleEffects)
       applyConfigMutation.mutate(undefined, {
+        onSettled: finishTiming,
         onSuccess: (response) => {
           if (!confirmedConfigApply(response)) return
           const checkRelevant = impact !== "none" && impact !== "unknown"

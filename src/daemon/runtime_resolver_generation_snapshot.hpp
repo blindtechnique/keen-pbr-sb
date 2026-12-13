@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -110,6 +111,14 @@ struct RuntimeResolverGenerationInput {
     std::vector<std::string> trusted_dns_interfaces;
     std::uint64_t generation{0};
 };
+
+// Only for an ordinary edit of the currently published rules. Keep the new
+// config, generation and pinned cache, borrowing only proven identical DNS
+// inputs. A miss means the normal generator and full firewall staging.
+std::optional<ResolverGenerationSnapshot> reuse_rule_edit_generation(
+    const ResolverGenerationSnapshot& committed,
+    const RuntimeResolverGenerationInput& candidate,
+    bool has_staged_draft = true);
 
 // Builds the complete resolver snapshot and its canonical hash solely from
 // the explicit input. A pinned list generation is mandatory; there is no live

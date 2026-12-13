@@ -259,24 +259,31 @@ read_generation() {
 }
 
 ensure_generation_directory() {
+    generation_dir_created=0
     generation_directory_is_safe || return 1
     if [ ! -d "$GENERATION_DIR" ]; then
         mkdir -p "$GENERATION_DIR" || return 1
+        generation_dir_created=1
         generation_directory_is_safe || return 1
         chmod 0700 "$GENERATION_DIR" || return 1
     fi
 }
 
 sync_generation() {
-    command -v sync >/dev/null 2>&1 || return 1
-    # BusyBox and coreutils both support a full sync. Newer variants support
-    # sync -f, which avoids flushing unrelated storage on every rare config
-    # mutation. Falling back to full sync keeps the rescue helper portable.
-    if sync -f "$GENERATION_FILE" >/dev/null 2>&1 &&
-       sync -f "$GENERATION_DIR" >/dev/null 2>&1; then
-        return 0
+    # BusyBox fsync processes operands in order. Persist the renamed file,
+    # then its directory. A real I/O error must reach reserve as exit 74,
+    # not be hidden by a subsequent successful global sync.
+    if [ "$generation_dir_created" = 0 ] && [ -f "$GENERATION_FILE" ] &&
+       command -v fsync >/dev/null 2>&1; then
+        fsync "$GENERATION_FILE" "$GENERATION_DIR" >/dev/null 2>&1
+        return $?
     fi
-    sync >/dev/null 2>&1
+
+    # Bootstrap may also have created parent directories. One syncfs covers
+    # those and both sides of the same-directory rename. Keep the rescue
+    # fallback for older implementations without -f.
+    command -v sync >/dev/null 2>&1 || return 1
+    sync -f "$GENERATION_DIR" >/dev/null 2>&1 || sync >/dev/null 2>&1
 }
 
 valid_pid() {

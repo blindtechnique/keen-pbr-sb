@@ -2588,6 +2588,10 @@ namespace api {
         std::optional<std::vector<std::string>> held_back;
         std::optional<int64_t> probed;
         std::optional<std::string> refusal;
+        std::optional<int64_t> registry_pending;
+        std::optional<std::string> registry_status;
+        std::optional<std::vector<std::string>> registry_unknown;
+        std::optional<int64_t> registry_updated_at_unix_ms;
         std::optional<int64_t> remaining;
         std::optional<std::vector<std::string>> routed;
         std::optional<std::string> summary;
@@ -8848,6 +8852,10 @@ namespace api {
         x.held_back = get_stack_optional<std::vector<std::string>>(j, "held_back");
         x.probed = get_stack_optional<int64_t>(j, "probed");
         x.refusal = get_stack_optional<std::string>(j, "refusal");
+        x.registry_pending = get_stack_optional<int64_t>(j, "registry_pending");
+        x.registry_status = get_stack_optional<std::string>(j, "registry_status");
+        x.registry_unknown = get_stack_optional<std::vector<std::string>>(j, "registry_unknown");
+        x.registry_updated_at_unix_ms = get_stack_optional<int64_t>(j, "registry_updated_at_unix_ms");
         x.remaining = get_stack_optional<int64_t>(j, "remaining");
         x.routed = get_stack_optional<std::vector<std::string>>(j, "routed");
         x.summary = get_stack_optional<std::string>(j, "summary");
@@ -8860,6 +8868,10 @@ namespace api {
         j["held_back"] = x.held_back;
         j["probed"] = x.probed;
         j["refusal"] = x.refusal;
+        j["registry_pending"] = x.registry_pending;
+        j["registry_status"] = x.registry_status;
+        j["registry_unknown"] = x.registry_unknown;
+        j["registry_updated_at_unix_ms"] = x.registry_updated_at_unix_ms;
         j["remaining"] = x.remaining;
         j["routed"] = x.routed;
         j["summary"] = x.summary;

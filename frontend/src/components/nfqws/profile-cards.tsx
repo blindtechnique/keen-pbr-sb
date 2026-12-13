@@ -1,14 +1,7 @@
-import { PlayIcon, RotateCcwIcon } from "lucide-react"
-import { useMemo } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
-
-import { KeeneticStatus } from "@/components/shared/keenetic-status"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  parseNfqwsStrategy,
-  type NfqwsProfileTier,
-} from "@/pages/nfqws-strategy-model"
+import type { NfqwsProfileTier } from "@/pages/nfqws-strategy-model"
 
 export interface NfqwsProfileEntry {
   readonly name: string
@@ -25,115 +18,102 @@ export interface NfqwsProfileEntry {
 
 export function NfqwsProfileCards({
   profiles,
+  activeName,
   onApply,
   onOpen,
   onRestore,
 }: {
   readonly profiles: readonly NfqwsProfileEntry[]
+  readonly activeName?: string
   readonly onApply: (name: string) => void
   readonly onOpen: (name: string) => void
   readonly onRestore: (name: string) => void
 }) {
-  if (profiles.length === 0) return null
-
-  return (
-    <ul className="grid gap-6 lg:grid-cols-3 lg:gap-8">
-      {profiles.map((profile) => (
-        <ProfileCard
-          key={profile.name}
-          onApply={() => onApply(profile.name)}
-          onOpen={() => onOpen(profile.name)}
-          onRestore={() => onRestore(profile.name)}
-          profile={profile}
-        />
-      ))}
-    </ul>
-  )
-}
-
-function ProfileCard({
-  profile,
-  onApply,
-  onOpen,
-  onRestore,
-}: {
-  readonly profile: NfqwsProfileEntry
-  readonly onApply: () => void
-  readonly onOpen: () => void
-  readonly onRestore: () => void
-}) {
   const { t } = useTranslation()
-  const summary = useMemo(
-    () => parseNfqwsStrategy(profile.content),
-    [profile.content]
-  )
-  const hasDomainPools = summary.pools.some((pool) => pool.domains.length > 0)
+  const [picked, setPicked] = useState("")
+  const selected = profiles.find((p) => p.name === picked)
+  if (!profiles.length) return null
 
   return (
-    <li className="flex min-w-0 flex-col gap-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="text-base font-semibold">
-          {t(`nfqws.profiles.tier.${profile.tier}`)}
-        </span>
-        {profile.tier === "balanced" ? (
-          <Badge size="xs" variant="secondary">
-            {t("nfqws.profiles.recommended")}
-          </Badge>
-        ) : null}
-        {profile.modified ? (
-          <Badge size="xs" variant="warning">
-            {t("nfqws.profiles.modified")}
-          </Badge>
-        ) : null}
-        {profile.active ? (
-          <KeeneticStatus className="ml-auto" tone="success">
-            {t("nfqws.strategyState.active")}
-          </KeeneticStatus>
-        ) : null}
+    <section className="space-y-3 border-t pt-4">
+      <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        {t("nfqws.workspace.primary")}
+      </h3>
+      <ul className="grid grid-cols-3 gap-1 sm:gap-6">
+        {profiles.map((p) => (
+          <li key={p.name} className="min-w-0">
+            <button
+              type="button"
+              aria-pressed={p === selected}
+              className="flex min-h-11 w-full cursor-pointer flex-col items-start gap-2 rounded-sm py-2 text-left outline-offset-2 max-sm:items-center max-sm:aria-pressed:bg-primary/10"
+              onClick={() => setPicked(p === selected ? "" : p.name)}
+            >
+              <span className="flex items-center gap-1.5 text-sm font-medium text-primary sm:text-lg">
+                <span
+                  aria-hidden
+                  className={
+                    "hidden size-3.5 rounded-full border sm:block " +
+                    (p === selected
+                      ? "border-primary bg-primary ring-2 ring-background ring-inset"
+                      : "border-muted-foreground")
+                  }
+                />
+                {t(`nfqws.profiles.tier.${p.tier}`)}
+              </span>
+              <span className="hidden text-sm text-muted-foreground sm:block">
+                {t(`nfqws.workspace.short.${p.tier}`)}
+              </span>
+              {p.active && (
+                <span className="text-xs text-green-700 dark:text-green-400">
+                  {t("nfqws.profiles.applied")}
+                </span>
+              )}
+              {p.modified && (
+                <span className="text-xs text-warning-foreground">
+                  {t("nfqws.profiles.modified")}
+                </span>
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div aria-live="polite">
+        {!selected ? (
+          <p className="text-sm text-muted-foreground">
+            {t("nfqws.workspace.hint")}
+          </p>
+        ) : (
+          <div className="space-y-2 rounded-[4px] bg-primary/5 p-3 text-sm [overflow-wrap:anywhere]">
+            <strong>
+              {!selected.active && activeName ? activeName + " → " : ""}
+              {selected.name}
+            </strong>
+            <p>
+              {selected.modified
+                ? t("nfqws.profiles.modifiedHint")
+                : t(`nfqws.profiles.description.${selected.tier}`)}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {!selected.active && (
+                <Button onClick={() => onApply(selected.name)}>
+                  {t("nfqws.workspace.compare")}
+                </Button>
+              )}
+              <Button variant="link" onClick={() => onOpen(selected.name)}>
+                {t("nfqws.profiles.details")}
+              </Button>
+              {selected.modified && (
+                <Button variant="link" onClick={() => onRestore(selected.name)}>
+                  {t("nfqws.restoreBuiltin")}
+                </Button>
+              )}
+              <Button variant="ghost" onClick={() => setPicked("")}>
+                {t("nfqws.workspace.reset")}
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
-
-      <span className="font-mono text-xs text-muted-foreground">
-        {profile.name}
-      </span>
-      <p className="text-sm text-muted-foreground">
-        {t(`nfqws.profiles.description.${profile.tier}`)}
-      </p>
-
-      {summary.parseable ? (
-        <p className="text-xs text-muted-foreground">
-          {t("nfqws.profiles.poolSummary", { count: summary.pools.length })}
-          {hasDomainPools
-            ? ` · ${t("nfqws.profiles.domainPools")}`
-            : ` · ${t("nfqws.profiles.sharedPools")}`}
-        </p>
-      ) : null}
-
-      {/* Расхождение с поставкой — не повод прятать ступень, но и не мелочь:
-          сводка выше посчитана по файлу на роутере, а не по профилю из
-          пакета. Поэтому сказано прямо и рядом дана кнопка вернуть. */}
-      {profile.modified ? (
-        <p className="text-xs text-warning-foreground">
-          {t("nfqws.profiles.modifiedHint")}
-        </p>
-      ) : null}
-
-      <div className="mt-auto flex flex-wrap gap-2 pt-1">
-        <Button disabled={profile.active} onClick={onApply} size="sm">
-          <PlayIcon />
-          {profile.active
-            ? t("nfqws.profiles.applied")
-            : t("nfqws.applyStrategy")}
-        </Button>
-        <Button onClick={onOpen} size="sm" variant="outline">
-          {t("nfqws.profiles.details")}
-        </Button>
-        {profile.modified ? (
-          <Button onClick={onRestore} size="sm" variant="outline">
-            <RotateCcwIcon />
-            {t("nfqws.restoreBuiltin")}
-          </Button>
-        ) : null}
-      </div>
-    </li>
+    </section>
   )
 }

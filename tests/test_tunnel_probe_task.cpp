@@ -1,7 +1,11 @@
 #include "../src/health/tunnel_probe_task.hpp"
+#include "../src/daemon/tunnel_probe_route.hpp"
 
 #include <doctest/doctest.h>
 
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 #include <thread>
@@ -165,6 +169,295 @@ Config enabled_config() {
 }
 
 }  // namespace
+
+struct RegistryFixture final : HttpTransport {
+    std::uint64_t now = 1797110670000ULL;
+    std::string modified = "Sat, 12 Dec 2026 19:45:43 GMT";
+    std::string data = "example.org\nfound.example\nzulu.example\n";
+    int requests{};
+    long code{200};
+    bool bad_length{};
+    std::filesystem::path dir;
+    RegistryFixture() {
+        std::string name = (std::filesystem::temp_directory_path() / "kpbr-reg-XXXXXX").string();
+        if (!::mkdtemp(name.data())) throw std::runtime_error("mkdtemp");
+        dir = name;
+    }
+    ~RegistryFixture() override {
+        std::error_code ec;
+        std::filesystem::remove(dir / "probe-registry-v1.idx", ec);
+        std::filesystem::remove(dir, ec);
+    }
+    auto registry() {
+        return std::make_shared<ProbeRegistry>(dir, [this]() { return now; }, 3);
+    }
+    HttpTransportResponse perform(const HttpTransportRequest& r) override {
+        ++requests;
+        CHECK(r.url == "https://antifilter.download/list/domains.lst");
+        CHECK(r.https_only);
+        CHECK_FALSE(r.follow_redirects);
+        CHECK(r.headers.size() <= 1);
+        for (const auto& h : r.headers) CHECK(h.find("If-Modified-Since: ") == 0);
+        HttpTransportResponse out;
+        out.status_code = code;
+        out.headers["last-modified"] = modified;
+        out.headers["content-length"] = std::to_string(data.size() + bad_length);
+        if (code == 200) {
+            for (std::size_t offset = 0; offset < data.size(); offset += 7) {
+                r.body_sink(data.data() + offset, std::min<std::size_t>(7, data.size() - offset));
+            }
+        }
+        return out;
+    }
+};
+
+TEST_CASE("local registry: exact match, boundaries, restart, no query per host") {
+    RegistryFixture feed;
+    for (int i = 0; i < 200; ++i) feed.data += "zz" + std::to_string(1000 + i) + ".example\n";
+    const auto index = feed.registry();
+    index->maintain(feed);
+    REQUIRE(index->status().state == "current");
+    CHECK(index->lookup("EXAMPLE.ORG.") == true);
+    CHECK(index->lookup("a.example.org") == false);
+    CHECK(index->lookup("xexample.org") == false);
+    CHECK(index->lookup("example.org.invalid") == false);
+    CHECK_FALSE(index->lookup("192.0.2.1").has_value());
+    const auto restored = feed.registry();
+    restored->maintain(feed);
+    for (int i = 0; i < 200; ++i) {
+        const auto host = "zz" + std::to_string(1000 + i) + ".example";
+        CHECK(restored->lookup(host) == true);
+        CHECK(restored->lookup(host + "s") == false);
+    }
+    CHECK(feed.requests == 1);
+}
+
+TEST_CASE("registry refresh never promotes an incomplete, older or malformed feed") {
+    RegistryFixture feed;
+    auto index = feed.registry();
+    index->maintain(feed);
+    const auto before = index->status().source_ms;
+    feed.now += 86400000;
+    SUBCASE("short stream") { feed.bad_length = true; }
+    SUBCASE("no final newline") { feed.data.pop_back(); }
+    SUBCASE("inverted order") { feed.data += "apple.example\n"; }
+    SUBCASE("too few records") { feed.data = "a.example\nb.example\n"; }
+    SUBCASE("bad content") { feed.data += "<html>error</html>\n"; }
+    SUBCASE("redirect") { feed.code = 302; }
+    SUBCASE("older") { feed.modified = "Fri, 11 Dec 2026 19:45:43 GMT"; }
+    SUBCASE("future") { feed.modified = "Sat, 19 Dec 2026 19:45:43 GMT"; }
+    index->maintain(feed);
+    CHECK(index->status().state == "cached");
+    CHECK(index->status().source_ms == before);
+    CHECK(index->lookup("found.example") == true);
+    feed.now += 7 * 86400000ULL;
+    feed.code = 304;
+    index->maintain(feed);
+    CHECK(index->status().state == "stale");
+    CHECK_FALSE(index->lookup("found.example").has_value());
+    CHECK(feed.requests == 3);
+}
+
+TEST_CASE("local registry: corrupt cache and failed refresh are not negative evidence") {
+    RegistryFixture feed;
+    auto index = feed.registry();
+    index->maintain(feed);
+    REQUIRE(index->lookup("example.org") == true);
+    index.reset();
+    std::ofstream(feed.dir / "probe-registry-v1.idx", std::ios::app) << "extra.example\n";
+    auto next = feed.registry();
+    feed.code = 503;
+    next->maintain(feed);
+    CHECK(next->status().state == "unavailable");
+    CHECK_FALSE(next->lookup("extra.example").has_value());
+    CHECK_FALSE(next->lookup("example.org").has_value());
+    next->maintain(feed);
+    CHECK(feed.requests == 2);
+    feed.now += 3600001;
+    feed.code = 200;
+    next->maintain(feed);
+    CHECK(next->lookup("example.org") == true);
+    CHECK(next->lookup("extra.example") == false);
+}
+
+TEST_CASE("local registry: production adapter, deferred retry and negative answers") {
+    RegistryFixture feed;
+    auto registry = feed.registry();
+    auto config = enabled_config();
+    World w;
+    w.with_nfqws_config();
+    w.files[kLogFile] = log_for("found.example") + log_for("other.example");
+    for (const auto& host : {"found.example", "other.example"}) {
+        w.verdicts[host] = DifferentialVerdict::blocked_here;
+    }
+    auto io = w.io(true);
+    io.use_local_registry(registry);
+    TunnelProbeTask task(std::move(io));
+    const auto pass = task.run(config);
+    CHECK(pass.registry.state == "unavailable");
+    CHECK(pass.registry_unknown.size() == 2);
+    CHECK(pass.registry_pending == 2);
+    CHECK(w.written.empty());
+    w.files[kLogFile] += log_for("found.example");
+    CHECK(task.run(config).probed == 0);
+    CHECK(w.requests.size() == 2);
+    SUBCASE("expired candidate") {
+        w.now += 86400001;
+        registry->maintain(feed);
+        CHECK(task.run(config).registry_pending == 0);
+        CHECK(w.written.empty());
+        return;
+    }
+    SUBCASE("user excluded it while offline") {
+        w.files[tunnel_probe_exclude_file(kListFile)] = "found.example\n";
+        registry->maintain(feed);
+        CHECK(task.run(config).registry_pending == 0);
+        CHECK(w.written.empty());
+        return;
+    }
+    SUBCASE("network repaired itself") {
+        w.verdicts["found.example"] = DifferentialVerdict::works_without_help;
+        registry->maintain(feed);
+        task.run(config);
+        task.run(config);
+        CHECK(w.written.empty());
+        return;
+    }
+    registry->maintain(feed);
+    auto first = task.run(config);
+    auto second = task.run(config);
+    CHECK(first.probed == 1);
+    CHECK(second.probed == 1);
+    CHECK(second.registry_pending == 0);
+    CHECK(first.registry_unknown.empty());
+    CHECK(second.registry_unknown.empty());
+    CHECK(first.unconfirmed.size() + second.unconfirmed.size() == 1);
+    CHECK(w.written[kListFile] == "found.example\n");
+    CHECK(w.list_changed_calls == 1);
+    CHECK(task.run(config).probed == 0);
+    CHECK(feed.requests == 1);
+}
+
+TEST_CASE("registry disabled: route by differential evidence, no pending queue") {
+    auto config = enabled_config();
+    config.tunnel_probe->require_registry_confirmation = false;
+    RegistryFixture feed;
+    World w;
+    w.with_nfqws_config();
+    w.files[kLogFile] = log_for("found.example");
+    w.verdicts["found.example"] = DifferentialVerdict::blocked_here;
+    auto io = w.io(true);
+    io.use_local_registry(feed.registry());
+    TunnelProbeTask task(std::move(io));
+    const auto pass = task.run(config);
+    CHECK(pass.registry.state == "disabled");
+    CHECK(pass.registry_pending == 0);
+    CHECK(w.list_changed_calls == 1);
+    CHECK(feed.requests == 0);
+}
+
+TEST_CASE("probe follows applied list rule, never the stale provisioning outbound") {
+    auto config = enabled_config();
+    Outbound group;
+    group.type = OutboundType::URLTEST;
+    group.tag = "awg_bound";
+    config.outbounds->push_back(group);
+    for (const auto* tag : {"primary", "reserve"}) {
+        Outbound member;
+        member.type = OutboundType::INTERFACE;
+        member.tag = tag;
+        member.interface = "dev_" + member.tag;
+        config.outbounds->push_back(member);
+    }
+    RouteRule rule;
+    rule.list = std::vector<std::string>{"found_blocked"};
+    rule.outbound = group.tag;
+    config.route.emplace().rules = std::vector<RouteRule>{rule};
+
+    RuntimeStateSnapshot runtime;
+    runtime.runtime_state = RuntimeState::running;
+    RuleState state{};
+    state.rule_index = 0;
+    state.list_names = *rule.list;
+    state.outbound_tag = group.tag;
+    state.action_type = RuleActionType::Mark;
+    state.fwmark = 11;
+    auto& fw = runtime.firewall_state;
+    fw.set_rules({state});
+    fw.set_urltest_selection(group.tag, "primary");
+    fw.set_outbound_marks({{"primary", 11}, {"reserve", 12}});
+    auto resolve = [&] { return resolve_applied_tunnel_probe_setup(config, runtime); };
+    REQUIRE(resolve().setup);
+    CHECK(resolve().setup->interface == "dev_primary");
+    CHECK(config.tunnel_probe->outbound.value() == "tr_9786265a");
+
+    SUBCASE("selected device changes in flight") {
+        World world;
+        world.with_nfqws_config();
+        world.files[kLogFile] = log_for("blocked.example");
+        world.verdicts["blocked.example"] = DifferentialVerdict::blocked_here;
+        world.registry["blocked.example"] = true;
+        auto io = world.io();
+        io.current_setup = [&] { return resolve().setup; };
+        world.during_probe = [&](const std::string&) {
+            fw.set_urltest_selection(group.tag, "reserve");
+            state.fwmark = 12;
+            fw.set_rules({state});
+        };
+        TunnelProbeTask task(std::move(io));
+        const auto result = task.run(config, resolve());
+        REQUIRE(world.requests.size() == 1);
+        CHECK(world.requests[0].tunnel.interface == "dev_primary");
+        CHECK(result.target_changed);
+        CHECK(world.written.empty());
+        CHECK(world.list_changed_calls == 0);
+        CHECK(resolve().setup->interface == "dev_reserve");
+    }
+    SUBCASE("a real fallback takes priority over a group winner") {
+        state.effective_outbound_tag = "reserve";
+        state.fwmark = 12;
+        fw.set_rules({state});
+        REQUIRE(resolve().setup);
+        CHECK(resolve().setup->interface == "dev_reserve");
+    }
+    SUBCASE("no applied winner or stale mark") {
+        fw.set_urltest_selections({});
+        CHECK_FALSE(resolve().setup);
+        fw.set_urltest_selection(group.tag, "reserve");
+        CHECK_FALSE(resolve().setup);
+    }
+    SUBCASE("disabled or missing rule") {
+        config.route->rules->front().enabled = false;
+        CHECK(resolve().refusal == TunnelProbeRefusal::no_active_list_route);
+        config.route.reset();
+        CHECK_FALSE(resolve().setup);
+    }
+    SUBCASE("conflicting routes or families") {
+        state.fwmark_ipv6 = 12;
+        fw.set_rules({state});
+        CHECK(resolve().refusal == TunnelProbeRefusal::ambiguous_list_route);
+        state.fwmark_ipv6.reset();
+        rule.outbound = "reserve";
+        config.route->rules->push_back(rule);
+        auto other = state;
+        other.rule_index = 1;
+        other.outbound_tag = "reserve";
+        other.fwmark = 12;
+        fw.set_rules({state, other});
+        CHECK(resolve().refusal == TunnelProbeRefusal::ambiguous_list_route);
+    }
+    SUBCASE("disabled runtime, blocked or not yet committed") {
+        runtime.runtime_state = RuntimeState::applying;
+        CHECK_FALSE(resolve().setup);
+        runtime.runtime_state = RuntimeState::running;
+        runtime.routing_runtime_active = false;
+        CHECK_FALSE(resolve().setup);
+        runtime.routing_runtime_active = true;
+        state.action_type = RuleActionType::Drop;
+        fw.set_rules({state});
+        CHECK_FALSE(resolve().setup);
+    }
+}
 
 TEST_CASE("pass: switched off does nothing at all") {
     World world;
@@ -529,6 +822,33 @@ TEST_CASE("review pass: a one-probe budget alternates due reviews and queued can
     CHECK(world.probed[1].find("candidate-") == 0U);
     CHECK(world.probed[3].find("candidate-") == 0U);
     CHECK(world.probed[1] != world.probed[3]);
+}
+
+TEST_CASE("review pass: restored registry retries share a single slot with due reviews") {
+    RegistryFixture feed;
+    auto registry = feed.registry();
+    World w;
+    w.with_nfqws_config();
+    w.files[kLogFile] = log_for("found.example");
+    w.verdicts["found.example"] = DifferentialVerdict::blocked_here;
+    auto config = enabled_config();
+    config.tunnel_probe->max_probes_per_pass = 1;
+    auto io = w.io(true);
+    io.use_local_registry(registry);
+    TunnelProbeTask task(std::move(io));
+    REQUIRE(task.run(config).registry_pending == 1);
+    w.files[kListFile] = "one.example\ntwo.example\nthree.example\nfour.example\n";
+    // An unavailable snapshot must not steal an existing review's slot.
+    CHECK(task.run(config).reviewed == 1);
+    registry->maintain(feed);
+    CHECK(task.run(config).reviewed == 1);
+    const auto retry = task.run(config);
+    CHECK(retry.reviewed == 0);
+    CHECK(retry.probed == 1);
+    CHECK(retry.registry_pending == 0);
+    REQUIRE(retry.appended.size() == 1);
+    CHECK(retry.appended.front() == "found.example");
+    CHECK(w.list_changed_calls == 1);
 }
 
 TEST_CASE("review pass: neither failed path observations nor suggestions alter routing") {

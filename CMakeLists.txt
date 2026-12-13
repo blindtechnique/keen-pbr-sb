@@ -541,6 +541,7 @@ set(SOURCES
   src/health/nfqws_scan_source.cpp
   src/health/tunnel_probe_automation.cpp
   src/health/tunnel_probe_task.cpp
+  src/health/probe_registry.cpp
   src/health/entry_review.cpp
   src/health/tunnel_probe_review.cpp
   src/health/tunnel_probe_report.cpp

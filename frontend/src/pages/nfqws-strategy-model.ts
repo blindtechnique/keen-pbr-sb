@@ -616,22 +616,47 @@ export interface NfqwsProfileCandidate {
   readonly content: string
 }
 
-// The 1.5.2 generator replaced the old first-line role marker with a
-// rollback note. Use exact package IDs, never a substring such as "max"
-// (also present in ver8/ver9) or the contents of a user-created copy.
-const MODERN_PROFILES = new Map<string, NfqwsProfileTier>([
-  ["1.5.2 01 safe", "safe"],
-  ["1.5.2 02 balanced", "balanced"],
-  ["1.5.2 03 max", "max"],
+// The bundle is independent of the installed engine. Only exact, built-in
+// identifiers own a role. A user copy, ver8 max or a comment in its text cannot.
+const PROFILE_IDS = new Map<string, NfqwsProfileTier>([
+  ["01 safe", "safe"],
+  ["02 balanced", "balanced"],
+  ["03 max", "max"],
 ])
+
+export function nfqwsBundle(name: string) {
+  const match = /^(\d+\.\d+\.\d+) (.+)$/.exec(name)
+  return match && { edition: match[1]!, id: match[2]! }
+}
 
 export function canonicalNfqwsProfileTier(
   strategy: NfqwsProfileCandidate
 ): NfqwsProfileTier | undefined {
   if (!strategy.builtin) return undefined
-  if (strategy.name?.startsWith("1.5.2 "))
-    return MODERN_PROFILES.get(strategy.name)
-  return parseNfqwsProfileMarker(strategy.content)?.tier
+  const bundle = nfqwsBundle(strategy.name ?? "")
+  if (bundle) return PROFILE_IDS.get(bundle.id)
+  return (
+    PROFILE_IDS.get(strategy.name ?? "") ??
+    parseNfqwsProfileMarker(strategy.content)?.tier
+  )
+}
+
+// Pick a complete edition before a partial upgrade. Decide before filtering
+// drafts so editing Safe never substitutes the old Safe as an Apply target.
+function primaryEdition(strategies: readonly NfqwsProfileCandidate[]) {
+  const editions = new Map<string, Set<NfqwsProfileTier>>()
+  for (const item of strategies) {
+    const tier = canonicalNfqwsProfileTier(item)
+    const bundle = nfqwsBundle(item.name ?? "")
+    if (!tier || !bundle) continue
+    const roles = editions.get(bundle.edition) ?? new Set<NfqwsProfileTier>()
+    roles.add(tier)
+    editions.set(bundle.edition, roles)
+  }
+  return [...editions].sort(
+    ([a, x], [b, y]) =>
+      y.size - x.size || b.localeCompare(a, "en", { numeric: true })
+  )[0]?.[0]
 }
 
 /**
@@ -721,11 +746,7 @@ export function groupNfqwsStrategies(
   drafts: Readonly<Record<string, string>>,
   activeName: string
 ) {
-  // Prefer one generation for the entire top row. Editing a new profile
-  // must not silently redirect its Apply button to its rollback counterpart.
-  const modern = strategies.some(
-    (s) => s.builtin && MODERN_PROFILES.has(s.name)
-  )
+  const edition = primaryEdition(strategies)
   const profiles = []
   const customNames: string[] = []
   const modernNames: string[] = []
@@ -740,10 +761,10 @@ export function groupNfqwsStrategies(
       customNames.push(name)
       continue
     }
-    const current = name.startsWith("1.5.2 ")
+    const bundle = nfqwsBundle(name)
     const tier = canonicalNfqwsProfileTier(item)
     const modified = !nfqwsProfileMatchesPackage(item)
-    if (tier && current === modern) {
+    if (tier && bundle?.edition === edition) {
       profiles.push({
         name,
         tier,
@@ -753,10 +774,10 @@ export function groupNfqwsStrategies(
       })
     } else if (
       modified ||
-      (!current && !tier && parseNfqwsProfileMarker(content))
+      (!bundle && !tier && parseNfqwsProfileMarker(content))
     ) {
       customNames.push(name)
-    } else if (current) {
+    } else if (bundle && (!edition || bundle.edition === edition)) {
       modernNames.push(name)
     } else {
       legacyNames.push(name)

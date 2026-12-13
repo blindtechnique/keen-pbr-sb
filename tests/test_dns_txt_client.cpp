@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "../src/dns/dns_txt_client.hpp"
+#include "../src/daemon/resolver_health.hpp"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -84,10 +85,10 @@ std::vector<uint8_t> build_txt_response(uint16_t id,
     return packet;
 }
 
-class SingleResponseDnsServer {
+class LocalTxtServer {
 public:
-    explicit SingleResponseDnsServer(std::vector<std::string> txt_answers)
-        : txt_answers_(std::move(txt_answers)) {
+    explicit LocalTxtServer(std::vector<std::string> txt_answers,
+                            std::optional<std::string> state = std::nullopt) {
         socket_fd_ = socket(AF_INET, SOCK_DGRAM, 0);
         if (socket_fd_ < 0) {
             throw std::runtime_error("socket() failed");
@@ -109,17 +110,22 @@ public:
         }
         port_ = ntohs(addr.sin_port);
 
-        server_thread_ = std::thread([this]() { serve_once(); });
+        const timeval timeout{1, 0};
+        if (setsockopt(socket_fd_, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0) {
+            close(socket_fd_);
+            throw std::runtime_error("SO_RCVTIMEO failed");
+        }
+        server_thread_ = std::thread([this, answers = std::move(txt_answers), state] {
+            serve_once("config-hash.keen.pbr", answers);
+            if (state) serve_once("resolver-state.keen.pbr", {*state});
+        });
     }
 
-    ~SingleResponseDnsServer() {
-        if (socket_fd_ >= 0) {
-            close(socket_fd_);
-            socket_fd_ = -1;
-        }
+    ~LocalTxtServer() {
         if (server_thread_.joinable()) {
             server_thread_.join();
         }
+        close(socket_fd_);
     }
 
     std::string address() const {
@@ -127,7 +133,7 @@ public:
     }
 
 private:
-    void serve_once() {
+    void serve_once(const std::string& question, const std::vector<std::string>& answers) {
         std::array<uint8_t, 512> buffer {};
         sockaddr_in client_addr {};
         socklen_t client_len = sizeof(client_addr);
@@ -142,7 +148,7 @@ private:
         }
 
         const uint16_t id = static_cast<uint16_t>((buffer[0] << 8) | buffer[1]);
-        auto response = build_txt_response(id, "config-hash.keen.pbr", txt_answers_);
+        auto response = build_txt_response(id, question, answers);
         (void)sendto(socket_fd_,
                      response.data(),
                      response.size(),
@@ -153,7 +159,6 @@ private:
 
     int socket_fd_{-1};
     uint16_t port_{0};
-    std::vector<std::string> txt_answers_;
     std::thread server_thread_;
 };
 
@@ -457,8 +462,31 @@ TEST_CASE("parse_resolver_state_txt distinguishes active and fallback modes") {
     CHECK(unknown.reason.empty());
 }
 
+TEST_CASE("live DNS reuse requires both loopback TXT records, not just the hash") {
+    const std::string hash = "0123456789abcdef0123456789abcdef";
+    const std::string current = "1700000000|" + hash;
+    SUBCASE("both records match") {
+        LocalTxtServer server({current}, "1700000000|active|runtime_active");
+        CHECK(probe_local_resolver_for_reuse(server.address(), hash));
+    }
+    SUBCASE("fallback with a matching hash") {
+        LocalTxtServer server({current}, "1700000000|fallback|not_ready");
+        CHECK_FALSE(probe_local_resolver_for_reuse(server.address(), hash));
+    }
+    SUBCASE("old hash") {
+        LocalTxtServer server({"1700000000|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"});
+        CHECK_FALSE(probe_local_resolver_for_reuse(server.address(), hash));
+    }
+    SUBCASE("no state reply") {
+        LocalTxtServer server({current});
+        CHECK_FALSE(probe_local_resolver_for_reuse(server.address(), hash));
+    }
+    CHECK_FALSE(probe_local_resolver_for_reuse("not-an-address", hash));
+    CHECK_FALSE(probe_local_resolver_for_reuse("[::1]:53", hash));
+}
+
 TEST_CASE("query_resolver_config_hash_txt selects TXT answer with latest timestamp") {
-    SingleResponseDnsServer server({
+    LocalTxtServer server({
         "1744060800|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "1744060802|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     });
@@ -476,7 +504,7 @@ TEST_CASE("query_resolver_config_hash_txt selects TXT answer with latest timesta
 }
 
 TEST_CASE("query_resolver_config_hash_txt reports missing TXT as no usable TXT") {
-    SingleResponseDnsServer server({});
+    LocalTxtServer server({});
 
     const auto result = query_resolver_config_hash_txt(
         server.address(),
@@ -488,7 +516,7 @@ TEST_CASE("query_resolver_config_hash_txt reports missing TXT as no usable TXT")
 }
 
 TEST_CASE("query_resolver_config_hash_txt reports invalid payload") {
-    SingleResponseDnsServer server({"not-a-md5"});
+    LocalTxtServer server({"not-a-md5"});
 
     const auto result = query_resolver_config_hash_txt(
         server.address(),

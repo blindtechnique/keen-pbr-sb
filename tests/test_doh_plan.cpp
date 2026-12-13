@@ -320,9 +320,15 @@ TEST_CASE("DNS proxy is ready before publication and restores previous config on
     DnsProxyRuntime runtime;
     auto query = [&] { return dns_query("127.0.0.1", port, "host.example", kDnsTypeA, kDnsClassIN, 300ms); };
     CHECK(runtime.apply(groups, settings, [&] { CHECK(query().status == DnsQueryStatus::Ok); return 0; }) == 0);
+    REQUIRE(runtime.matches(groups, settings));
+    auto changed_marks = settings;
+    changed_marks.detour_marks["vpn"] = 0x00070000U;
+    CHECK_FALSE(runtime.matches(groups, changed_marks));
     auto replacement = groups;
     replacement[0].upstreams[0].port = unused_udp_port();
+    CHECK_FALSE(runtime.matches(replacement, settings));
     CHECK(runtime.apply(replacement, settings, [] { return 7; }) == 7);
+    CHECK(runtime.matches(groups, settings));
     CHECK(query().status == DnsQueryStatus::Ok);
     auto occupied = groups;
     occupied[0].port = upstream.port();

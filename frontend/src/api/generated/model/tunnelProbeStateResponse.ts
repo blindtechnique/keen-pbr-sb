@@ -37,6 +37,20 @@ export interface TunnelProbeStateResponse {
   /** Hosts a tunnel would fix that the registry check did not confirm. The probe proves the connection failed here and worked through the tunnel; it cannot tell deliberate blocking from a host that refuses this network for its own reasons. These are the ones worth a person deciding about.
    */
   held_back?: string[];
+  /** Local domain index at the time of this pass (disabled, unavailable, updating, current, cached or stale). */
+  registry_status?: string;
+  /**
+     * Source modification time of the last validated index.
+     * @minimum 0
+     */
+  registry_updated_at_unix_ms?: number;
+  /**
+     * Number of candidates waiting for a usable local index and a fresh probe.
+     * @minimum 0
+     */
+  registry_pending?: number;
+  /** Subset of held_back with no usable answer, not negative results. */
+  registry_unknown?: string[];
   /**
      * When that pass finished, in milliseconds since the epoch.
      * @minimum 0

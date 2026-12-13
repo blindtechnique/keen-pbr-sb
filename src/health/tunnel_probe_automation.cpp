@@ -25,11 +25,18 @@ const char* describe_tunnel_probe_refusal(TunnelProbeRefusal refusal) noexcept {
             return "the named list is not in the configuration";
         case TunnelProbeRefusal::list_has_no_file:
             return "the named list has no file for this automation to append to";
+        case TunnelProbeRefusal::no_active_list_route:
+            return "the probe list has no enabled routing rule";
+        case TunnelProbeRefusal::route_unavailable:
+            return "the probe list has no confirmed active tunnel";
+        case TunnelProbeRefusal::ambiguous_list_route:
+            return "the probe list uses different paths; one probe cannot confirm all of them";
     }
     return "unknown refusal";
 }
 
-TunnelProbeSetupResult resolve_tunnel_probe_setup(const Config& config) {
+TunnelProbeSetupResult resolve_tunnel_probe_setup(
+    const Config& config, const std::optional<std::string>& applied_outbound) {
     TunnelProbeSetupResult result;
 
     const auto configured = config.tunnel_probe;
@@ -38,7 +45,8 @@ TunnelProbeSetupResult resolve_tunnel_probe_setup(const Config& config) {
         return result;
     }
 
-    const auto outbound_tag = configured->outbound.value_or(std::string{});
+    const auto outbound_tag = applied_outbound
+        ? *applied_outbound : configured->outbound.value_or(std::string{});
     if (outbound_tag.empty()) {
         result.refusal = TunnelProbeRefusal::no_outbound_named;
         return result;
@@ -49,7 +57,8 @@ TunnelProbeSetupResult resolve_tunnel_probe_setup(const Config& config) {
         return result;
     }
 
-    const auto& outbounds = config.outbounds.value_or(std::vector<Outbound>{});
+    static const std::vector<Outbound> empty_outbounds;
+    const auto& outbounds = config.outbounds ? *config.outbounds : empty_outbounds;
     const auto outbound_it = std::find_if(
         outbounds.begin(), outbounds.end(),
         [&outbound_tag](const Outbound& outbound) {
@@ -59,13 +68,14 @@ TunnelProbeSetupResult resolve_tunnel_probe_setup(const Config& config) {
         result.refusal = TunnelProbeRefusal::outbound_not_configured;
         return result;
     }
-    if (!outbound_it->interface.has_value() || outbound_it->interface->empty()) {
+    if ((applied_outbound && outbound_it->type != OutboundType::INTERFACE) ||
+        !outbound_it->interface.has_value() || outbound_it->interface->empty()) {
         result.refusal = TunnelProbeRefusal::outbound_has_no_interface;
         return result;
     }
 
-    const auto& lists =
-        config.lists.value_or(std::map<std::string, ListConfig>{});
+    static const std::map<std::string, ListConfig> empty_lists;
+    const auto& lists = config.lists ? *config.lists : empty_lists;
     const auto list_it = lists.find(list_name);
     if (list_it == lists.end()) {
         result.refusal = TunnelProbeRefusal::list_not_configured;

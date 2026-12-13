@@ -7,17 +7,31 @@
 
 namespace keen_pbr3 {
 
+void TunnelProbeTask::Io::use_local_registry(std::shared_ptr<ProbeRegistry> registry) {
+    registry_lookup = [registry](const std::string& host) { return registry->lookup(host); };
+    registry_status = [registry]() { return registry->status(); };
+}
+
 TunnelProbeTask::TunnelProbeTask(Io io) : io_(std::move(io)) {}
 
 TunnelProbeTask::PassOutcome TunnelProbeTask::run(const Config& config) {
-    PassOutcome outcome;
+    return run(config, resolve_tunnel_probe_setup(config));
+}
 
-    const auto setup_result = resolve_tunnel_probe_setup(config);
+TunnelProbeTask::PassOutcome TunnelProbeTask::run(
+    const Config& config, const TunnelProbeSetupResult& setup_result) {
+    PassOutcome outcome;
     if (!setup_result.setup.has_value()) {
+        scan_.reset();
+        scan_key_.clear();
         outcome.refusal = setup_result.refusal;
         return outcome;
     }
     const auto& setup = *setup_result.setup;
+    if (setup.require_registry_confirmation) {
+        outcome.registry = io_.registry_status ? io_.registry_status()
+            : ProbeRegistry::Status{"unavailable", 0};
+    }
 
     const auto read_limited = [this](const std::string& path) {
         if (io_.read_limited_file) {
@@ -126,6 +140,12 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(const Config& config) {
                                                           scan_config);
             if (setup.require_registry_confirmation && io_.registry_lookup) {
                 scan_->set_registry_lookup(io_.registry_lookup);
+                if (io_.registry_status && io_.clock_unix_ms) {
+                    scan_->enable_registry_retry(io_.clock_unix_ms, [status = io_.registry_status]() {
+                        const auto state = status().state;
+                        return state == "current" || state == "cached";
+                    });
+                }
             }
         }
     }
@@ -185,7 +205,7 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(const Config& config) {
 
     std::size_t candidate_budget = setup.max_probes_per_pass;
     bool review_this_pass = !due_reviews.empty();
-    if (review_this_pass && candidate_budget == 1U && scan_ && scan_->queued() > 0U) {
+    if (review_this_pass && candidate_budget == 1U && scan_ && scan_->has_runnable_candidate()) {
         review_this_pass = single_probe_review_turn_;
         single_probe_review_turn_ = !single_probe_review_turn_;
     }
@@ -221,7 +241,12 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(const Config& config) {
         request.tunnel = DifferentialPath{0U, setup.interface};
         ++outcome.probed;
         outcome.ran = true;
-        return io_.run_probe(request);
+        const auto answer = io_.run_probe(request);
+        if (!target_is_current()) {
+            outcome.target_changed = true;
+            return DifferentialProbeReport{};
+        }
+        return answer;
     };
 
     if (review_this_pass) {
@@ -262,8 +287,11 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(const Config& config) {
             [&](const std::string& host) { return probe(host, false); }, candidate_budget);
         outcome.ran = outcome.ran || !outcome.log_empty;
         outcome.remaining = report.remaining;
+        outcome.registry_pending = scan_->pending_registry();
+        if (setup.require_registry_confirmation && io_.registry_status)
+            outcome.registry = io_.registry_status();
     }
-    if (report.proposals.empty()) return outcome;
+    if (outcome.target_changed || report.proposals.empty()) return outcome;
 
     {
         std::lock_guard<std::mutex> guard(tunnel_probe_list_io_mutex());
@@ -282,10 +310,16 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(const Config& config) {
         auto plan = plan_host_append(*current_list, *current_excluded,
                                      report.proposals, setup.require_registry_confirmation);
         outcome.unconfirmed = std::move(plan.unconfirmed);
+        for (const auto& entry : report.proposals) {
+            if (!entry.registry_blocked.has_value() &&
+                std::find(outcome.unconfirmed.begin(), outcome.unconfirmed.end(), entry.host)
+                    != outcome.unconfirmed.end()) outcome.registry_unknown.push_back(entry.host);
+        }
         outcome.already_present = std::move(plan.already_present);
         if (plan.to_append.empty()) return outcome;
         const auto rendered = render_appended_list(*current_list, plan.to_append);
-        if (!io_.write_file || !io_.write_file(setup.list_file, rendered)) {
+        if (rendered.size() > kListReadBudget || !io_.write_file ||
+            !io_.write_file(setup.list_file, rendered)) {
             outcome.write_failed = true;
             return outcome;
         }
@@ -360,6 +394,11 @@ std::string TunnelProbeTask::describe(const PassOutcome& outcome) {
     }
     if (!outcome.already_present.empty()) {
         out << "; " << outcome.already_present.size() << " already listed";
+    }
+    if (outcome.registry.state != "disabled") {
+        out << "; local registry: " << outcome.registry.state
+            << ", no answer: " << outcome.registry_unknown.size()
+            << ", waiting: " << outcome.registry_pending;
     }
     return out.str();
 }

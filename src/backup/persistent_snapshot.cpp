@@ -112,6 +112,7 @@ private:
 
 struct CapturedRegularFile {
     bool existed{false};
+    bool synced{false};
     std::string content;
     struct stat metadata {};
 };
@@ -215,7 +216,8 @@ CapturedRegularFile capture_regular_file(
     std::size_t max_content_bytes,
     PersistentSnapshotErrorKind missing_kind,
     const char* missing_message,
-    const FileCaptureHooks* hooks = nullptr) {
+    const FileCaptureHooks* hooks = nullptr,
+    const std::string* sync_if_equal = nullptr) {
     const auto normalized = path.lexically_normal();
     const auto filename = normalized.filename();
     if (normalized.empty() || filename.empty() ||
@@ -330,6 +332,18 @@ CapturedRegularFile capture_regular_file(
                 "snapshot source file is too large");
         }
         result.content.append(buffer, chunk);
+    }
+
+    // Keep the durability boundary even when we can avoid writing a new
+    // inode. A hard-linked file still needs replacement to detach the alias.
+    // The usual descriptor and path identity checks below cover the flush.
+    if (sync_if_equal && result.metadata.st_nlink == 1 &&
+        result.content == *sync_if_equal) {
+        if (::fsync(source.get()) != 0 || ::fsync(directory.get()) != 0) {
+            fail(PersistentSnapshotErrorKind::io_failure,
+                 "cannot sync unchanged configuration");
+        }
+        result.synced = true;
     }
 
     struct stat after {};
@@ -1222,6 +1236,13 @@ FileSnapshot capture_file(
     snapshot.owner = captured.metadata.st_uid;
     snapshot.group = captured.metadata.st_gid;
     return snapshot;
+}
+
+bool sync_matching_config(const fs::path& path, const std::string& expected) {
+    return capture_regular_file(
+        path, std::nullopt, kMaxSnapshotBytes,
+        PersistentSnapshotErrorKind::io_failure,
+        "cannot recheck unchanged configuration", nullptr, &expected).synced;
 }
 
 FileMutationPlan snapshot_replacements(

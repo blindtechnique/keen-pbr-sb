@@ -20,6 +20,7 @@
 #include "../keenetic/internal_vpn_runtime_generation.hpp"
 #include "../keenetic/ndms_catalog_cache.hpp"
 #include "../keenetic/ndms_vpn_server_service_cache.hpp"
+#include "../log/apply_timings.hpp"
 #include "../log/logger.hpp"
 #include "../routing/urltest_manager.hpp"
 #include "../routing/urltest_selection_seed.hpp"
@@ -1177,6 +1178,7 @@ void Daemon::apply_firewall(
     FirewallApplyMode effective_mode = mode;
     if (effective_mode == FirewallApplyMode::RulesOnly &&
         (applied_list_fingerprints_.empty() ||
+         (list_cache_snapshot && !list_cache_snapshot->local_files_current()) ||
          requested_fingerprints != applied_list_fingerprints_)) {
         Logger::instance().verbose(
             "Firewall refresh streams lists: cache generation differs from "
@@ -1234,6 +1236,11 @@ void Daemon::apply_firewall(
     StagedRuntimeFirewall staged;
     try {
         staged = stage_with(effective_mode);
+        if (effective_mode == FirewallApplyMode::RulesOnly &&
+            list_cache_snapshot && !list_cache_snapshot->local_files_current()) {
+            effective_mode = FirewallApplyMode::PreserveSets;
+            staged = stage_with(effective_mode);
+        }
     } catch (const FirewallRulesOnlyError& error) {
         if (effective_mode != FirewallApplyMode::RulesOnly) throw;
         // An NDMS netfilter rebuild leaving the dispatchers in need of
@@ -3691,6 +3698,7 @@ PreparedRuntimeInputs Daemon::prepare_runtime_inputs(const Config& config,
                                                      RemoteListPreparationMode list_mode,
                                                      HttpCancellationToken cancellation) {
     TraceSpan span("prepare-runtime-inputs");
+    ApplyTimer inputs(ApplyStage::inputs);
     if (cancellation && cancellation->load(std::memory_order_acquire)) {
         throw RemoteListRefreshCancelled{};
     }
@@ -3714,7 +3722,9 @@ PreparedRuntimeInputs Daemon::prepare_runtime_inputs(const Config& config,
         resolve_internal_vpn_services_for_runtime(
             config, !preparing_on_control_loop);
 
+    inputs.finish();
     if (list_mode != RemoteListPreparationMode::None) {
+        ApplyTimer cache(ApplyStage::list_cache);
         RemoteListRefreshControl control;
         control.cancellation = std::move(cancellation);
         control.cache_commit = make_guarded_cache_commit_callback();

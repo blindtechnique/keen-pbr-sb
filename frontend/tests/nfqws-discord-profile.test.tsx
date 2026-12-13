@@ -93,16 +93,18 @@ describe("Discord experiment inside Max", () => {
         </I18nextProvider>
       )
       expect(html.match(/<li /g)).toHaveLength(3)
-      expect(html.match(/<button /g)).toHaveLength(6)
-      expect(html).toContain(
+      expect(html.match(/<button /g)).toHaveLength(3)
+      expect(html.match(/aria-pressed="false"/g)).toHaveLength(3)
+      const max = i18n.t("nfqws.profiles.description.max")
+      expect(max).toContain(
         language === "ru" ? "Экспериментальный" : "Experimental"
       )
-      expect(html).toContain(
+      expect(max).toContain(
         language === "ru"
           ? "работа звонков не гарантируется"
           : "calls are not guaranteed to work"
       )
-      expect(html).toContain(
+      expect(max).toContain(
         language === "ru" ? "прежнюю стратегию" : "previous strategy"
       )
       expect(applied).toBe(0)

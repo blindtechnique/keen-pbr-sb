@@ -19,6 +19,12 @@ public:
             [this](std::size_t index) { return ports_.reserve(index); });
     }
 
+    bool matches(const std::vector<DnsBalancerGroup>& groups,
+                 const DnsBalancerSettings& settings) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return groups == groups_ && settings == settings_;
+    }
+
     template<class Hook>
     int apply(const std::vector<DnsBalancerGroup>& groups,
               const DnsBalancerSettings& settings, Hook&& hook) {

@@ -22,6 +22,7 @@ export type SectionTab<T extends string> = {
 }
 
 export function SectionTabs<T extends string>({
+  mobileVisibleLimit,
   ariaLabel,
   tabs,
   value,
@@ -33,6 +34,7 @@ export function SectionTabs<T extends string>({
   value: T
   onValueChange: (value: T) => void
   className?: string
+  mobileVisibleLimit?: number
 }) {
   const listRef = useRef<HTMLDivElement | null>(null)
   const indicatorRef = useRef<HTMLDivElement | null>(null)
@@ -118,6 +120,7 @@ export function SectionTabs<T extends string>({
   return (
     <>
       <MobileSectionTabs
+        mobileVisibleLimit={mobileVisibleLimit}
         ariaLabel={ariaLabel}
         className={className}
         onValueChange={onValueChange}
@@ -176,6 +179,7 @@ export function SectionTabs<T extends string>({
 }
 
 function MobileSectionTabs<T extends string>({
+  mobileVisibleLimit,
   ariaLabel,
   tabs,
   value,
@@ -187,11 +191,12 @@ function MobileSectionTabs<T extends string>({
   value: T
   onValueChange: (value: T) => void
   className?: string
+  mobileVisibleLimit?: number
 }) {
   const [overflowOpen, setOverflowOpen] = useState(false)
   const { visible, overflow } = useMemo(
-    () => getMobileTabPartition(tabs, value),
-    [tabs, value]
+    () => getMobileTabPartition(tabs, value, mobileVisibleLimit),
+    [tabs, value, mobileVisibleLimit]
   )
   const listRef = useRef<HTMLDivElement | null>(null)
   const indicatorRef = useRef<HTMLDivElement | null>(null)

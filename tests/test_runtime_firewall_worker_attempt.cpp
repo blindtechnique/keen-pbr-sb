@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "../src/daemon/runtime_firewall_worker_attempt.hpp"
+#include "../src/log/apply_timings.hpp"
 #include "../src/daemon/runtime_firewall_operation_owner.hpp"
 #include "../src/daemon/runtime_config_terminal_policy.hpp"
 #include "../src/lists/list_entry_visitor.hpp"
@@ -306,7 +307,10 @@ TEST_CASE("route preparation admits firewall backend only after applied acknowle
     int backend_calls = 0;
     const std::string route_detail(512U, 'r');
 
+    auto timings = ApplyTimings::create();
+    REQUIRE(timings);
     auto result_future = std::async(std::launch::async, [&]() {
+        const ApplyTimingScope scope(timings);
         return
             execute_runtime_firewall_worker_attempt_durable_with_route_preparation(
                 input,
@@ -353,6 +357,8 @@ TEST_CASE("route preparation admits firewall backend only after applied acknowle
 
     const auto result = result_future.get();
     REQUIRE(result);
+    CHECK(timings->server_timing().find("routes;dur=") == 0);
+    CHECK_FALSE(ApplyTimingScope::current());
     CHECK(backend_calls == 1);
     CHECK(result->transaction_executed);
     CHECK(result->route_preparation.required);

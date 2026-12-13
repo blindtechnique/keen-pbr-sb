@@ -1,4 +1,5 @@
 #include "runtime_firewall_backend_transaction.hpp"
+#include "../log/apply_timings.hpp"
 
 #include <exception>
 #include <utility>
@@ -43,6 +44,7 @@ execute_runtime_firewall_backend_transaction(
     FirewallApplyMode effective_mode = input.requested_mode;
     if (effective_mode == FirewallApplyMode::RulesOnly &&
         (input.previous_list_fingerprints.empty() ||
+         (input.list_cache_snapshot && !input.list_cache_snapshot->local_files_current()) ||
          input.requested_list_fingerprints !=
              input.previous_list_fingerprints)) {
         // This is ordinary generation drift, not a backend refusal: stream
@@ -52,6 +54,8 @@ execute_runtime_firewall_backend_transaction(
 
     auto phase = RuntimeFirewallBackendTransactionPhase::initial_stage;
     const auto stage_with = [&](FirewallApplyMode mode) {
+        ApplyTimer stage(mode == FirewallApplyMode::RulesOnly
+            ? ApplyStage::firewall_reuse : ApplyStage::firewall_stage);
         PreviousRuntimeFirewall previous;
         if (mode == FirewallApplyMode::RulesOnly) {
             previous.rule_states = &input.previous_rules;
@@ -101,6 +105,13 @@ execute_runtime_firewall_backend_transaction(
         StagedRuntimeFirewall staged;
         try {
             staged = stage_with(effective_mode);
+            if (effective_mode == FirewallApplyMode::RulesOnly &&
+                input.list_cache_snapshot && !input.list_cache_snapshot->local_files_current()) {
+                // A concurrent probe append is a normal list refresh, not
+                // a backend fault. Re-stage before the first commit.
+                effective_mode = FirewallApplyMode::PreserveSets;
+                staged = stage_with(effective_mode);
+            }
         } catch (const FirewallRulesOnlyError& error) {
             if (effective_mode != FirewallApplyMode::RulesOnly) {
                 throw;

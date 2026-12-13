@@ -52,6 +52,9 @@ public:
         std::vector<RestoreJournalEffect> effects);
 
     RestoreJournalEntry files_committed();
+    // For a single rule's outbound change only. Startup must roll back
+    // either prepared or core_applied until the ordinary durable commit.
+    void confirm_single_rule_write();
     RestoreJournalEntry transports_ready();
     RestoreJournalEntry core_applied();
     RestoreJournalEntry nfqws_ready();

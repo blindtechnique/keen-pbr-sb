@@ -802,6 +802,20 @@ const CacheGenerationHandle* ListCacheGenerationSnapshot::find(
     return &*entry->second;
 }
 
+bool ListCacheGenerationSnapshot::local_files_current() const {
+    if (!files_complete_) return false;
+    for (const auto& entry : files_) {
+        if (!entry.second.unchanged()) return false;
+    }
+    return true;
+}
+
+bool ListCacheGenerationSnapshot::covers_file(
+    const std::string& name, const std::string& path) const {
+    const auto it = files_.find(name);
+    return it != files_.end() && it->second.path == path;
+}
+
 std::map<std::string, std::string>
 ListCacheGenerationSnapshot::fingerprints() const {
     std::map<std::string, std::string> result;
@@ -825,6 +839,11 @@ ListCacheGenerationSnapshot::fingerprints() const {
         fingerprint.update(handle->source_format());
         fingerprint.update(":" + std::to_string(handle->source_decoder_revision().value_or(0)));
         result.emplace(name, fingerprint.hex_digest());
+    }
+    for (const auto& [name, file] : files_) {
+        // Do not replace the URL identity for lists with multiple sources.
+        auto& tag = result.at(name);
+        tag += ":local:" + file.digest + ":" + file.path;
     }
     return result;
 }
@@ -1316,7 +1335,8 @@ std::filesystem::path CacheManager::cache_path(const std::string& name) const {
 
 std::shared_ptr<const ListCacheGenerationSnapshot>
 CacheManager::capture_generation(
-    const std::vector<std::string>& names) const {
+    const std::vector<std::string>& names,
+    const std::map<std::string, ListConfig>* lists) const {
     auto snapshot = std::make_shared<ListCacheGenerationSnapshot>();
     struct Reservation {
         std::string name;
@@ -1398,6 +1418,29 @@ CacheManager::capture_generation(
                 reservation.body.path);
         }
         throw;
+    }
+    // Do not perform file I/O while holding the cache publication lock.
+    // Bound the *total* work per snapshot. Ineligibility affects only reuse,
+    // never normal list streaming or operator configuration.
+    if (lists) {
+        std::size_t remaining = 512U * 1024U;
+        for (const auto& entry : snapshot->entries_) {
+            const auto it = lists->find(entry.first);
+            if (it == lists->end() || !it->second.file) continue;
+            if (it->second.source_format.value_or("text") != "text" ||
+                snapshot->files_.size() >= 32) {
+                snapshot->files_complete_ = false;
+                break;
+            }
+            auto file = LocalListIdentity::read(*it->second.file,
+                                               std::min(max_file_size_bytes_, remaining));
+            if (!file) {
+                snapshot->files_complete_ = false;
+                break;
+            }
+            remaining -= static_cast<std::size_t>(file->identity.st_size);
+            snapshot->files_.emplace(entry.first, std::move(*file));
+        }
     }
     return snapshot;
 }

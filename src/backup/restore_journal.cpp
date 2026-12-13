@@ -2,6 +2,7 @@
 
 #include "../config/config_writer.hpp"
 #include "../crypto/sha256.hpp"
+#include "../log/apply_timings.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1274,6 +1275,7 @@ RestoreJournalEntry RestoreJournal::begin(
     const std::string& exact_rollback_payload,
     std::vector<RestoreJournalEffect> effects) {
     validate_transaction_id(transaction_id);
+    confirmed_config_file_.reset();
     canonicalize_effects(effects);
     if (exact_rollback_payload.empty()) {
         throw std::runtime_error(
@@ -1357,6 +1359,7 @@ RestoreJournalEntry RestoreJournal::begin(
             "Restore transaction is already committed");
     }
 
+    ApplyTimer payload_timer(ApplyStage::journal_payload);
     if (existing.has_value()) {
         make_existing_payload_durable(
             state_directory_,
@@ -1394,7 +1397,9 @@ RestoreJournalEntry RestoreJournal::begin(
         throw journal_error(
             "rollback payload verification failed before activation");
     }
+    payload_timer.finish();
 
+    ApplyTimer activate_timer(ApplyStage::journal_activate);
     try {
         write_journal_file(
             directory_fd.get(),
@@ -1493,6 +1498,18 @@ std::string RestoreJournal::read_rollback_payload(
     }
 }
 
+void RestoreJournal::confirm_config_file(const std::string& transaction_id) {
+    validate_transaction_id(transaction_id);
+    const auto active = read_active();
+    if (!active || active->transaction_id != transaction_id ||
+        active->phase != RestoreJournalPhase::prepared ||
+        active->effects != std::vector<RestoreJournalEffect>{
+            RestoreJournalEffect::files, RestoreJournalEffect::core}) {
+        throw std::logic_error("Expected a prepared config-only journal");
+    }
+    confirmed_config_file_ = active;
+}
+
 RestoreJournalEntry RestoreJournal::advance_phase(
     const std::string& transaction_id,
     RestoreJournalPhase phase) {
@@ -1510,7 +1527,12 @@ RestoreJournalEntry RestoreJournal::advance_phase(
     if (phase == active->phase) return *active;
 
     std::size_t next_effect_index = 0;
-    const auto completed_effect = effect_for_phase(active->phase);
+    // Reverify the durable marker AND immutable payload above before using
+    // a deferred checkpoint. Never infer it from the operation name or ID.
+    const bool coalesced = phase == RestoreJournalPhase::core_applied &&
+        confirmed_config_file_ && *confirmed_config_file_ == *active;
+    const auto completed_effect = effect_for_phase(coalesced
+        ? RestoreJournalPhase::files_committed : active->phase);
     if (completed_effect.has_value()) {
         const auto current_effect =
             std::find(active->effects.begin(),
@@ -1571,6 +1593,7 @@ RestoreJournalEntry RestoreJournal::advance_phase(
         throw journal_error(
             "active marker verification failed after phase advance");
     }
+    confirmed_config_file_.reset();
     return *verified;
 }
 
@@ -1728,6 +1751,9 @@ void RestoreJournal::remove_active_marker(
     // commit point. Retention is deliberately best-effort after that point:
     // its failure must never recreate active.json or manufacture UNKNOWN.
     try {
+        ApplyTimer cleanup_timer(ApplyStage::journal_cleanup,
+                                 preserve_commit_receipt
+                                     ? ApplyTimingScope::current() : nullptr);
         auto directory_fd =
             open_state_directory(state_directory_, false);
         collect_old_rollback_payloads(

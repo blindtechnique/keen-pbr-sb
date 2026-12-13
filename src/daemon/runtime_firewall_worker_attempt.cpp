@@ -1,4 +1,5 @@
 #include "runtime_firewall_worker_attempt.hpp"
+#include "../log/apply_timings.hpp"
 
 #include <chrono>
 #include <exception>
@@ -613,6 +614,7 @@ execute_runtime_firewall_worker_attempt_with_route_preparation(
     route_preparation.required =
         static_cast<bool>(input.route_mutation_checkpoint);
     if (input.route_mutation_checkpoint) {
+        ApplyTimer routes(ApplyStage::routes);
         auto observation = execute_runtime_route_health_plan(
             input.route_health_request, route_health_services);
         const bool observation_succeeded = observation.succeeded();

@@ -289,6 +289,8 @@ enum class NetfilterRefreshReason : std::uint8_t {
     nat_only = 1U << 1U,
 };
 
+class ApplyTimings;
+
 struct PreparedRuntimeInputs {
     Config config;
     OutboundMarkMap outbound_marks;
@@ -299,6 +301,8 @@ struct PreparedRuntimeInputs {
     InternalVpnRuntimeResolution internal_vpn_resolution;
     InternalVpnServiceRuntimeResolution internal_vpn_service_resolution;
     bool remote_lists_refreshed{false};
+    // Only the foreground save candidate carries request-local measurements.
+    std::shared_ptr<ApplyTimings> apply_timings;
 };
 
 struct PendingMetaUdp443ActivationCleanup {
@@ -1366,6 +1370,8 @@ private:
     // Built on the first pass and kept afterwards, so the queue remembers
     // which hosts it has already answered for.
     std::unique_ptr<TunnelProbeTask> tunnel_probe_task_;
+    std::shared_ptr<ProbeRegistry> tunnel_probe_registry_;
+    std::string tunnel_probe_cache_dir_;
     // Guards against a second pass starting while one is still probing: a
     // pass is minutes of requests, and the timer does not wait for it.
     std::atomic<bool> tunnel_probe_running_{false};
@@ -1419,6 +1425,7 @@ private:
     TracedMutex system_resolver_hook_mutex_;
     DnsProxyRuntime dns_proxy_runtime_;
     ResolverGenerationSnapshot prepare_resolver_generation(const RuntimeResolverGenerationInput& input);
+    bool confirm_live_resolver(const ResolverGenerationSnapshot& generation);
     int invoke_resolver_with_dns_proxy(const ResolverGenerationSnapshot& generation,
                                       const std::vector<std::string>& args);
     // Legacy cache-publication serialization. Resolver/firewall consumers no

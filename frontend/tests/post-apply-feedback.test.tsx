@@ -11,6 +11,7 @@ import { WarningBanner } from "../src/components/layout/warning-banner"
 import type { WarningBannerState } from "../src/components/layout/warning-banner-state"
 import { enTranslation } from "../src/i18n/en"
 import { ruTranslation } from "../src/i18n/ru"
+import { startApplyTiming } from "../src/lib/config-apply-timing"
 
 async function render(node: ReactNode, language: "ru" | "en") {
   const local = createInstance()
@@ -47,6 +48,22 @@ const state: WarningBannerState = {
 }
 
 describe("post-apply feedback", () => {
+  test("apply timing keeps only the last click and does not store data", () => {
+    const name = "keen-pbr:apply"
+    try {
+      startApplyTiming()()
+      const before = performance.now()
+      const finish = startApplyTiming()
+      finish()
+      const entries = performance.getEntriesByName(name, "measure")
+      expect(entries).toHaveLength(1)
+      expect(entries[0].startTime).toBeGreaterThanOrEqual(before)
+      expect(entries[0].duration).toBeGreaterThanOrEqual(0)
+    } finally {
+      performance.clearMeasures(name)
+    }
+  })
+
   test.each(["ru", "en"] as const)(
     "shows only relevant localized next steps in %s",
     async (language) => {
@@ -115,6 +132,7 @@ describe("post-apply feedback", () => {
     ).text()
     expect(banner).toContain("if (!confirmedConfigApply(response)) return")
     expect(banner.match(/applyConfigMutation\.mutate\(/g)).toHaveLength(1)
+    expect(banner).toContain("onSettled: finishTiming")
     expect(banner).not.toContain("localStorage")
     expect(banner).not.toContain("sessionStorage")
   })

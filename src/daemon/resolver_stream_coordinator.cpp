@@ -216,11 +216,19 @@ private:
         }
 
         ResolverStreamResult result;
+        if (context->operation.confirm_unchanged) {
+            try {
+                result.reused = context->operation.confirm_unchanged();
+            } catch (...) {
+                // No proof: perform the regular hook and await its receipt.
+            }
+            if (!begin_worker(context)) return;
+        }
         try {
-            result.hook_exit_code = context->operation.invoke_hook();
+            if (!result.reused) result.hook_exit_code = context->operation.invoke_hook();
             if (result.hook_exit_code != 0) {
                 result.error = "system resolver hook failed";
-            } else if (!wait_for_stream(context)) {
+            } else if (!result.reused && !wait_for_stream(context)) {
                 std::lock_guard<std::mutex> lock(mutex);
                 result.error = stopping
                     ? "resolver stream coordinator stopped"

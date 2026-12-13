@@ -244,6 +244,8 @@ NfqwsBootRecoveryResult run_nfqws_boot_recovery_for_testing(
     const NfqwsBootRecoveryHooks& hooks);
 
 struct NfqwsApplyStrategyTestHooks {
+    std::string active_path;
+    std::string rollback_directory;
     std::function<bool()> installed;
     std::function<std::vector<ConfigValidationIssue>(
         const std::string&, const std::string&)>

@@ -10,21 +10,25 @@ import { useTranslation } from "react-i18next"
 
 import { type DnsCheckStatus, useDnsCheck } from "@/hooks/use-dns-check"
 import type { ClientDnsEnforcement } from "@/api/generated/model/clientDnsEnforcement"
+import type { InterceptionHealth } from "@/api/generated/model/interceptionHealth"
 import { SectionCard } from "@/components/shared/section-card"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 import { DnsCheckModal } from "./dns-check-modal"
 import { DnsPathGuidance } from "./dns-path-guidance"
+import { InterceptionPanel } from "./interception-panel"
 
 export function DnsCheckWidget({
   dnsProbeEnabled,
   dnsEnforcement,
+  interception,
   configIsDraft = false,
   onStatusChange,
 }: {
   dnsProbeEnabled: boolean | undefined
   dnsEnforcement?: ClientDnsEnforcement
+  interception?: InterceptionHealth
   configIsDraft?: boolean
   onStatusChange?: (status: DnsCheckStatus) => void
 }) {
@@ -125,6 +129,7 @@ export function DnsCheckWidget({
             </Button>
           </div>
         </div>
+        <InterceptionPanel health={interception} configIsDraft={configIsDraft} />
       </SectionCard>
 
       <DnsCheckModal

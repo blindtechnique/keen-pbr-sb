@@ -120,6 +120,13 @@ public:
     const std::filesystem::path& state_directory() const noexcept;
 
 private:
+    friend class RestoreTransaction;
+    // Config-only shortcut. Keep the durable prepared marker (recovery
+    // always restores its complete snapshot) until core_applied. Only the
+    // same transaction instance may prove the file step in memory.
+    void confirm_config_file(const std::string& transaction_id);
+    std::optional<RestoreJournalEntry> confirmed_config_file_;
+
     void remove_active_marker(const RestoreJournalEntry& active,
                               bool preserve_commit_receipt);
 

@@ -33,6 +33,13 @@ api::TunnelProbeStateResponse to_response(const TunnelProbeReport& report) {
     // "no pass has run".
     response.routed = report.routed;
     response.held_back = report.held_back;
+    if (!report.registry_status.empty()) {
+        response.registry_status = report.registry_status;
+        response.registry_pending = static_cast<std::int64_t>(report.registry_pending);
+        response.registry_unknown = report.registry_unknown;
+        if (report.registry_updated_at_unix_ms) response.registry_updated_at_unix_ms =
+            static_cast<std::int64_t>(report.registry_updated_at_unix_ms);
+    }
     if (report.finished_at_unix_ms != 0) {
         response.finished_at_unix_ms =
             static_cast<int64_t>(report.finished_at_unix_ms);

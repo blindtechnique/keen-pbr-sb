@@ -10,6 +10,7 @@
 #include "../src/util/ipv6_support.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
@@ -1742,6 +1743,65 @@ TEST_CASE("passive learning STOP detaches hooks before closing its listener") {
         firewall.events.push_back("detach-hooks");
     }
     CHECK(firewall.events == std::vector<std::string>{"pause-learning", "detach-hooks", "abort-learning", "stop-learning"});
+}
+
+TEST_CASE("port-only edit stages the same rule without reloading ten thousand addresses") {
+    FirewallTempDirectory directory;
+    CacheManager cache{(directory.path() / "cache").string()};
+    auto config = selector_list_config(OutboundType::INTERFACE);
+    const auto path = directory.path() / "addresses.txt";
+    constexpr int entries = 10000;
+    {
+        std::ofstream out(path);
+        for (int i = 0; i < entries; ++i) {
+            out << "198.18." << i / 256 << "." << i % 256 << '\n';
+        }
+        out.close();
+        REQUIRE(out.good());
+    }
+    config.lists->at("selected").file = path.string();
+    const OutboundMarkMap marks{{"target", 0x00070000U}};
+    RecordingFirewall original{FirewallBackend::iptables};
+    const auto initial = stage_runtime_firewall(
+        config, marks, {}, cache, original, FirewallApplyMode::PreserveSets);
+    REQUIRE(original.loaded_entries.size() == entries);
+    const PreviousRuntimeFirewall previous{
+        &initial.rule_states, &initial.list_usage, &initial.list_content_state};
+    config.route->rules->front().dest_port = "8443";
+
+    // Measure staging only, not file creation, kernel commit or DNS. Compare
+    // the work and selectors, never elapsed time, for deterministic CI.
+    using Clock = std::chrono::steady_clock;
+    RecordingFirewall full{FirewallBackend::iptables};
+    RecordingFirewall reuse{FirewallBackend::iptables};
+    const auto start = Clock::now();
+    const auto rebuilt = stage_runtime_firewall(
+        config, marks, {}, cache, full, FirewallApplyMode::PreserveSets);
+    const auto split = Clock::now();
+    const auto reused = stage_runtime_firewall(
+        config, marks, {}, cache, reuse, FirewallApplyMode::RulesOnly,
+        nullptr, nullptr, nullptr, true, std::nullopt, nullptr, false, previous);
+    const auto end = Clock::now();
+    const auto preserve_us = std::chrono::duration_cast<std::chrono::microseconds>(split - start).count();
+    const auto rules_only_us = std::chrono::duration_cast<std::chrono::microseconds>(end - split).count();
+    CAPTURE(preserve_us);
+    CAPTURE(rules_only_us);
+    CHECK(full.loaded_entries == original.loaded_entries);
+    CHECK(reuse.loaded_entries.empty());
+    REQUIRE(full.marks.size() == 1);
+    REQUIRE(reuse.marks.size() == 1);
+    CHECK(full.marks.front().first == reuse.marks.front().first);
+    const auto& a = full.marks.front().second;
+    const auto& b = reuse.marks.front().second;
+    CHECK(a.dst_port.to_config_string() == "8443");
+    CHECK(b.dst_port.to_config_string() == "8443");
+    CHECK(a.src_addr == b.src_addr);
+    CHECK(a.dst_set_name == full.static_set_name("selected", AF_INET));
+    CHECK(a.dst_set_name == b.dst_set_name);
+    CHECK(rebuilt.list_content_state.static_destinations ==
+          reused.list_content_state.static_destinations);
+    CHECK(rebuilt.list_content_state.truncated_static_destination_lists ==
+          reused.list_content_state.truncated_static_destination_lists);
 }
 
 TEST_CASE("named empty or missing lists never broaden runtime source and port selectors") {

@@ -4,6 +4,7 @@
 #include "../config/config.hpp"
 #include "../http/http_client.hpp"
 #include "../lists/list_shrink_guard.hpp"
+#include "local_list_identity.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -143,9 +144,13 @@ public:
     // bytes from the same URL, format and decoder: matching bytes from a
     // replacement source may now be usable where the old source was ignored.
     std::map<std::string, std::string> fingerprints() const;
+    bool local_files_current() const;
+    bool covers_file(const std::string& name, const std::string& path) const;
 
 private:
     std::map<std::string, std::optional<CacheGenerationHandle>> entries_;
+    std::map<std::string, LocalListIdentity> files_;
+    bool files_complete_{true};
 
     friend class CacheManager;
 };
@@ -215,7 +220,8 @@ public:
     // snapshot can then cross asynchronous resolver phases without carrying a
     // daemon lock between threads.
     std::shared_ptr<const ListCacheGenerationSnapshot> capture_generation(
-        const std::vector<std::string>& names) const;
+        const std::vector<std::string>& names,
+        const std::map<std::string, ListConfig>* lists = nullptr) const;
 
     // Path to the metadata file: <cache_dir>/<name>.meta.json
     std::filesystem::path meta_path(const std::string& name) const;
