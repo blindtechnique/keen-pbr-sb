@@ -473,6 +473,42 @@ describe("nfqws strategy generations", () => {
       expect(groups.customNames).toEqual([copy.name])
     }
   })
+  test("roles follow the newest complete bundle, not a particular engine version", () => {
+    const edition = (version: string) =>
+      modern.map((item) => ({
+        ...item,
+        name: item.name.replace("1.5.2", version),
+      }))
+    const next = edition("2.0.0")
+    const spoof = { ...old, name: "3.0.0 03 max", builtin: false }
+    const extra = { ...old, name: "2.0.0 ver8 max aggressive" }
+    for (const list of [[...modern, ...next], [...next, ...modern], next]) {
+      const groups = groupNfqwsStrategies(
+        [...list, extra, spoof],
+        {},
+        extra.name
+      )
+      expect(groups.profiles.map((item) => item.name)).toEqual([
+        "2.0.0 01 safe",
+        "2.0.0 02 balanced",
+        "2.0.0 03 max",
+      ])
+      expect(groups.profiles.some((item) => item.active)).toBe(false)
+      expect(groups.customNames).toEqual([spoof.name])
+      expect(groups.modernNames).toEqual([extra.name])
+    }
+    const mixed = groupNfqwsStrategies(
+      [...edition("1.9.9"), ...edition("1.10.0"), next[0]!],
+      {},
+      next[0]!.name
+    )
+    expect(mixed.profiles.map((item) => item.name)).toEqual([
+      "1.10.0 01 safe",
+      "1.10.0 02 balanced",
+      "1.10.0 03 max",
+    ])
+    expect(mixed.legacyNames).toContain(next[0]!.name)
+  })
   test("a saved override stays labelled, a draft never substitutes the old Apply target", () => {
     const edited = {
       ...modern[1]!,

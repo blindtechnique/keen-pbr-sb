@@ -66,6 +66,13 @@ RestoreJournalEntry RestoreTransaction::files_committed() {
     return advance(RestoreJournalPhase::files_committed);
 }
 
+void RestoreTransaction::confirm_single_rule_write() {
+    if (operation_ != RestoreTransactionOperation::config_save) {
+        throw std::logic_error("Only a config save can coalesce a rule write");
+    }
+    journal_.confirm_config_file(require_transaction_id());
+}
+
 RestoreJournalEntry RestoreTransaction::transports_ready() {
     return advance(RestoreJournalPhase::transports_ready);
 }

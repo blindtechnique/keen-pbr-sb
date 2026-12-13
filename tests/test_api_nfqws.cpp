@@ -2200,6 +2200,50 @@ struct StrategyWorld {
 
 } // namespace
 
+TEST_CASE("nfqws apply keeps a rollback before replacing a different edition or a custom strategy") {
+    test_support::EnvironmentVariableGuard auth_file(
+        "KEEN_PBR_AUTH_FILE", test_support::missing_auth_path());
+    StrategyWorld world;
+    NfqwsApiTemporaryFile live;
+    SseBroadcaster broadcaster;
+    auto context = test_support::make_minimal_api_context(
+        broadcaster, "/tmp/keen-pbr-nfqws-api-editions.json");
+    context.request_netfilter_runtime_refresh_fn = [] { return true; };
+    NfqwsApplyStrategyTestHooks hooks;
+    hooks.installed = [] { return true; };
+    hooks.active_path = live.path;
+    hooks.rollback_directory = world.user_root().string();
+    hooks.validate = [](const auto&, const auto&) {
+        return std::vector<ConfigValidationIssue>{};
+    };
+    hooks.provision = [](const auto&) { return NfqwsStrategyAssetSync{}; };
+    std::size_t protected_writes = 0;
+    hooks.write_active = [&](const std::string& next) {
+        for (const auto& entry : std::filesystem::directory_iterator(world.user_root())) {
+            std::ifstream copy(entry.path());
+            const std::string bytes{std::istreambuf_iterator<char>(copy), {}};
+            if (bytes == live.read()) ++protected_writes;
+        }
+        std::ofstream(live.path) << next;
+        return NfqwsFileWriteResult{};
+    };
+    hooks.restart = [](int& status) { status = 0; return std::string{}; };
+    ApiServer server(ApiConfig{});
+    register_nfqws_handler_for_test(server, context, std::move(hooks));
+    httplib::Client client("127.0.0.1", server.start_on_loopback_for_testing());
+    for (const auto* name : {"2.0.0 01 safe", "my profile", "my profile"}) {
+        const auto request = nlohmann::json{{"action", "apply_strategy"}, {"name", name},
+            {"content", std::string("# ") + name + "\nNFQWS_ARGS=\"\"\n"}};
+        const auto response = client.Post("/api/nfqws", request.dump(), "application/json");
+        REQUIRE(response != nullptr);
+        REQUIRE(response->status == 200);
+    }
+    server.stop();
+    CHECK(protected_writes == 2U);
+    CHECK(std::distance(std::filesystem::directory_iterator(world.user_root()),
+                        std::filesystem::directory_iterator{}) == 2);
+}
+
 TEST_CASE("nfqws rollback copies are private, exact, reusable and never overwrite user edits") {
     StrategyWorld world;
     const std::string original = "# local\nNFQWS_ARGS_CUSTOM=\"preserve this\"\n";

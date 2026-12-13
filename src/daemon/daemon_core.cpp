@@ -45,6 +45,7 @@
 #include "../cache/cache_manager.hpp"
 #include "../cmd/test_routing.hpp"
 #include "../dns/dns_query_log_maintenance.hpp"
+#include "../log/apply_timings.hpp"
 #include "../log/file_sink.hpp"
 #include "../log/nfqws_log_maintenance.hpp"
 #include "../util/nfqws_rotator_state.hpp"
@@ -454,6 +455,7 @@ struct DaemonConfigGenerationTransaction final {
     unsigned rollback_retries{0U};
     bool post_terminal_full_refresh{false};
     bool candidate_resolver_may_have_changed{false};
+    bool can_confirm_unchanged_dns{false};
     bool candidate_published{false};
     std::string candidate_failure_detail;
 };
@@ -7314,14 +7316,23 @@ void Daemon::begin_preowned_runtime_firewall_config_generation(
                 current_urltest_selections);
         transaction->rollback_urltest_selections =
             current_urltest_selections;
+        ApplyTimer cache_timer(ApplyStage::list_cache, candidate.apply_timings);
         transaction->candidate_list_cache_snapshot =
             capture_relevant_list_cache_generation(candidate.config);
+        cache_timer.finish();
         if (!bootstrap_from_stopped) {
             transaction->rollback_list_cache_snapshot =
                 committed_resolver_generation->list_cache_snapshot;
         }
 
-        const auto make_private_resolver_generation = [this](
+        const bool has_staged_draft = expected_staged_serialized.has_value();
+        const bool ordinary_rule_save =
+            publication_mode == RuntimeConfigGenerationPublicationMode::staged_save &&
+            !draft_rebase && !bootstrap_from_stopped &&
+            transaction->candidate_firewall_policy.mode == FirewallApplyMode::PreserveSets &&
+            !transaction->candidate_firewall_policy.force_clear_dynamic_sets;
+        const auto make_private_resolver_generation = [this, ordinary_rule_save, has_staged_draft,
+                &transaction, &committed_resolver_generation](
             const PreparedRuntimeInputs& prepared,
             std::shared_ptr<const ListCacheGenerationSnapshot> list_snapshot,
             std::vector<std::string> trusted_interfaces,
@@ -7341,10 +7352,27 @@ void Daemon::begin_preowned_runtime_firewall_config_generation(
             input.trusted_dns_interfaces =
                 std::move(trusted_interfaces);
             input.generation = generation;
+            if (ordinary_rule_save && committed_resolver_generation) {
+                auto reused = reuse_rule_edit_generation(
+                    *committed_resolver_generation, input, has_staged_draft);
+                if (reused) {
+                    transaction->can_confirm_unchanged_dns = true;
+                    if (!applied_list_fingerprints_.empty()) {
+                        // The backend still compares its own committed
+                        // fingerprints and preflights every live set. Never
+                        // change the rollback policy or a destructive apply.
+                        transaction->candidate_firewall_policy.mode =
+                            FirewallApplyMode::RulesOnly;
+                    }
+                    return std::make_shared<const ResolverGenerationSnapshot>(
+                        std::move(*reused));
+                }
+            }
             return std::make_shared<const ResolverGenerationSnapshot>(
                 prepare_resolver_generation(input));
         };
 
+        ApplyTimer dns_plan(ApplyStage::dns_plan, candidate.apply_timings);
         transaction->candidate_resolver_generation =
             make_private_resolver_generation(
                 candidate,
@@ -7354,6 +7382,7 @@ void Daemon::begin_preowned_runtime_firewall_config_generation(
                     candidate.internal_vpn_service_resolution
                         .effective_targets),
                 transaction->candidate_runtime_generation);
+        dns_plan.finish();
         if (!bootstrap_from_stopped) {
             transaction->rollback_resolver_generation =
                 committed_resolver_generation;
@@ -9555,10 +9584,12 @@ void Daemon::dispatch_runtime_firewall_worker_attempt(
         state.preworker_failure_detail =
             "runtime firewall worker queue rejected the exact attempt";
         RuntimeFirewallOperationOwner::WorkerRunner worker_runner{
-            [this](
+            [this, timings = config_generation_target
+                ? config_generation_target->apply_timings : nullptr](
                 const RuntimeFirewallWorkerAttemptInput& input,
                 const RuntimeFirewallDelayedWorker::RunningClaim&)
                 -> RuntimeFirewallWorkerAttemptResultPtr {
+                const ApplyTimingScope timing_scope(timings);
                 SystemRuntimeRouteHealthServices route_health_services{
                     netlink_};
                 // The worker owns this small observation map. Route discovery
@@ -9905,9 +9936,11 @@ void Daemon::dispatch_runtime_firewall_worker_attempt(
                         // Route observation, mutation and the control-only
                         // publication rendezvous have already completed.
                         // Hold this lock only for firewall/conntrack.
+                        ApplyTimer wait(ApplyStage::firewall_lock);
                         KPBR_UNIQUE_LOCK(
                             affinity_mutation_lock,
                             udp_call_affinity_mutation_mutex_);
+                        wait.finish();
                         return execute_runtime_firewall_worker_attempt(
                             input,
                             *firewall_,
@@ -10377,7 +10410,24 @@ bool Daemon::begin_runtime_firewall_lifecycle_resolver(
         operation.attempt_id = attempt_id;
         operation.timeout = std::chrono::seconds{15};
         operation.lifetime = std::move(lifetime);
-        operation.invoke_hook = [this, args, generation]() {
+        const auto* candidate_transaction = lifecycle_config_generation &&
+            runtime_firewall_lifecycle_is_config_candidate(context->lifecycle_kind)
+            ? state.config_generation_transaction.get() : nullptr;
+        const auto timings = candidate_transaction
+            ? candidate_transaction->candidate.apply_timings : nullptr;
+        if (candidate_transaction && candidate_transaction->can_confirm_unchanged_dns &&
+            !lifecycle_start && candidate_transaction->rollback_resolver_generation ==
+                resolver_generation_snapshot_) {
+            operation.confirm_unchanged = [this, generation, timings]() {
+                ApplyTimer check(ApplyStage::dns_check, timings);
+                KPBR_LOCK_GUARD(system_resolver_hook_mutex_);
+                return generation->list_cache_snapshot &&
+                    generation->list_cache_snapshot->local_files_current() &&
+                    confirm_live_resolver(*generation);
+            };
+        }
+        operation.invoke_hook = [this, args, generation, timings]() {
+            ApplyTimer hook(ApplyStage::dns_hook, timings);
             KPBR_LOCK_GUARD(system_resolver_hook_mutex_);
             return invoke_resolver_with_dns_proxy(*generation, args);
         };
@@ -10430,6 +10480,13 @@ bool Daemon::begin_runtime_firewall_lifecycle_resolver(
                 if (!transition.state_changed) return;
                 completed_state.lifecycle_resolver_verified =
                     transition.verified;
+                if (transition.verified && result.reused &&
+                    completed_state.config_generation_transaction) {
+                    // This exact attempt did not touch either resolver. A
+                    // later route/publication failure need not reload DNS.
+                    completed_state.config_generation_transaction
+                        ->candidate_resolver_may_have_changed = false;
+                }
                 if (!transition.failure_detail.empty()) {
                     try {
                         completed_state.lifecycle_failure_detail.assign(
@@ -13038,6 +13095,14 @@ void Daemon::drain_runtime_firewall_terminal(
         if (committed_candidate) {
             const auto& committed =
                 *worker_result->transaction.committed_firewall;
+            if (lifecycle_config_generation &&
+                runtime_firewall_lifecycle_is_config_candidate(context->lifecycle_kind) &&
+                committed.mode != FirewallApplyMode::RulesOnly &&
+                !context->worker_input->transaction.requested_list_fingerprints.empty()) {
+                // A missing set or a changed cache required restaging.
+                // Let dnsmasq repopulate its own sets through a normal reload.
+                state.config_generation_transaction->can_confirm_unchanged_dns = false;
+            }
             publication.rules = committed.rule_states;
             publication.list_content_state =
                 committed.list_content_state;
@@ -13563,7 +13628,7 @@ void Daemon::drain_runtime_firewall_terminal(
         // Route and firewall have converged, but their candidate remains
         // private. The control publication callback is deliberately empty;
         // candidate core/config/resolver cursors are swapped only after the
-        // exact resolver stream below succeeds.
+        // exact resolver stream or live reuse check below succeeds.
         if (!drain->publish_worker_control(
                 []() noexcept { return true; })) {
             return;

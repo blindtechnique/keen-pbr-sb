@@ -10,6 +10,7 @@
 #include "../src/config/config_writer.hpp"
 #include "../src/config/config_migration.hpp"
 #include "../src/daemon/config_store.hpp"
+#include "../src/log/apply_timings.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -1144,6 +1145,143 @@ TEST_CASE(
           event_index(maintenance->events, "lease-release"));
 }
 
+TEST_CASE("apply timings aggregate repeated work and restore nested scopes") {
+    REQUIRE_FALSE(ApplyTimingScope::current());
+    auto timings = ApplyTimings::create();
+    REQUIRE(timings);
+    {
+        const ApplyTimingScope scope(timings);
+        timings->add(ApplyStage::persist, std::chrono::microseconds(1998));
+        {
+            const ApplyTimingScope nested(ApplyTimings::create());
+            ApplyTimer other(ApplyStage::routes);
+        }
+        REQUIRE(ApplyTimingScope::current() == timings);
+        timings->add(ApplyStage::persist, std::chrono::microseconds(3));
+        timings->add(ApplyStage::dns_hook, std::chrono::microseconds(0));
+    }
+    CHECK_FALSE(ApplyTimingScope::current());
+    CHECK(timings->server_timing() == "persist;dur=2.001, dns_hook;dur=0.000");
+}
+
+TEST_CASE("single list save coalesces only the durable files checkpoint") {
+    ConfigApiTempDir directory;
+    const auto path = directory.path / "config.json";
+    auto active = make_recommended_list_config("127.0.0.1:18265", "apple");
+    active.route->rules->front().id = "catalog_apple";
+    auto vpn = active.outbounds->front();
+    vpn.type = OutboundType::INTERFACE;
+    vpn.interface = "nwg0";
+    vpn.table.reset();
+    vpn.tag = "awg_bound";
+    active.outbounds->push_back(vpn);
+    auto next = active;
+    next.route->rules->front().outbound = vpn.tag;
+    auto old_body = serialize_config_for_persistence(active);
+    bool full = false;
+    SUBCASE("only outbound changes") {}
+    SUBCASE("foreign disk changes") { old_body += " "; full = true; }
+    SUBCASE("list contents also changed") {
+        next.lists->at("apple").domains->push_back("two.example");
+        full = true;
+    }
+    const auto body = serialize_config_for_persistence(next);
+    write_text(path, old_body);
+    SseBroadcaster broadcaster;
+    std::size_t begin = 0, finish = 0, applied = 0, markers = 0;
+    auto ctx = make_config_context(
+        path.string(), broadcaster, next, body, begin, finish, applied);
+    ctx.get_active_config_fn = [&] { return active; };
+    install_fake_maintenance(ctx, std::make_shared<FakeMaintenanceState>());
+    ConfigSaveTestOptions options;
+    options.restore_journal_hooks.fault_injector = [&](RestoreJournalFaultStage stage) {
+        if (stage == RestoreJournalFaultStage::active_write) ++markers;
+    };
+    options.fault_injector = [&](ConfigSaveFaultStage stage) {
+        if (stage != ConfigSaveFaultStage::files_committed) return;
+        RestoreJournal journal(config_save_journal_path(directory));
+        const auto entry = journal.read_active();
+        REQUIRE(entry);
+        CHECK(entry->phase == (full ? RestoreJournalPhase::files_committed
+                                    : RestoreJournalPhase::prepared));
+        CHECK(read_text(path) == body);
+    };
+    const auto response = commit_prepared_config_for_test(
+        ctx, "config-save",
+        [&] {
+            PreparedConfigCommit prepared;
+            prepared.config = next;
+            prepared.serialized = body;
+            return prepared;
+        },
+        [](const std::string& file, const std::string& bytes) {
+            write_config_atomically(file, bytes);
+        }, std::move(options));
+    CHECK(nlohmann::json::parse(response).at("applied") == true);
+    CHECK(applied == 1);
+    CHECK(markers == (full ? 3U : 2U));
+    CHECK(read_text(path) == body);
+    CHECK_FALSE(RestoreJournal(config_save_journal_path(directory)).read_active());
+}
+
+TEST_CASE("identical config save avoids replacement only after a fresh check") {
+    ConfigApiTempDir directory;
+    const auto path = directory.path / "config.json";
+    const auto config = make_valid_config("127.0.0.1:18265");
+    const auto body = nlohmann::json(config).dump(1, '\t') + "\n";
+    write_text(path, body);
+    REQUIRE(::chmod(path.c_str(), 0600) == 0);
+    SseBroadcaster broadcaster;
+    std::size_t begin = 0, finish = 0, apply = 0, writes = 0;
+    auto ctx = make_config_context(
+        path.string(), broadcaster, config, body, begin, finish, apply);
+    const auto maintenance = std::make_shared<FakeMaintenanceState>();
+    install_fake_maintenance(ctx, maintenance);
+    ConfigSaveTestOptions options;
+    bool replace = false;
+    SUBCASE("same bytes still run the journal and runtime apply") {}
+    SUBCASE("hard links must be detached") {
+        std::filesystem::create_hard_link(path, directory.path / "alias");
+        replace = true;
+    }
+    SUBCASE("same-size change after snapshot is not reused") {
+        options.fault_injector = [&](ConfigSaveFaultStage stage) {
+            if (stage == ConfigSaveFaultStage::generation_reserved) {
+                write_text(path, body.substr(0, body.size() - 1) + " ");
+            }
+        };
+        replace = true;
+    }
+    const auto timings = ApplyTimings::create();
+    REQUIRE(timings);
+    ApplyTimingScope scope(timings);
+    const auto response = commit_prepared_config_for_test(
+        ctx, "config-save",
+        [&] {
+            PreparedConfigCommit prepared;
+            prepared.config = config;
+            prepared.serialized = body;
+            return prepared;
+        },
+        [&](const std::string& file, const std::string& bytes) {
+            ++writes;
+            write_config_atomically(file, bytes);
+        }, std::move(options));
+    CHECK(nlohmann::json::parse(response).at("applied") == true);
+    CHECK(writes == (replace ? 1U : 0U));
+    CHECK(apply == 1U);
+    CHECK(maintenance->reserve_calls == 1U);
+    CHECK(read_text(path) == body);
+    CHECK(file_mode(path) == 0600);
+    CHECK(std::filesystem::hard_link_count(path) == 1);
+    RestoreJournal journal(config_save_journal_path(directory));
+    CHECK_FALSE(journal.read_active().has_value());
+    const auto header = timings->server_timing();
+    CHECK(header.find("config_recheck;dur=") != std::string::npos);
+    CHECK((header.find("config_write;dur=") != std::string::npos) == replace);
+    CHECK(header.find("journal_commit;dur=") != std::string::npos);
+}
+
 TEST_CASE(
     "successful config save publishes ordered apply lifecycle milestones") {
     constexpr int api_port = 18265;
@@ -1219,6 +1357,16 @@ TEST_CASE(
 
     REQUIRE(response != nullptr);
     CHECK(response->status == 200);
+    const auto timing = response->get_header_value("Server-Timing");
+    CAPTURE(timing);
+    const std::string ms = R"(;dur=[0-9]+\.[0-9]{3})";
+    CHECK(std::regex_match(timing, std::regex(
+        "admission" + ms + ", validation" + ms + ", snapshot" + ms +
+        ", persist" + ms + ", journal_begin" + ms + ", journal_payload" + ms +
+        ", journal_activate" + ms + ", generation" + ms +
+        ", config_write" + ms + ", journal_files" + ms + ", runtime" + ms +
+        ", finalize" + ms + ", journal_core" + ms + ", journal_commit" + ms +
+        ", journal_cleanup" + ms + ", total" + ms)));
     const auto payload = nlohmann::json::parse(response->body);
     CHECK(payload.at("saved") == true);
     CHECK(payload.at("applied") == true);
@@ -1341,6 +1489,9 @@ TEST_CASE(
 
     REQUIRE(response != nullptr);
     CHECK(response->status == 400);
+    const auto timing = response->get_header_value("Server-Timing");
+    CHECK(std::regex_match(timing, std::regex(
+        R"(admission;dur=[0-9]+\.[0-9]{3}, validation;dur=[0-9]+\.[0-9]{3}, total;dur=[0-9]+\.[0-9]{3})")));
     const auto payload = nlohmann::json::parse(response->body);
     CHECK(payload.at("error") == "synthetic invalid candidate");
     CHECK(payload.at("saved") == false);
@@ -1608,6 +1759,12 @@ TEST_CASE(
 
     REQUIRE(response != nullptr);
     CHECK(response->status == 503);
+    const auto timing = response->get_header_value("Server-Timing");
+    CHECK(timing.find("journal_begin;dur=") != std::string::npos);
+    CHECK(timing.find("journal_payload;dur=") == std::string::npos);
+    CHECK(timing.find("generation;dur=") == std::string::npos);
+    CHECK(timing.find("config_write;dur=") == std::string::npos);
+    CHECK(timing.find("journal_commit;dur=") == std::string::npos);
     const auto payload = nlohmann::json::parse(response->body);
     CHECK(payload.at("error") ==
           "Cannot start the durable configuration recovery journal: "
@@ -3864,6 +4021,7 @@ TEST_CASE(
         client.Post("/api/config/discard", "", "application/json");
     REQUIRE(response != nullptr);
     CHECK(response->status == 200);
+    CHECK_FALSE(response->has_header("Server-Timing"));
 
     const auto after = client.Get("/api/config");
     server.stop();

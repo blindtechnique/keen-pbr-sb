@@ -143,7 +143,11 @@ async function run() {
           .locator("summary")
           .filter({ hasText: name })
           .first()
-        await summary.click()
+        const alreadyOpen = await summary.evaluate(
+          (el) => el.parentElement.open
+        )
+        assert.equal(alreadyOpen, name === "Конструктор стратегии")
+        if (!alreadyOpen) await summary.click()
         assert.ok(
           await summary.evaluate((el) => {
             const box = getComputedStyle(el.parentElement)

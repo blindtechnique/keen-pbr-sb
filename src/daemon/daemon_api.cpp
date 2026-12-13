@@ -50,6 +50,7 @@
 #include "../api/routing_firewall_evidence_view.hpp"
 #include "../lists/list_streamer.hpp"
 #include "../lists/list_hints.hpp"
+#include "../log/apply_timings.hpp"
 #include "../log/logger.hpp"
 #include "../util/system_info.hpp"
 #include "../util/time_utils.hpp"
@@ -954,6 +955,7 @@ Daemon::apply_validated_config_via_control_task_with_lease_return(
         *prepared = prepare_runtime_inputs(
             config,
             RemoteListPreparationMode::MissingOrInvalid);
+        prepared->apply_timings = ApplyTimingScope::current();
         *rollback_prepared = prepare_runtime_inputs(
             active_config,
             RemoteListPreparationMode::None);
@@ -1074,6 +1076,7 @@ Daemon::apply_validated_config_via_control_task_with_lease_return(
                 std::move(final_continuation));
         continuation = RuntimeFirewallPreownedTerminalContinuation{
             [this,
+             preapply_started = ApplyTimings::Clock::now(),
              prepared,
              rollback_prepared,
              saved_config,
@@ -1084,6 +1087,10 @@ Daemon::apply_validated_config_via_control_task_with_lease_return(
                 RuntimeFirewallLifecycleTerminal terminal,
                 std::unique_ptr<RuntimeMutationAdmission::Lease> exact) mutable
                 noexcept {
+                if (prepared->apply_timings) {
+                    prepared->apply_timings->add(ApplyStage::preapply,
+                        ApplyTimings::Clock::now() - preapply_started);
+                }
                 const bool exact_lease_returned = exact &&
                     static_cast<bool>(*exact) &&
                     exact->token() == expected_lease_token &&
@@ -2185,7 +2192,12 @@ void Daemon::setup_api() {
             return config_store_.visible_snapshot();
         };
     api_ctx_->get_tunnel_probe_active_config_fn = [this]() {
-        return config_store_.pin_active_snapshot()->config;
+        // The review key must match the interface actually probed. Project
+        // it only onto the host view, never into saved or staged settings.
+        auto view = config_store_.pin_active_snapshot()->config;
+        const auto resolved = runtime_state_store_.tunnel_probe_setup(view);
+        if (resolved.setup) view.tunnel_probe->outbound = resolved.setup->outbound_tag;
+        return view;
     };
     api_ctx_->get_staged_config_cas_snapshot_fn =
         [this]() {

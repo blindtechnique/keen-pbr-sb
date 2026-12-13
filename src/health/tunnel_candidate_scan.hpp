@@ -103,10 +103,11 @@ public:
     // the honest answer when the service could not be reached.
     using RegistryFn = std::function<std::optional<bool>(const std::string&)>;
 
-    // Off by default: the lookup leaves the router and names a host the
-    // operator is interested in, which is not something to start doing on its
-    // own.
+    // The daemon supplies its local snapshot only, never the manual web API.
     void set_registry_lookup(RegistryFn lookup);
+    using Clock = std::function<std::uint64_t()>;
+    void enable_registry_retry(Clock clock, std::function<bool()> ready);
+    std::size_t pending_registry() const noexcept { return pending_.size(); }
 
     TunnelCandidateScan(CoverageIndex coverage, TunnelScanConfig config = {});
 
@@ -129,6 +130,7 @@ public:
     TunnelScanReport run_pass(const ProbeFn& probe, std::size_t pass_budget);
 
     std::size_t queued() const noexcept;
+    bool has_runnable_candidate() const;
 
     // Visible for the caller that renders the queue before anything is probed.
     std::vector<ProbeCandidate> queue() const;
@@ -138,6 +140,16 @@ private:
     TunnelScanConfig config_;
     ProbeCandidateQueue queue_;
     RegistryFn registry_lookup_;
+    struct Pending {
+        ProbeCandidate candidate;
+        std::uint64_t expires;
+        std::uint64_t due;
+        unsigned attempts;
+    };
+    std::vector<Pending> pending_;
+    Clock clock_;
+    std::function<bool()> ready_;
+    bool retry_turn_{true};
 };
 
 }  // namespace keen_pbr3

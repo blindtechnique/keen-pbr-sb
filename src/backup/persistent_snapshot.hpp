@@ -150,6 +150,12 @@ struct FileCaptureHooks {
         const std::filesystem::path&)> after_open;
 };
 
+// For a config-only save whose rollback snapshot already matched the draft.
+// Re-open and verify the current path, then sync the existing file and parent.
+// False means the caller must use the normal atomic replacement.
+bool sync_matching_config(const std::filesystem::path& path,
+                          const std::string& expected);
+
 FileSnapshot capture_file(
     const std::filesystem::path& path,
     const std::optional<std::filesystem::path>& confinement_root,

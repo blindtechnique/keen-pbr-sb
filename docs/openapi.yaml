@@ -7679,6 +7679,23 @@ components:
             tunnel; it cannot tell deliberate blocking from a host that refuses
             this network for its own reasons. These are the ones worth a person
             deciding about.
+        registry_status:
+          type: string
+          description: Local domain index at the time of this pass (disabled, unavailable, updating, current, cached or stale).
+        registry_updated_at_unix_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Source modification time of the last validated index.
+        registry_pending:
+          type: integer
+          minimum: 0
+          description: Number of candidates waiting for a usable local index and a fresh probe.
+        registry_unknown:
+          type: array
+          items:
+            type: string
+          description: Subset of held_back with no usable answer, not negative results.
         finished_at_unix_ms:
           type: integer
           format: int64
@@ -7770,8 +7787,10 @@ components:
           type: boolean
           default: true
           description: >
-            Whether a host must also be listed as blocked by the registry
-            check before it is acted on. A differential probe proves that this
+            Whether a host must also match the local domain index before it is
+            acted on. When enabled the daemon periodically downloads a fixed
+            public list, never a request containing a candidate domain.
+            A differential probe proves that this
             connection failed here and worked through the tunnel; it cannot
             tell deliberate blocking from a host that simply refuses this
             network. On real traffic this gate is what keeps advertising

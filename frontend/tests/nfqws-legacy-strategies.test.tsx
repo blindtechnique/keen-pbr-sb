@@ -95,8 +95,8 @@ describe("unused nfqws presets stay collapsed", () => {
       expect(collapsed).not.toContain(active)
       expect(collapsed).toContain(
         language === "ru"
-          ? "Другие стратегии 1.5.2 (1)"
-          : "Other 1.5.2 strategies (1)"
+          ? "Другие встроенные стратегии (1)"
+          : "Other built-in strategies (1)"
       )
       expect(html).not.toContain("nfqws.")
     }

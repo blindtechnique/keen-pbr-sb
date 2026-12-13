@@ -1,4 +1,5 @@
 #include "daemon.hpp"
+#include "resolver_health.hpp"
 #include "runtime_firewall_operation_owner.hpp"
 
 #include "../dns/dnsmasq_access_policy.hpp"
@@ -23,8 +24,8 @@
 
 namespace keen_pbr3 {
 
-int Daemon::invoke_resolver_with_dns_proxy(
-    const ResolverGenerationSnapshot& generation, const std::vector<std::string>& args) {
+static DnsBalancerSettings resolver_proxy_settings(
+    const ResolverGenerationSnapshot& generation) {
     const auto& config = generation.config;
     if (!generation.dns_registry) throw std::logic_error("Missing prepared resolver registry");
     const auto& registry = *generation.dns_registry;
@@ -43,7 +44,22 @@ int Daemon::invoke_resolver_with_dns_proxy(
             config.fwmark.value_or(FwmarkConfig{}),
             config.outbounds.value_or(std::vector<Outbound>{}));
     }
-    return dns_proxy_runtime_.apply(registry.proxy_groups(), settings, [this, &args] {
+    return settings;
+}
+
+bool Daemon::confirm_live_resolver(const ResolverGenerationSnapshot& generation) {
+    if (!generation.config.dns || !generation.config.dns->system_resolver ||
+        !generation.dns_registry || generation.expected_hash.empty()) return false;
+    if (!dns_proxy_runtime_.matches(generation.dns_registry->proxy_groups(),
+                                    resolver_proxy_settings(generation))) return false;
+    return probe_local_resolver_for_reuse(
+        generation.config.dns->system_resolver->address, generation.expected_hash);
+}
+
+int Daemon::invoke_resolver_with_dns_proxy(
+    const ResolverGenerationSnapshot& generation, const std::vector<std::string>& args) {
+    const auto settings = resolver_proxy_settings(generation);
+    return dns_proxy_runtime_.apply(generation.dns_registry->proxy_groups(), settings, [this, &args] {
         return hook_command_executor_(args);
     });
 }
@@ -99,7 +115,8 @@ Daemon::capture_relevant_list_cache_generation(const Config& config) const {
     const auto relevant_lists = collect_relevant_list_names(config);
     return list_service_.cache_manager().capture_generation(
         std::vector<std::string>(
-            relevant_lists.begin(), relevant_lists.end()));
+            relevant_lists.begin(), relevant_lists.end()),
+        config.lists ? &*config.lists : nullptr);
 }
 
 ResolverGenerationSnapshot Daemon::make_resolver_generation_snapshot(

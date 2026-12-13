@@ -38,6 +38,9 @@ enum class TunnelProbeRefusal {
     // rewriting the operator's configuration, which this deliberately never
     // does.
     list_has_no_file,
+    no_active_list_route,
+    route_unavailable,
+    ambiguous_list_route,
 };
 
 // A sentence explaining the refusal, for a log line.
@@ -72,7 +75,9 @@ struct TunnelProbeSetupResult {
 };
 
 // Resolves the configured automation against the rest of the configuration.
-TunnelProbeSetupResult resolve_tunnel_probe_setup(const Config& config);
+TunnelProbeSetupResult resolve_tunnel_probe_setup(
+    const Config& config,
+    const std::optional<std::string>& applied_outbound = std::nullopt);
 
 // What a pass would add to the list file, and what it held back.
 struct HostAppendPlan {

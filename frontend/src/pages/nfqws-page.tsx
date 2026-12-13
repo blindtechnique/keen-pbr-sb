@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { newStrategyNameAllowed, prepareNfqwsImport } from "@/lib/nfqws-import"
 import { CdnLab } from "@/components/nfqws/cdn-lab"
 import {
   ArchiveIcon,
@@ -159,7 +160,6 @@ import {
   type NfqwsUpgradeCapability,
 } from "@/lib/nfqws-upgrade-capability"
 import {
-  canSnapshotActiveNfqwsConfig,
   groupNfqwsStrategies,
   nfqwsBreakdownSubject,
   nfqwsStrategyIsApplied,
@@ -202,15 +202,12 @@ type Status = {
     limitation: string
   }
 }
-// «Стратегии» первыми и по умолчанию: на эту страницу приходят выбрать или
-// переключить стратегию, а «Настройки» — редкий и куда более технический
-// экран, туда же уехала строка запуска. Открывать страницу на нём значило
-// встречать человека тем, зачем он почти никогда не приходил.
-// «Списки» и «Lua-скрипты» — это один и тот же экран правки файла на диске,
-// и оба нужны редко. Вместе они занимали две вкладки из шести, а «Списки»
-// вдобавок повторяли название пункта меню, за которым лежат совсем другие
-// списки keen-pbr. Теперь это «Файлы» с переключателем внутри.
-const NFQWS_TAB_VALUES = ["strategies", "settings", "files", "logs"] as const
+const NFQWS_TAB_VALUES = [
+  "strategies",
+  "settings",
+  "files",
+  "diagnostics",
+] as const
 
 type Tab = (typeof NFQWS_TAB_VALUES)[number]
 
@@ -267,6 +264,8 @@ export function NfqwsPage() {
   const [strategyDirty, setStrategyDirty] = useState(false)
   const [refreshPending, setRefreshPending] = useState(false)
   const [tab, setTab] = useState<Tab>("strategies")
+  const [maintenance, setMaintenance] = useState(false)
+  const [logsOpen, setLogsOpen] = useState(false)
   // Какой из двух файловых редакторов открыт внутри вкладки «Файлы».
   const [filesCategory, setFilesCategory] = useState<"list" | "lua">("list")
   const [upgradeOpen, setUpgradeOpen] = useState(false)
@@ -881,25 +880,54 @@ export function NfqwsPage() {
 
   return (
     <div className="space-y-3">
-      {/* Действия страницы уехали в раздел «Служба»: это единственная страница,
-          где кнопки жили в заголовке, и «Резервные копии» с «Обновить»
-          относятся к службе, а не к таблице под вкладками. Заголовок теперь
-          такой же, как у всех остальных страниц. */}
       <PageHeader
-        description={t("nfqws.description")}
+        actions={
+          status?.installed && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm max-md:-mt-3">
+              <span className="text-foreground/70">
+                {status.version || "—"}
+              </span>
+              <button
+                type="button"
+                className="inline-flex min-h-10 items-center gap-1 text-primary hover:underline"
+                aria-expanded={maintenance}
+                aria-controls="nfqws-maintenance"
+                onClick={() => setMaintenance(!maintenance)}
+              >
+                {t("nfqws.maintenance")}
+                {updateQuery.data?.available && (
+                  <Badge variant="secondary">
+                    {t("common.updateStatus.available")}
+                  </Badge>
+                )}
+                <ChevronDownIcon
+                  className={cn("size-4", maintenance && "rotate-180")}
+                />
+              </button>
+            </div>
+          )
+        }
+        description={status?.installed ? "" : t("nfqws.description")}
         // The heading is a link, so the tab text is given explicitly.
         documentTitle="nfqws2"
         title={
-          <a
-            aria-label={t("nfqws.repository")}
-            className="inline-flex items-center gap-1.5 text-inherit no-underline outline-none hover:text-inherit hover:no-underline focus-visible:ring-2 focus-visible:ring-ring"
-            href="https://github.com/nfqws/nfqws2-keenetic"
-            rel="noreferrer"
-            target="_blank"
-          >
-            nfqws2
-            <ExternalLinkIcon className="size-4" />
-          </a>
+          <span className="inline-flex flex-wrap items-center gap-3">
+            <a
+              aria-label={t("nfqws.repository")}
+              className="inline-flex items-center gap-1.5 text-inherit no-underline outline-none hover:text-inherit hover:no-underline focus-visible:ring-2 focus-visible:ring-ring"
+              href="https://github.com/nfqws/nfqws2-keenetic"
+              rel="noreferrer"
+              target="_blank"
+            >
+              nfqws2
+              <ExternalLinkIcon className="size-4" />
+            </a>
+            {status?.installed && (
+              <KeeneticStatus tone={status.running ? "success" : "neutral"}>
+                {status.running ? t("nfqws.running") : t("nfqws.stopped")}
+              </KeeneticStatus>
+            )}
+          </span>
         }
       />
       <input
@@ -929,81 +957,124 @@ export function NfqwsPage() {
       {!status?.installed && versions}
       {status?.installed ? (
         <>
+          <div id="nfqws-maintenance" hidden={!maintenance}>
+            {maintenance && serviceControls}
+          </div>
+          {!maintenance &&
+            status.transaction_state &&
+            status.transaction_state !== "none" && (
+              <Alert variant="destructive">
+                <AlertTitle>
+                  {t("nfqws.interruptedTransactionTitle")}
+                </AlertTitle>
+                <AlertDescription>
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => setMaintenance(true)}
+                  >
+                    {t("nfqws.maintenance")}
+                  </button>
+                </AlertDescription>
+              </Alert>
+            )}
           <SectionTabs
+            inlineOnMobile
             ariaLabel={t("nfqws.tabs.ariaLabel")}
             onValueChange={setTab}
             tabs={nfqwsTabs}
             value={tab}
           />
-          {tab !== "strategies" && serviceControls}
-
-          {tab === "settings" ? (
-            <SettingsEditor
-              key={`settings-${backupRevision}`}
-              onDirtyChange={setConfigDirty}
-              blockLists={listDraftCount > 0}
-              status={status}
-              refresh={() => void query.refetch()}
-            />
-          ) : null}
-          {tab === "strategies" ? (
-            <StrategiesEditor
-              serviceControls={serviceControls}
-              onDirtyChange={setStrategyDirty}
-              refresh={() => void query.refetch()}
-              runOperation={runOperation}
-              status={status}
-            />
-          ) : null}
-          {tab === "files" ? (
-            <div className="space-y-3">
-              {/* Переключатель из двух пунктов на всю ширину экрана выглядел
+          <div className="min-w-0 rounded-md bg-card px-3 py-4 sm:px-7 sm:py-6">
+            {(tab === "strategies" || strategyDirty) && (
+              <div hidden={tab !== "strategies"}>
+                <StrategiesEditor
+                  onDirtyChange={setStrategyDirty}
+                  refresh={() => void query.refetch()}
+                  runOperation={runOperation}
+                  status={status}
+                />
+              </div>
+            )}
+            {(tab === "settings" || configDirty) && (
+              <div hidden={tab !== "settings"} className="min-w-0 space-y-4">
+                <SettingsEditor
+                  key={`settings-${backupRevision}`}
+                  onDirtyChange={setConfigDirty}
+                  blockLists={listDraftCount > 0}
+                  status={status}
+                  refresh={() => void query.refetch()}
+                />
+              </div>
+            )}
+            {tab === "files" && (
+              <div className="min-w-0 space-y-4">
+                <SectionHeading
+                  title={t("nfqws.tabs.files")}
+                  description={t("nfqws.workspace.paths")}
+                />
+                {/* Переключатель из двух пунктов на всю ширину экрана выглядел
                   бы важнее самого содержимого — держим его в ширину поля. */}
-              <SegmentedControl
-                className="max-w-[480px]"
-                ariaLabel={t("nfqws.tabs.files")}
-                onChange={setFilesCategory}
-                options={[
-                  { value: "list", label: t("nfqws.tabs.lists") },
-                  { value: "lua", label: t("nfqws.tabs.lua") },
-                ]}
-                value={filesCategory}
-              />
-              <FilesEditor
-                category={filesCategory}
-                drafts={drafts}
-                files={status.files}
-                key={filesCategory}
-                onDraftChange={(draft) =>
-                  setDrafts((current) => ({
-                    ...current,
-                    [`${draft.category}/${draft.name}`]: draft,
-                  }))
-                }
-                onDraftRemove={(category, name) =>
-                  setDrafts((current) => {
-                    const next = { ...current }
-                    delete next[`${category}/${name}`]
-                    return next
-                  })
-                }
-                onSaveDrafts={saveDrafts}
-                refresh={() => void query.refetch()}
-              />
-            </div>
-          ) : null}
-          {tab === "logs" ? (
-            <FilesEditor
-              category="log"
-              drafts={drafts}
-              files={status.files}
-              onDraftChange={() => undefined}
-              onDraftRemove={() => undefined}
-              onSaveDrafts={saveDrafts}
-              refresh={() => void query.refetch()}
-              readonly
-            />
-          ) : null}
+                <SegmentedControl
+                  className="max-w-[480px]"
+                  ariaLabel={t("nfqws.tabs.files")}
+                  onChange={setFilesCategory}
+                  options={[
+                    { value: "list", label: t("nfqws.tabs.lists") },
+                    { value: "lua", label: t("nfqws.tabs.lua") },
+                  ]}
+                  value={filesCategory}
+                />
+                <FilesEditor
+                  category={filesCategory}
+                  drafts={drafts}
+                  files={status.files}
+                  key={filesCategory}
+                  onDraftChange={(draft) =>
+                    setDrafts((current) => ({
+                      ...current,
+                      [`${draft.category}/${draft.name}`]: draft,
+                    }))
+                  }
+                  onDraftRemove={(category, name) =>
+                    setDrafts((current) => {
+                      const next = { ...current }
+                      delete next[`${category}/${name}`]
+                      return next
+                    })
+                  }
+                  onSaveDrafts={saveDrafts}
+                  refresh={() => void query.refetch()}
+                />
+              </div>
+            )}
+            {tab === "diagnostics" ? (
+              <div className="min-w-0 divide-y [&>*]:py-2">
+                <CdnLab />
+                <ActivityPanel events={status.rotator_state?.events} />
+                <details
+                  open={logsOpen}
+                  onToggle={(e) => setLogsOpen(e.currentTarget.open)}
+                >
+                  <summary className="cursor-pointer py-2 text-sm text-primary">
+                    {t("nfqws.tabs.logs")}
+                  </summary>
+                  {logsOpen && (
+                    <FilesEditor
+                      category="log"
+                      drafts={drafts}
+                      files={status.files}
+                      onDraftChange={() => undefined}
+                      onDraftRemove={() => undefined}
+                      onSaveDrafts={saveDrafts}
+                      refresh={() => void query.refetch()}
+                      readonly
+                    />
+                  )}
+                </details>
+              </div>
+            ) : null}
+          </div>
           <NfqwsUpgradeDialog
             capability={status.upgrade_capability}
             downloadBackup={downloadUpgradeBackup}
@@ -1683,119 +1754,120 @@ function SettingsEditor({
         blockLists={blockLists || connectivityDirty}
       />
 
-      {/* Настройки разложены по смыслу, а не в порядке строк в файле: сначала
-          «где применять», потом «как обходить», потом «прочее». Подписи — по-
-          человечески; имя переменной осталось мелкой моноширинной пометкой,
-          чтобы тот, кто пришёл из nfqws2.conf, нашёл знакомое. */}
-      <div className="space-y-4">
-        <SectionHeading
-          description={t("nfqws.groups.scopeDescription")}
-          size="compact"
-          title={t("nfqws.groups.scope")}
-        />
-        {field("ISP_INTERFACE")}
-        {field("TCP_PORTS")}
-        {field("UDP_PORTS")}
-        {field("POLICY_NAME")}
-        {toggle("POLICY_EXCLUDE")}
-        {toggle("IPV6_ENABLED")}
-        <div className="max-w-[480px] space-y-2">
-          <label className="flex min-h-10 cursor-pointer items-start gap-3 py-1">
-            <Checkbox
-              checked={connectivityEnabled}
-              className="mt-0.5"
-              onCheckedChange={(checked) =>
-                setConnectivityEnabled(checked === true)
-              }
-            />
-            <span className="min-w-0">
-              <span className="block text-sm">
-                {t("nfqws.connectivity.label")}
+      <details className="space-y-4 border-t pt-2">
+        <summary className="cursor-pointer py-2 text-sm text-primary">
+          {t("nfqws.workspace.advanced")}
+        </summary>
+        <div className="space-y-4">
+          <SectionHeading
+            description={t("nfqws.groups.scopeDescription")}
+            size="compact"
+            title={t("nfqws.groups.scope")}
+          />
+          {field("ISP_INTERFACE")}
+          {field("TCP_PORTS")}
+          {field("UDP_PORTS")}
+          {field("POLICY_NAME")}
+          {toggle("POLICY_EXCLUDE")}
+          {toggle("IPV6_ENABLED")}
+          <div className="max-w-[480px] space-y-2">
+            <label className="flex min-h-10 cursor-pointer items-start gap-3 py-1">
+              <Checkbox
+                checked={connectivityEnabled}
+                className="mt-0.5"
+                onCheckedChange={(checked) =>
+                  setConnectivityEnabled(checked === true)
+                }
+              />
+              <span className="min-w-0">
+                <span className="block text-sm">
+                  {t("nfqws.connectivity.label")}
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  {t("nfqws.connectivity.hint")}
+                </span>
               </span>
-              <span className="block text-xs text-muted-foreground">
-                {t("nfqws.connectivity.hint")}
-              </span>
-            </span>
-          </label>
-          <details className="ml-7 text-xs text-muted-foreground">
-            <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
-              {t("nfqws.connectivity.domains")}
-            </summary>
-            <p className="mt-2">{t("nfqws.connectivity.scope")}</p>
-            <ul className="mt-2 space-y-1">
-              {ANDROID_CONNECTIVITY_DOMAINS.map((domain) => (
-                <li key={domain} className="font-mono break-all">
-                  {domain}
-                </li>
-              ))}
-            </ul>
-            <p className="mt-2">{t("nfqws.connectivity.preserve")}</p>
-          </details>
-          {connectivityDirty ? (
-            <p className="ml-7 text-xs text-muted-foreground">
-              {restartOnSave
-                ? t("nfqws.connectivity.applyRunning")
-                : t("nfqws.connectivity.applyStopped")}
-            </p>
-          ) : null}
-        </div>
-      </div>
-
-      <div className="space-y-4">
-        <SectionHeading
-          description={t("nfqws.groups.bypassDescription")}
-          size="compact"
-          title={t("nfqws.groups.bypass")}
-        />
-        <div className="grid max-w-[480px] gap-1.5">
-          <Label>{t("nfqws.fields.NFQWS_EXTRA_ARGS.label")}</Label>
-          <Select
-            items={MODE_OPTIONS.map((mode) => ({
-              value: mode,
-              label: t(`nfqws.modes.${mode}`),
-            }))}
-            onValueChange={(value) =>
-              setForm({
-                ...settingsForm,
-                NFQWS_EXTRA_ARGS: (value ??
-                  settingsForm.NFQWS_EXTRA_ARGS) as NfqwsConfigForm["NFQWS_EXTRA_ARGS"],
-              })
-            }
-            value={settingsForm.NFQWS_EXTRA_ARGS}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {MODE_OPTIONS.map((mode) => (
-                  <SelectItem key={mode} value={mode}>
-                    {t(`nfqws.modes.${mode}`)}
-                  </SelectItem>
+            </label>
+            <details className="ml-7 text-xs text-muted-foreground">
+              <summary className="cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring">
+                {t("nfqws.connectivity.domains")}
+              </summary>
+              <p className="mt-2">{t("nfqws.connectivity.scope")}</p>
+              <ul className="mt-2 space-y-1">
+                {ANDROID_CONNECTIVITY_DOMAINS.map((domain) => (
+                  <li key={domain} className="font-mono break-all">
+                    {domain}
+                  </li>
                 ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          <p className="text-xs text-muted-foreground">
-            {t("nfqws.fields.NFQWS_EXTRA_ARGS.hint")}
-          </p>
+              </ul>
+              <p className="mt-2">{t("nfqws.connectivity.preserve")}</p>
+            </details>
+            {connectivityDirty ? (
+              <p className="ml-7 text-xs text-muted-foreground">
+                {restartOnSave
+                  ? t("nfqws.connectivity.applyRunning")
+                  : t("nfqws.connectivity.applyStopped")}
+              </p>
+            ) : null}
+          </div>
         </div>
-        {field("NFQWS_BASE_ARGS")}
-        {field("NFQWS_ARGS")}
-        {field("NFQWS_ARGS_QUIC")}
-        {field("NFQWS_ARGS_UDP")}
-        {field("NFQWS_ARGS_CUSTOM")}
-        {field("NFQWS_ARGS_IPSET")}
-      </div>
 
-      <div className="space-y-4">
-        <SectionHeading
-          description={t("nfqws.groups.otherDescription")}
-          size="compact"
-          title={t("nfqws.groups.other")}
-        />
-        {toggle("LOG_LEVEL")}
-      </div>
+        <div className="space-y-4">
+          <SectionHeading
+            description={t("nfqws.groups.bypassDescription")}
+            size="compact"
+            title={t("nfqws.groups.bypass")}
+          />
+          <div className="grid max-w-[480px] gap-1.5">
+            <Label>{t("nfqws.fields.NFQWS_EXTRA_ARGS.label")}</Label>
+            <Select
+              items={MODE_OPTIONS.map((mode) => ({
+                value: mode,
+                label: t(`nfqws.modes.${mode}`),
+              }))}
+              onValueChange={(value) =>
+                setForm({
+                  ...settingsForm,
+                  NFQWS_EXTRA_ARGS: (value ??
+                    settingsForm.NFQWS_EXTRA_ARGS) as NfqwsConfigForm["NFQWS_EXTRA_ARGS"],
+                })
+              }
+              value={settingsForm.NFQWS_EXTRA_ARGS}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {MODE_OPTIONS.map((mode) => (
+                    <SelectItem key={mode} value={mode}>
+                      {t(`nfqws.modes.${mode}`)}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              {t("nfqws.fields.NFQWS_EXTRA_ARGS.hint")}
+            </p>
+          </div>
+          {field("NFQWS_BASE_ARGS")}
+          {field("NFQWS_ARGS")}
+          {field("NFQWS_ARGS_QUIC")}
+          {field("NFQWS_ARGS_UDP")}
+          {field("NFQWS_ARGS_CUSTOM")}
+          {field("NFQWS_ARGS_IPSET")}
+        </div>
+
+        <div className="space-y-4">
+          <SectionHeading
+            description={t("nfqws.groups.otherDescription")}
+            size="compact"
+            title={t("nfqws.groups.other")}
+          />
+          {toggle("LOG_LEVEL")}
+        </div>
+      </details>
 
       {saveError ? (
         <Alert variant="destructive">
@@ -1895,13 +1967,11 @@ function NfqwsField({
 }
 
 export function StrategiesEditor({
-  serviceControls,
   onDirtyChange,
   refresh,
   runOperation,
   status,
 }: {
-  serviceControls?: ReactNode
   onDirtyChange: (dirty: boolean) => void
   refresh: () => void
   runOperation: RunOperation
@@ -1909,7 +1979,25 @@ export function StrategiesEditor({
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const [selected, setSelected] = useState(status.active_strategy)
+  const [selected, setSelected] = useState("")
+  const [showEditor, setShowEditor] = useState(false)
+  const importFile = useRef<HTMLInputElement>(null)
+  const [imported, setImported] =
+    useState<ReturnType<typeof prepareNfqwsImport>>(null)
+  async function importStrategy(file: File | undefined) {
+    if (!file) return
+    try {
+      if (file.size > 2 * 1024 * 1024) throw new Error()
+      const input = new TextDecoder("utf-8", { fatal: true }).decode(
+        await file.arrayBuffer()
+      )
+      const result = prepareNfqwsImport(input)
+      if (!result) throw new Error()
+      setImported(result)
+    } catch {
+      toast.error(t("nfqws.workspace.invalid"))
+    }
+  }
   const [draftContent, setDraftContent] = useState<Record<string, string>>({})
   const dirty = Object.entries(draftContent).some(([name, content]) => {
     const persisted = status.strategies.find((item) => item.name === name)
@@ -1965,11 +2053,13 @@ export function StrategiesEditor({
       ?.focus({ preventScroll: true })
   }, [detailsRequest])
   const openDetails = (name: string) => {
+    setShowEditor(true)
     setSelected(name)
     setEditorViewChoice("breakdown")
     setDetailsRequest((current) => current + 1)
   }
   const openEditor = (name: string) => {
+    setShowEditor(true)
     setSelected(name)
     setEditorViewChoice("raw")
     // A repeated click on the already selected draft must still reveal it.
@@ -2004,10 +2094,10 @@ export function StrategiesEditor({
         name: "nfqws2.conf",
       }),
   })
-  const canSnapshotActiveConfig = canSnapshotActiveNfqwsConfig({
-    activeStrategy: status.active_strategy,
-    activeConfigContent: activeConfigQuery.data?.content,
-  })
+  const reservedNames = [
+    ...status.strategies.map((s) => s.name),
+    ...Object.keys(draftContent),
+  ]
   const saveActiveAsStrategy = async (name: string) => {
     const activeContent = activeConfigQuery.data?.content
     if (activeContent === undefined) return
@@ -2109,7 +2199,7 @@ export function StrategiesEditor({
           isEditing && "font-bold"
         )}
         key="name"
-        onClick={() => setSelected(name)}
+        onClick={() => openDetails(name)}
         type="button"
       >
         <span className="truncate">{displayStrategyName(name)}</span>
@@ -2198,64 +2288,54 @@ export function StrategiesEditor({
   ]
 
   return (
-    <div className="space-y-3">
-      <NfqwsProfileCards
-        onApply={(name) => {
-          setSelected(name)
-          setApplying(name)
-        }}
-        onOpen={openDetails}
-        // Тот же диалог, что у карандаша в таблице: «Вернуть встроенную»
-        // отбрасывает пользовательскую копию и возвращает файл поставки.
-        onRestore={setDeleting}
-        profiles={profiles}
-      />
-      {serviceControls}
-      <ActivityPanel events={status.rotator_state?.events} />
-      <CdnLab />
-      <SectionHeading
-        description={t("nfqws.strategiesDescription")}
-        title={t("nfqws.strategiesTitle")}
-      />
-      <PageActionBar
-        primary={
-          <Button onClick={() => setCreating(true)}>
-            <FilePlusIcon />
-            {t("nfqws.addStrategy")}
-          </Button>
-        }
-      >
-        {/* Подпись длиннее половины экрана, а кнопки в панели действий на
-            телефоне встают по две в ряд — текст вылезал за рамку. Этой отдаём
-            строку целиком, как главному действию. */}
-        <div className="col-span-2 *:w-full sm:col-auto sm:*:w-auto">
-          <Button
-            disabled={!canSnapshotActiveConfig}
-            onClick={() => setSnapshotting(true)}
-            title={
-              status.active_strategy
-                ? t("nfqws.snapshotActiveAlreadySaved", {
-                    name: displayStrategyName(status.active_strategy),
-                  })
-                : undefined
-            }
-            variant="outline"
-          >
-            <SaveIcon />
-            {t("nfqws.snapshotActive")}
-          </Button>
+    <div className="min-w-0 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            {t("nfqws.workspace.current")}
+          </h3>
+          {customConfig ? (
+            <strong>nfqws2.conf</strong>
+          ) : (
+            <button
+              type="button"
+              className="cursor-pointer text-left text-base font-semibold [overflow-wrap:anywhere] hover:text-primary"
+              onClick={() => openDetails(status.active_strategy)}
+            >
+              {displayStrategyName(status.active_strategy)}
+            </button>
+          )}
         </div>
-      </PageActionBar>
-
-      {/* Своя конфигурация — не ошибка, но и не то, что человек предполагает,
-          глядя на четыре «не применена». Заодно это единственный случай, когда
-          «Применить» уничтожает то, чего больше нигде нет. */}
-      {!customConfig ? (
-        <p className="text-sm text-green-700">
-          {t("nfqws.activeStrategyLabel")}{" "}
-          <strong>{displayStrategyName(status.active_strategy)}</strong>
-        </p>
-      ) : null}
+        <div className="flex flex-wrap items-center gap-x-4">
+          <Button
+            className="px-0"
+            variant="link"
+            disabled={!activeConfigQuery.data?.content}
+            onClick={() => setSnapshotting(true)}
+          >
+            {customConfig
+              ? t("nfqws.snapshotActive")
+              : t("nfqws.workspace.copy")}
+          </Button>
+          <Button
+            className="px-0"
+            variant="link"
+            onClick={() => importFile.current?.click()}
+          >
+            {t("nfqws.workspace.import")}
+          </Button>
+          <input
+            type="file"
+            className="hidden"
+            accept=".conf"
+            ref={importFile}
+            onChange={(e) => {
+              void importStrategy(e.target.files?.[0])
+              e.target.value = ""
+            }}
+          />
+        </div>
+      </div>
       {customConfig ? (
         <Alert>
           <AlertTitle>{t("nfqws.customConfigTitle")}</AlertTitle>
@@ -2265,6 +2345,17 @@ export function StrategiesEditor({
         </Alert>
       ) : null}
 
+      <NfqwsProfileCards
+        activeName={displayStrategyName(status.active_strategy)}
+        onApply={(name) => {
+          setSelected(name)
+          setApplying(name)
+        }}
+        onOpen={openDetails}
+        onRestore={setDeleting}
+        profiles={profiles}
+        key={status.active_strategy}
+      />
       {status.strategies.length === 0 && customNames.length === 0 ? (
         <ListPlaceholder
           action={
@@ -2277,13 +2368,22 @@ export function StrategiesEditor({
           title={t("nfqws.strategiesEmptyTitle")}
         />
       ) : (
-        <div className="space-y-5">
+        <div className="space-y-2 border-t pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+              {t("nfqws.customStrategiesTitle")}
+            </h3>
+            <Button
+              className="px-0"
+              variant="link"
+              onClick={() => setCreating(true)}
+            >
+              <FilePlusIcon />
+              {t("nfqws.addStrategy")}
+            </Button>
+          </div>
           {customNames.length > 0 ? (
             <div className="space-y-2">
-              <SectionHeading
-                size="compact"
-                title={t("nfqws.customStrategiesTitle")}
-              />
               <DataTable
                 columnClassNames={strategyColumnClassNames}
                 headers={strategyHeaders}
@@ -2312,7 +2412,7 @@ export function StrategiesEditor({
         </div>
       )}
 
-      {effectiveSelected ? (
+      {showEditor && effectiveSelected ? (
         <div className="scroll-mt-4 space-y-3" ref={detailsRef}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <SectionHeading
@@ -2368,6 +2468,9 @@ export function StrategiesEditor({
             />
           )}
           <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" onClick={() => setShowEditor(false)}>
+              {t("nfqws.workspace.closeEditor")}
+            </Button>
             <Button
               disabled={!selectedHasEdits}
               onClick={() => void run("save_strategy", effectiveSelected)}
@@ -2402,6 +2505,37 @@ export function StrategiesEditor({
       ) : null}
 
       <NfqwsNameDialog
+        reserved={reservedNames}
+        confirmLabel={t("nfqws.workspace.draft")}
+        description={t("nfqws.workspace.importHint")}
+        label={t("nfqws.strategyName")}
+        onOpenChange={(open) => {
+          if (!open) setImported(null)
+        }}
+        onSubmit={(name) => {
+          if (!imported) return
+          setDraftContent((current) => ({
+            ...current,
+            [name]: imported.content,
+          }))
+          openEditor(name)
+        }}
+        open={!!imported}
+        title={t("nfqws.workspace.import")}
+      >
+        {imported && imported.replacements.length > 0 && (
+          <div className="max-h-40 space-y-1 overflow-auto text-sm">
+            <strong>{t("nfqws.workspace.replaced")}</strong>
+            {imported.replacements.map(([from, to]) => (
+              <p key={from} className="font-mono text-xs break-all">
+                {from} → {to}
+              </p>
+            ))}
+          </div>
+        )}
+      </NfqwsNameDialog>
+      <NfqwsNameDialog
+        reserved={reservedNames}
         confirmLabel={t("nfqws.addStrategy")}
         description={t("nfqws.strategyNameDescription")}
         label={t("nfqws.strategyName")}
@@ -2415,6 +2549,7 @@ export function StrategiesEditor({
         title={t("nfqws.addStrategy")}
       />
       <NfqwsNameDialog
+        reserved={reservedNames}
         confirmLabel={t("nfqws.snapshotActive")}
         description={t("nfqws.snapshotActiveDescription")}
         label={t("nfqws.strategyName")}
@@ -2443,7 +2578,14 @@ export function StrategiesEditor({
         onOpenChange={(open) => !open && setApplying(null)}
         open={applying !== null}
         title={t("nfqws.applyConfirmTitle")}
-      />
+      >
+        {applying && (
+          <StrategyDifference
+            active={activeConfigQuery.data?.content}
+            target={contentOf(applying)}
+          />
+        )}
+      </NfqwsConfirmDialog>
       <NfqwsConfirmDialog
         confirmLabel={t("common.delete")}
         description={
@@ -2468,6 +2610,49 @@ export function StrategiesEditor({
         }
       />
     </div>
+  )
+}
+
+function StrategyDifference({
+  active,
+  target,
+}: {
+  active?: string
+  target: string
+}) {
+  const { t } = useTranslation()
+  if (active === undefined)
+    return <p className="text-sm">{t("nfqws.workspace.unknown")}</p>
+  const before = parseNfqwsConfig(active)
+  const after = parseNfqwsConfig(target)
+  const changed = (Object.keys(before) as (keyof NfqwsConfigForm)[]).filter(
+    (key) => before[key] !== after[key]
+  )
+  if (!changed.length)
+    return (
+      <p className="text-sm">
+        {active === target
+          ? t("nfqws.workspace.same")
+          : t("nfqws.workspace.unparsed")}
+      </p>
+    )
+  return (
+    <section className="max-h-[36dvh] space-y-2 overflow-auto text-sm">
+      <h3 className="font-semibold">{t("nfqws.workspace.changed")}</h3>
+      {changed.map((key) => (
+        <details key={key}>
+          <summary className="cursor-pointer break-all text-primary">
+            {key}
+          </summary>
+          <pre className="my-1 text-xs break-all whitespace-pre-wrap text-muted-foreground">
+            − {String(before[key]) || "—"}
+          </pre>
+          <pre className="text-xs break-all whitespace-pre-wrap">
+            + {String(after[key]) || "—"}
+          </pre>
+        </details>
+      ))}
+    </section>
   )
 }
 
@@ -2926,6 +3111,8 @@ export function NfqwsLogLimitSettings() {
 }
 
 function NfqwsNameDialog({
+  reserved,
+  children,
   confirmLabel,
   description,
   label,
@@ -2935,6 +3122,8 @@ function NfqwsNameDialog({
   placeholder,
   title,
 }: {
+  reserved?: readonly string[]
+  children?: ReactNode
   confirmLabel: string
   description?: string
   label: string
@@ -2946,6 +3135,9 @@ function NfqwsNameDialog({
 }) {
   const { t } = useTranslation()
   const [name, setName] = useState("")
+  const valid = reserved
+    ? newStrategyNameAllowed(name.trim(), reserved)
+    : !!name.trim()
   // Чистим поле при закрытии, а не при открытии: через onOpenChange проходят и
   // Esc, и клик мимо окна, и «Отмена», так что в следующий раз окно открывается
   // пустым без эффекта, гоняющего лишний рендер.
@@ -2956,7 +3148,7 @@ function NfqwsNameDialog({
 
   const submit = () => {
     const trimmed = name.trim()
-    if (!trimmed) return
+    if (!valid) return
     onSubmit(trimmed)
     changeOpen(false)
   }
@@ -2971,6 +3163,7 @@ function NfqwsNameDialog({
           ) : null}
         </DialogHeader>
         <div className="grid gap-1.5">
+          {children}
           <Label htmlFor="nfqws-name-dialog">{label}</Label>
           <Input
             autoFocus
@@ -2985,12 +3178,17 @@ function NfqwsNameDialog({
             placeholder={placeholder}
             value={name}
           />
+          {name.trim() && !valid && (
+            <p role="alert" className="text-sm text-destructive">
+              {t("nfqws.workspace.nameError")}
+            </p>
+          )}
         </div>
         <DialogFooter>
           <Button onClick={() => changeOpen(false)} variant="outline">
             {t("common.cancel")}
           </Button>
-          <Button disabled={!name.trim()} onClick={submit}>
+          <Button disabled={!valid} onClick={submit}>
             {confirmLabel}
           </Button>
         </DialogFooter>
@@ -3002,6 +3200,7 @@ function NfqwsNameDialog({
 /** Подтверждение удаления — вместо window.confirm: тот показывает адрес
  *  роутера вместо названия панели и не говорит, что именно будет удалено. */
 function NfqwsConfirmDialog({
+  children,
   confirmLabel,
   description,
   destructive = true,
@@ -3012,6 +3211,7 @@ function NfqwsConfirmDialog({
 }: {
   confirmLabel: string
   description: string
+  children?: ReactNode
   /** Красная кнопка — только там, где действие правда необратимо. */
   destructive?: boolean
   onConfirm: () => void
@@ -3028,6 +3228,7 @@ function NfqwsConfirmDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        {children}
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)} variant="outline">
             {t("common.cancel")}
@@ -3103,14 +3304,14 @@ function NfqwsMaintenanceMenu({
       <PopoverTrigger
         render={
           <Button
-            aria-label={t("nfqws.maintenance")}
+            aria-label={t("nfqws.backup.button")}
             title={t("nfqws.maintenanceHint")}
             variant="outline"
           />
         }
       >
         <WrenchIcon />
-        {t("nfqws.maintenance")}
+        {t("nfqws.backup.button")}
         <ChevronDownIcon className="size-3.5 opacity-60" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 p-0 py-1">
@@ -3185,7 +3386,7 @@ function ServiceActionsHelp() {
         </dd>
       </div>
       <div>
-        <dt className="font-medium">{t("nfqws.maintenance")}</dt>
+        <dt className="font-medium">{t("nfqws.backup.button")}</dt>
         <dd className="text-muted-foreground">
           {t("nfqws.serviceHelp.maintenance")}
         </dd>

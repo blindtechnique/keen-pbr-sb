@@ -16,6 +16,7 @@
 #include "../keenetic/ndms_lockout_policy.hpp"
 #include "../keenetic/ndms_native_fresh_import_preflight.hpp"
 #include "../keenetic/ndms_web_endpoint.hpp"
+#include "../log/apply_timings.hpp"
 #include "../log/logger.hpp"
 #include "../log/trace.hpp"
 #include "../util/traced_mutex.hpp"
@@ -3049,6 +3050,9 @@ void ApiServer::post(const std::string& path, RouteHandler handler) {
         const auto trace_id = allocate_trace_id();
         ScopedTraceContext trace_scope(trace_id);
         const auto started_at = std::chrono::steady_clock::now();
+        const auto timings = req.path == "/api/config/save"
+            ? ApplyTimings::create() : nullptr;
+        const ApplyTimingScope timing_scope(timings);
         log_request_start(req, "api");
         try {
             std::string body = h();
@@ -3064,6 +3068,14 @@ void ApiServer::post(const std::string& path, RouteHandler handler) {
             res.set_content(make_error_json(e.what()), "application/json");
             log_request_error(req, "api", e.what(), started_at);
             log_request_end(req, "api", res.status, started_at);
+        }
+        if (timings) {
+            timings->add(ApplyStage::total, std::chrono::steady_clock::now() - started_at);
+            try {
+                res.set_header("Server-Timing", timings->server_timing());
+            } catch (...) {
+                // Diagnostics must never turn an applied operation into a failure.
+            }
         }
     });
 }

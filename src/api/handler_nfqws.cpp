@@ -229,6 +229,8 @@ private:
 };
 
 struct ApplyStrategyHooks {
+    std::string active_path;
+    std::string rollback_directory;
     std::function<bool()> installed;
     std::function<std::vector<ConfigValidationIssue>(
         const std::string&, const std::string&)>
@@ -4830,13 +4832,20 @@ void register_nfqws_handler_impl(
             }
 
             std::string rollback;
-            if (!apply_hooks && name.rfind("1.5.2 ", 0) == 0) {
-                const auto active = fs::path(kConfigDir) / "nfqws2.conf";
-                if (fs::exists(active)) {
-                    if (!fs::is_regular_file(fs::symlink_status(active)))
+            // Protect the live bytes regardless of the incoming strategy's
+            // edition or user-chosen name. Validation must precede any write.
+            if (!apply_hooks || !apply_hooks->active_path.empty()) {
+                const auto active = apply_hooks ? fs::path(apply_hooks->active_path)
+                                                : fs::path(kConfigDir) / "nfqws2.conf";
+                const auto state = fs::symlink_status(active);
+                if (fs::exists(state)) {
+                    if (!fs::is_regular_file(state))
                         throw ApiError("Cannot back up a non-regular active configuration", 409);
                     const auto previous = read_file(active, kMaxNfqwsFileSize);
-                    if (previous != content) rollback = preserve_active_strategy(previous);
+                    if (previous != content) {
+                        rollback = preserve_active_strategy(
+                            previous, apply_hooks ? apply_hooks->rollback_directory : kUserStrategies);
+                    }
                 }
             }
             NfqwsNetfilterRefreshGuard refresh_guard(ctx);
@@ -5251,6 +5260,8 @@ void register_nfqws_handler_for_test(
     ApiContext& ctx,
     NfqwsApplyStrategyTestHooks hooks) {
     ApplyStrategyHooks internal;
+    internal.active_path = std::move(hooks.active_path);
+    internal.rollback_directory = std::move(hooks.rollback_directory);
     internal.installed = std::move(hooks.installed);
     internal.validate = std::move(hooks.validate);
     internal.provision = std::move(hooks.provision);

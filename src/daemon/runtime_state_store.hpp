@@ -15,6 +15,8 @@
 
 namespace keen_pbr3 {
 
+struct TunnelProbeSetupResult;
+
 struct RuntimeStateSnapshot {
     FirewallState firewall_state;
     std::vector<RouteSpec> route_specs;
@@ -38,6 +40,9 @@ struct RuntimeStateSnapshot {
 class RuntimeStateStore {
 public:
     RuntimeStateSnapshot snapshot() const;
+    // Compare the applied target after every network request without copying
+    // the entire route table, rule inventory and URLTest history each time.
+    TunnelProbeSetupResult tunnel_probe_setup(const Config& config) const;
     // Replaces everything the store holds EXCEPT routing_runtime_active,
     // which the store owns outright and carries forward. A publish rebuilds
     // the whole snapshot from the daemon's fields, so honouring the incoming

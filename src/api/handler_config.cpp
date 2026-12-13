@@ -12,7 +12,9 @@
 #include "../config/config_writer.hpp"
 #include "../config/list_delete_planner.hpp"
 #include "../config/route_rule_retirement.hpp"
+#include "../config/rule_edit.hpp"
 #include "../crypto/sha256.hpp"
+#include "../log/apply_timings.hpp"
 #include "../log/logger.hpp"
 #include "../setup/catalog_setup_planner.hpp"
 #include <nlohmann/json.hpp>
@@ -391,6 +393,7 @@ std::string commit_prepared_config_impl(
     RuntimeMutationAdmission::Lease* borrowed_runtime = nullptr,
     bool reserve_generation = true) {
     try {
+        ApplyTimer admission(ApplyStage::admission);
         std::unique_ptr<MaintenanceLease> owned_maintenance;
         if (!borrowed_maintenance) {
             owned_maintenance = ctx.acquire_maintenance_lease(
@@ -420,6 +423,7 @@ std::string commit_prepared_config_impl(
                 }
                     .dump());
         }
+        admission.finish();
         auto prepared = prepare();
         if (prepared.draft_rebase &&
             (!config_operation.uses_production_admission() ||
@@ -454,7 +458,9 @@ std::string commit_prepared_config_impl(
         }
 
         try {
+            ApplyTimer validation(ApplyStage::validation);
             ctx.validate_candidate_config(prepared.config);
+            validation.finish();
             if (ctx.lifecycle_operations) {
                 ctx.lifecycle_operations->succeed_stage(
                     lifecycle.id, "validate_config");
@@ -508,9 +514,12 @@ std::string commit_prepared_config_impl(
         backup::PersistentLayout persistent_layout;
         std::unique_ptr<RestoreTransaction> transaction;
         std::string rollback_payload;
+        bool config_matched_snapshot = false;
+        bool single_rule_write = false;
         std::optional<std::string>
             previous_transport_revision;
         try {
+            ApplyTimer snapshot(ApplyStage::snapshot);
             persistent_layout = config_save_layout(
                 ctx.config_path, includes_transports);
 
@@ -556,6 +565,22 @@ std::string commit_prepared_config_impl(
                 backup::snapshot_replacements(
                     persistent_layout,
                     std::move(replacements));
+            config_matched_snapshot = !includes_transports &&
+                mutations.size() == 1 &&
+                mutations.front().kind == backup::PersistentTargetKind::config &&
+                mutations.front().before.existed &&
+                mutations.front().before.content == prepared.serialized;
+            if (!includes_transports && !prepared.draft_rebase &&
+                reserve_generation && !config_matched_snapshot &&
+                mutations.size() == 1 && mutations.front().before.existed &&
+                mutations.front().kind == backup::PersistentTargetKind::config &&
+                ctx.get_active_config_fn) {
+                const auto active = ctx.get_active_config_fn();
+                single_rule_write =
+                    rule_edit::single_list_switch(active, prepared.config) &&
+                    serialize_config_for_persistence(active) == mutations.front().before.content &&
+                    serialize_config_for_persistence(prepared.config) == prepared.serialized;
+            }
             rollback_payload =
                 backup::make_operation_snapshot(
                     mutations)
@@ -638,6 +663,8 @@ std::string commit_prepared_config_impl(
         }
         effects.push_back(RestoreJournalEffect::core);
         try {
+            ApplyTimer persist(ApplyStage::persist);
+            ApplyTimer journal_begin(ApplyStage::journal_begin);
             transaction->begin(
                 secure_transaction_id(),
                 rollback_payload,
@@ -740,7 +767,9 @@ std::string commit_prepared_config_impl(
             inject_config_save_fault(
                 runtime_options,
                 ConfigSaveCheckpoint::wal_started);
+            ApplyTimer persist(ApplyStage::persist);
             if (reserve_generation) {
+                ApplyTimer generation(ApplyStage::generation);
                 (void)maintenance->reserve(maintenance->base_generation());
             }
             inject_config_save_fault(
@@ -763,13 +792,29 @@ std::string commit_prepared_config_impl(
                         transport_mutated);
             }
 
-            write_config_file(
-                ctx.config_path, prepared.serialized);
+            bool config_reused = false;
+            if (config_matched_snapshot) {
+                ApplyTimer recheck(ApplyStage::config_recheck);
+                config_reused = backup::sync_matching_config(
+                    ctx.config_path, prepared.serialized);
+            }
+            if (!config_reused) {
+                ApplyTimer config_write(ApplyStage::config_write);
+                write_config_file(
+                    ctx.config_path, prepared.serialized);
+            }
             inject_config_save_fault(
                 runtime_options,
                 ConfigSaveCheckpoint::config_written);
 
-            transaction->files_committed();
+            {
+                ApplyTimer journal_files(ApplyStage::journal_files);
+                if (single_rule_write) {
+                    transaction->confirm_single_rule_write();
+                } else {
+                    transaction->files_committed();
+                }
+            }
             inject_config_save_fault(
                 runtime_options,
                 ConfigSaveCheckpoint::files_committed);
@@ -878,6 +923,7 @@ std::string commit_prepared_config_impl(
 
         ConfigApplyResult apply_result;
         std::exception_ptr apply_failure;
+        ApplyTimer runtime(ApplyStage::runtime);
         if (config_operation.uses_production_admission()) {
             RuntimeMutationAdmission::Lease returned_lease;
             try {
@@ -942,6 +988,7 @@ std::string commit_prepared_config_impl(
             }
         }
 
+        runtime.finish();
         if (apply_failure) {
             try {
                 std::rethrow_exception(apply_failure);
@@ -1088,10 +1135,14 @@ std::string commit_prepared_config_impl(
 
         try {
             maintenance->verify_held();
+            ApplyTimer finalize(ApplyStage::finalize);
+            ApplyTimer journal_core(ApplyStage::journal_core);
             transaction->core_applied();
+            journal_core.finish();
             inject_config_save_fault(
                 runtime_options,
                 ConfigSaveCheckpoint::core_applied);
+            ApplyTimer journal_commit(ApplyStage::journal_commit);
             transaction->commit();
         } catch (const std::exception& error) {
             fail_lifecycle_best_effort(

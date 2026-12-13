@@ -273,6 +273,12 @@ export const dynamicTranslationUsages: readonly DynamicTranslationUsage[] = [
   },
   {
     file: "src/components/nfqws/profile-cards.tsx",
+    argument: "`nfqws.workspace.short.${*}`",
+    keys: ["nfqws.workspace.short.*"],
+    reason: "Short profile descriptions use the same three roles as tier labels.",
+  },
+  {
+    file: "src/components/nfqws/profile-cards.tsx",
     argument: "`nfqws.profiles.tier.${*}`",
     keys: ["nfqws.profiles.tier.*"],
     reason: "NfqwsProfileTier is a closed union safe/balanced/max.",

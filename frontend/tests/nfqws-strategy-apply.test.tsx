@@ -40,7 +40,6 @@ async function renderStrategies(
       <QueryClientProvider client={client}>
         <I18nextProvider i18n={i18n}>
           <StrategiesEditor
-            serviceControls={<div>service-controls</div>}
             onDirtyChange={() => undefined}
             refresh={() => undefined}
             runOperation={async () => true}
@@ -71,7 +70,7 @@ async function renderStrategies(
 }
 
 describe("nfqws strategy table apply button", () => {
-  test("all three primary strategies precede service controls and history", async () => {
+  test("current strategy precedes all three choices, with service and history on separate screens", async () => {
     const strategies = ["Безопасный", "Обычный", "Максимальный"].map(
       (name) => ({
         name,
@@ -81,14 +80,14 @@ describe("nfqws strategy table apply button", () => {
       })
     )
     const html = await renderStrategies("ru", "Обычный", strategies)
-    const controls = html.indexOf("service-controls")
-    expect(controls).toBeGreaterThan(0)
+    const current = html.indexOf(ruTranslation.nfqws.workspace.current)
+    expect(current).toBeGreaterThan(0)
     for (const title of Object.values(ruTranslation.nfqws.profiles.tier)) {
-      expect(html.slice(0, controls)).toContain(title)
+      expect(html.indexOf(title)).toBeGreaterThan(current)
     }
-    expect(html.indexOf(ruTranslation.nfqws.studio.activity)).toBeGreaterThan(
-      controls
-    )
+    expect(html).not.toContain(ruTranslation.nfqws.studio.activity)
+    expect(html).not.toContain(ruTranslation.nfqws.studio.versions)
+    expect(html).toContain(ruTranslation.nfqws.workspace.hint)
   })
 
   test.each(["ru", "en"] as const)(

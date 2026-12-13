@@ -1,6 +1,45 @@
 #include "resolver_health.hpp"
+#include "../dns/dns_server.hpp"
+
+#include <chrono>
 
 namespace keen_pbr3 {
+
+bool probe_local_resolver_for_reuse(const std::string& address,
+                                    std::string_view expected_hash) {
+    // The TXT client supports IPv4 only. Never ask an external resolver
+    // to attest to a local configuration, even on a custom DNS port.
+    if (expected_hash.empty()) return false;
+    try {
+        if (parse_dns_address_str(address).ip != "127.0.0.1") return false;
+    } catch (const DnsError&) {
+        return false;
+    }
+    constexpr auto timeout = std::chrono::milliseconds{100};
+    const auto hash = query_resolver_config_hash_txt(
+        address, "config-hash.keen.pbr", timeout, 1);
+    if (hash.status != ResolverConfigHashProbeStatus::SUCCESS ||
+        hash.parsed_value.hash != expected_hash) return false;
+    return resolver_reuse_confirmed(expected_hash, hash,
+        query_dns_txt_record(address, "resolver-state.keen.pbr", timeout));
+}
+
+bool resolver_reuse_confirmed(
+    std::string_view expected_hash,
+    const ResolverConfigHashProbeResult& probe,
+    const std::optional<std::string>& state_txt) {
+    if (!state_txt || probe.status != ResolverConfigHashProbeStatus::SUCCESS ||
+        !probe.parsed_value.ts || *probe.parsed_value.ts <= 0 ||
+        !is_valid_resolver_config_hash_txt_value(probe.parsed_value)) return false;
+    const auto state = parse_resolver_state_txt(*state_txt);
+    // Both records are generated sequentially, possibly across a second
+    // boundary. A matching hash alone does not exclude fallback mode.
+    return state.ts && *state.ts >= *probe.parsed_value.ts &&
+        *state.ts - *probe.parsed_value.ts <= 1 &&
+        state.mode == ResolverRuntimeMode::ACTIVE && state.reason == "runtime_active" &&
+        !resolver_reload_required(expected_hash, probe.parsed_value.hash,
+                                  api::ResolverLiveStatus::HEALTHY);
+}
 
 bool resolver_reload_required(std::string_view expected_hash,
                               std::string_view actual_hash,

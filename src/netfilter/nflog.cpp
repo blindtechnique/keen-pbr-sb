@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 #include <poll.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <limits>
@@ -55,8 +56,10 @@ void build_nflog_config(MsgBuilder& builder, uint32_t seq,
 
 bool parse_nflog_packet(const MsgView& message, LoggedPacket& packet) {
     if (message.type != kPacket) return false;
-    Attr attrs[NFULA_MAX + 1]{};
-    if (!parse_attrs(message.attrs, attrs, NFULA_MAX + 1)) return false;
+    // Entware's 3.10 headers end at NFULA_HWLEN, before the CT attribute.
+    constexpr auto count = std::max<std::size_t>(NFULA_MAX, uapi::kNfulaCt) + 1;
+    Attr attrs[count]{};
+    if (!parse_attrs(message.attrs, attrs, count)) return false;
     const Attr& header = attrs[NFULA_PACKET_HDR];
     if (header.payload.size() < sizeof(nfulnl_msg_packet_hdr)) return false;
     const Attr& payload = attrs[NFULA_PAYLOAD];

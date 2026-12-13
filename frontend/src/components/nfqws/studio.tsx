@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { ChevronRightIcon } from "lucide-react"
 import { nfqwsAction } from "@/api/nfqws"
+import { nfqwsBundle } from "@/pages/nfqws-strategy-model"
 import { Button } from "@/components/ui/button"
 import { parseNfqwsConfig, type NfqwsConfigForm } from "@/lib/nfqws-config"
 import {
@@ -264,7 +265,7 @@ export function Studio({
   blockLists: boolean
 }) {
   const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   const [compare, setCompare] = useState(false)
   const [choices, setChoices] = useState<Partial<Record<Block, string>>>({})
   const [previous, setPrevious] = useState<NfqwsConfigForm>()
@@ -292,7 +293,7 @@ export function Studio({
       ? [configPreset("opkg", incoming.incoming)]
       : []),
     ...strategies
-      .filter((s) => s.builtin && !s.overridden && s.name.startsWith("1.5.2 "))
+      .filter((s) => s.builtin && !s.overridden && nfqwsBundle(s.name))
       .map((s) => configPreset(s.name, s.content)),
     ...(catalog.data
       ? [catalog.data.defaultPreset, ...catalog.data.presets]
@@ -321,6 +322,7 @@ export function Studio({
     <>
       <details
         className={disclosure}
+        open={open}
         onToggle={(e) => setOpen(e.currentTarget.open)}
       >
         <ToolTitle>{t("nfqws.studio.builder")}</ToolTitle>

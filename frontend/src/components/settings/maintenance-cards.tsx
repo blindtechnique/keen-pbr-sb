@@ -52,10 +52,12 @@ import {
 } from "./software-update-polling"
 import {
   browserUpdateStorage,
+  hasTerminalUpdateFile,
   loadUpdateAttempt,
   newUpdateAttempt,
   observeUpdateProgress,
   parseUpdateProgress,
+  resumeUpdateAttempt,
   saveUpdateAttempt,
   updateAttemptNotice,
   updateHttpStatus,
@@ -145,27 +147,17 @@ export function BackupAndRestoreCard() {
 export function SoftwareUpdateCard() {
   const { t } = useTranslation()
   const [attempt, setAttempt] = useState(() =>
-    loadUpdateAttempt(browserUpdateStorage())
+    resumeUpdateAttempt(loadUpdateAttempt(browserUpdateStorage()))
   )
   const attemptRef = useRef(attempt)
-  const [status, setStatus] = useState<SoftwareUpdateStatus | null>(() =>
-    attempt
-      ? {
-          ...emptyUpdateStatus(),
-          latest: attempt.target,
-          phase: attempt.phase,
-          percent: attempt.percent,
-          running: true,
-          success: null,
-        }
-      : null
-  )
+  const [status, setStatus] = useState<SoftwareUpdateStatus | null>(null)
   const [error, setError] = useState<{
     cause: unknown
     fallbackSummary: string
   } | null>(null)
-  const [open, setOpen] = useState(attempt !== null)
-  const [showResult, setShowResult] = useState(attempt !== null)
+  const [open, setOpen] = useState(false)
+  const [showResult, setShowResult] = useState(false)
+  const autoOpen = useRef(true)
   const [confirmInstall, setConfirmInstall] = useState(false)
   const [confirmRollback, setConfirmRollback] = useState(false)
   const [checking, setChecking] = useState(false)
@@ -175,7 +167,7 @@ export function SoftwareUpdateCard() {
   const [backupError, setBackupError] = useState<unknown>(null)
   const [notice, setNotice] = useState<
     "reconnecting" | "admissionUnknown" | "resultUnknown" | null
-  >(() => (attempt ? updateAttemptNotice(attempt) : null))
+  >(null)
   const mounted = useRef(true)
   const refreshGeneration = useRef(0)
   const activeAttempt = attempt !== null
@@ -189,6 +181,7 @@ export function SoftwareUpdateCard() {
   }, [])
   useEffect(() => {
     mounted.current = true
+    if (!attemptRef.current) saveUpdateAttempt(browserUpdateStorage(), null)
     return () => {
       mounted.current = false
       refreshGeneration.current += 1
@@ -231,11 +224,10 @@ export function SoftwareUpdateCard() {
         )
           return
         setStatus(body as SoftwareUpdateStatus)
-        if (body.running && observeRunning) {
-          const terminalFile =
-            body.phase === "completed" ||
-            body.phase === "failed" ||
-            typeof body.success === "boolean"
+        if (body.running === true && observeRunning) {
+          // The release lookup may outlive the installer lock. Let the
+          // local-only status poll confirm activity before opening anything.
+          const terminalFile = hasTerminalUpdateFile(body)
           const existing = newUpdateAttempt(
             "update",
             body.latest ?? "",
@@ -243,11 +235,8 @@ export function SoftwareUpdateCard() {
           )
           rememberAttempt({
             ...existing,
+            watchOnly: true,
             accepted: true,
-            observedRunning: !terminalFile,
-            lastUpdatedAt: body.updated_at ?? null,
-            phase: terminalFile ? "preparing" : (body.phase ?? "preparing"),
-            percent: terminalFile ? 0 : (body.percent ?? 0),
           })
           if (terminalFile)
             setStatus((previous) =>
@@ -262,8 +251,6 @@ export function SoftwareUpdateCard() {
                   }
                 : previous
             )
-          setOpen(true)
-          setShowResult(true)
         }
         setError(
           body.check_error
@@ -368,11 +355,27 @@ export function SoftwareUpdateCard() {
         if (!ownsResponse()) return false
         const result = observeUpdateProgress(attemptRef.current!, progress)
         if (!result.apply) {
+          if (current.watchOnly && !progress.running) {
+            // CLI installs can finish without ever writing a web update file.
+            // End observation without attributing an older success or failure.
+            rememberAttempt(null)
+            setNotice(null)
+            setError(null)
+            setShowResult(false)
+            setStatus(null)
+            void refresh(false, false)
+            return false
+          }
           setNotice(updateAttemptNotice(result.attempt))
           return
         }
+        if (progress.running && autoOpen.current) {
+          autoOpen.current = false
+          setOpen(true)
+        }
+        setShowResult(true)
         setStatus((previous) => ({
-          ...(previous ?? emptyUpdateStatus()),
+          ...(previous ?? { ...emptyUpdateStatus(), latest: current.target }),
           ...progress,
         }))
         setError(null)
@@ -399,7 +402,7 @@ export function SoftwareUpdateCard() {
         if (ownsResponse()) setNotice("resultUnknown")
       },
     })
-  }, [attempt?.id, attempt?.pollUntil, rememberAttempt, starting, t])
+  }, [attempt?.id, attempt?.pollUntil, refresh, rememberAttempt, starting, t])
 
   useEffect(() => {
     if (attempt || !showResult || status?.phase !== "completed") return
@@ -415,6 +418,7 @@ export function SoftwareUpdateCard() {
     if (attemptRef.current || starting || backupPending || savingChannel) return
     const selection = kind === "update" ? softwareUpdateRequest(status) : null
     if (kind === "update" && !selection) return
+    autoOpen.current = false
     setConfirmInstall(false)
     setConfirmRollback(false)
     setShowResult(true)
@@ -617,6 +621,7 @@ export function SoftwareUpdateCard() {
           // Polling and duplicate-POST prevention belong to the saved attempt.
           setOpen(nextOpen)
           if (!nextOpen) {
+            autoOpen.current = false
             setConfirmInstall(false)
             setConfirmRollback(false)
           }

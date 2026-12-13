@@ -34,6 +34,58 @@ const status = {
     pools: {},
   },
 }
+async function checkTabStrip(page, label) {
+  const bar = page.getByRole("tablist", { name: "Разделы nfqws2" })
+  const button = bar.getByRole("tab", {
+    name: label,
+    exact: true,
+    selected: true,
+  })
+  const metrics = await button.evaluate(async (tab) => {
+    const strip = tab.parentElement
+    const indicator = strip.querySelector(".keen-tab-indicator")
+    const buttons = Array.from(strip.querySelectorAll('[role="tab"]'))
+    const rect = tab.getBoundingClientRect()
+    const center = (el) => {
+      const r = el.getBoundingClientRect()
+      return r.left + r.width / 2
+    }
+    const mobile = matchMedia("(width < 640px)").matches
+    // Sample the mobile border immediately: an animation or a screenshot
+    // that fast-forwards it must not mask a stale underline.
+    if (!mobile) {
+      await Promise.all(indicator.getAnimations().map((anim) => anim.finished))
+    }
+    const style = getComputedStyle(tab)
+    const line = mobile ? tab : indicator
+    return {
+      width: innerWidth,
+      visible: buttons.filter(
+        (b) =>
+          b.offsetWidth > 0 &&
+          b.scrollWidth <= b.clientWidth &&
+          b.scrollHeight <= b.clientHeight
+      ).length,
+      fits: strip.scrollWidth <= strip.clientWidth,
+      underline: mobile
+        ? indicator.offsetWidth === 0 &&
+          style.borderBottomWidth === "2px" &&
+          style.borderBottomColor ===
+            getComputedStyle(indicator).backgroundColor &&
+          buttons.every(
+            (b) =>
+              b === tab ||
+              getComputedStyle(b).borderBottomColor !== style.borderBottomColor
+          )
+        : Math.abs(indicator.getBoundingClientRect().width - rect.width) <= 1,
+      offset: Math.abs(center(line) - center(tab.querySelector("span"))),
+    }
+  })
+  const detail = label + " " + JSON.stringify(metrics)
+  assert.equal(metrics.visible, 4, detail)
+  assert.ok(metrics.fits && metrics.underline && metrics.offset <= 1, detail)
+}
+
 async function checkProfiles(browser, origin) {
   const root = path.resolve(
     __dirname,
@@ -64,55 +116,101 @@ async function checkProfiles(browser, origin) {
         return route.fulfill({
           json: {
             ...status,
-            version: "1.5.2",
+            version: "1.5.3",
+            files: [
+              {
+                category: "config",
+                name: "nfqws2.conf",
+                size: active.content.length,
+              },
+              { category: "list", name: "user.list", size: 12 },
+              { category: "lua", name: "example.lua", size: 15 },
+            ],
             active_strategy: active.name,
             strategies: profiles,
           },
         })
-      const action = req.postDataJSON().action
+      const { action, category } = req.postDataJSON()
       if (action === "read_file")
-        return route.fulfill({ json: { content: active.content } })
+        return route.fulfill({
+          json: {
+            content:
+              category === "list"
+                ? "example.org\n"
+                : category === "lua"
+                  ? "-- demo script\n"
+                  : active.content,
+          },
+        })
       if (action === "check_update")
         return route.fulfill({ json: { available: false } })
       errors.push("unexpected action: " + action)
       return route.abort()
     })
     await page.goto(origin + "/?profiles")
+    const main = page.getByRole("button", { name: "Обслуживание", exact: true })
+    await main.waitFor().catch(async (err) => {
+      console.error(
+        errors,
+        (await page.locator("body").innerText()).slice(0, 320)
+      )
+      throw err
+    })
     const version = page.getByText("Выбрать версию nfqws2", { exact: true })
-    await version.waitFor()
-    for (const title of ["Безопасный", "Сбалансированный", "Максимальный"]) {
-      const profile = page.getByText(title, { exact: true }).first()
-      await profile.waitFor()
-      const box = await profile.boundingBox()
-      assert.ok(box.y < (await version.boundingBox()).y)
-    }
+    assert.equal(await version.isVisible(), false)
     const primary = ["1.5.2 01 safe", "1.5.2 02 balanced", "1.5.2 03 max"]
-    for (const name of primary) {
-      const card = page
-        .getByRole("listitem")
-        .filter({ has: page.getByText(name, { exact: true }) })
-      await card.waitFor()
-      assert.ok((await card.boundingBox()).y < (await version.boundingBox()).y)
-      if (name === active.name) {
-        assert.ok(
-          await card
-            .getByRole("button", { name: "Применена", exact: true })
-            .isDisabled()
-        )
+    for (const [i, title] of ["Safe", "Balanced", "Max"].entries()) {
+      const pick = page.getByRole("button", {
+        name: new RegExp("^" + title + "\\b"),
+      })
+      await pick.click()
+      assert.equal(await pick.getAttribute("aria-pressed"), "true")
+      const review = page.getByRole("button", { name: "Сравнить", exact: true })
+      if (title === "Balanced") {
+        assert.equal(await review.count(), 0)
       } else {
-        await card
-          .getByRole("button", { name: "Применить", exact: true })
-          .click()
+        if (title === "Max") {
+          await page.getByText(/работа звонков не гарантируется/).waitFor()
+        }
+        await review.click()
         const dialog = page.getByRole("dialog")
         await dialog.waitFor()
-        assert.ok((await dialog.innerText()).includes("«" + name + "»"))
+        assert.ok((await dialog.innerText()).includes("«" + primary[i] + "»"))
+        await dialog.getByText("Изменённые параметры").waitFor()
         await page.keyboard.press("Escape")
         await dialog.waitFor({ state: "hidden" })
       }
+      await page.getByRole("button", { name: "Подробнее", exact: true }).click()
+      const breakdown = page.getByRole("radio", { name: "Разбор", exact: true })
+      await breakdown.waitFor()
+      await page.getByRole("radio", { name: "Текст", exact: true }).click()
+      const raw = page.locator("textarea")
+      await raw.waitFor()
+      assert.equal(
+        await raw.inputValue(),
+        profiles
+          .find((p) => p.name === primary[i])
+          .content.replace(/\r\n/g, "\n")
+      )
+      if (title === "Max") {
+        await raw.scrollIntoViewIfNeeded()
+        await page.screenshot({
+          path: path.join(output, "nfqws-text-" + width + ".png"),
+          animations: "disabled",
+        })
+      }
+      await breakdown.click()
+      await raw.waitFor({ state: "hidden" })
+      await page.getByRole("button", { name: "Закрыть редактор" }).click()
+      await page.getByRole("button", { name: "Сбросить выбор" }).click()
     }
+    await main.click()
+    await version.waitFor()
+    await main.click()
+    await version.waitFor({ state: "hidden" })
     const more = page
       .locator("details")
-      .filter({ hasText: "Другие стратегии 1.5.2 (13)" })
+      .filter({ hasText: "Другие встроенные стратегии (13)" })
     const rollback = page
       .locator("details")
       .filter({ hasText: "Показать старые пресеты" })
@@ -148,7 +246,98 @@ async function checkProfiles(browser, origin) {
     assert.deepEqual(errors, [])
     await page.screenshot({
       path: path.join(output, "nfqws-profiles-" + width + ".png"),
+      animations: "disabled",
     })
+    const tabs = page.getByRole("tab")
+    assert.equal(await tabs.count(), 4)
+    assert.ok(
+      await tabs.evaluateAll((items) =>
+        items.every((t) => t.scrollWidth <= t.clientWidth)
+      )
+    )
+    await page.locator("input[accept='.conf']").setInputFiles({
+      name: "local.conf",
+      mimeType: "text/plain",
+      buffer: Buffer.from(
+        'NFQWS_BASE_ARGS="--blob=test:@/opt/usr/share/keen-pbr/nfqws-blobs/demo.bin"\n'
+      ),
+    })
+    const importDialog = page.getByRole("dialog")
+    await importDialog.getByText("Замена путей в черновике").waitFor()
+    await importDialog.getByRole("textbox").fill(primary[0])
+    const openDraft = importDialog.getByRole("button", {
+      name: "Открыть черновик",
+    })
+    assert.ok(await openDraft.isDisabled())
+    await importDialog.getByRole("textbox").fill("import-check")
+    await openDraft.click()
+    const editor = page.locator("textarea")
+    await editor.waitFor()
+    assert.ok(
+      (await editor.inputValue()).includes("@/opt/etc/nfqws2/blobs/demo.bin")
+    )
+    await page.getByRole("tab", { name: "Файлы и списки", exact: true }).click()
+    await checkTabStrip(page, "Файлы и списки")
+    await page.getByRole("radio", { name: "Списки", exact: true }).waitFor()
+    await page
+      .getByText("user.list", { exact: true })
+      .filter({ visible: true })
+      .first()
+      .waitFor()
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.screenshot({
+      path: path.join(output, "nfqws-tabs-" + width + ".png"),
+      clip: {
+        x: 0,
+        y: 0,
+        width: Math.min(width, 565),
+        height: width < 640 ? 250 : 196,
+      },
+    })
+    await page.screenshot({
+      path: path.join(output, "nfqws-files-" + width + ".png"),
+    })
+    if (width === 360) {
+      for (const w of [390, 430, 640, 844, 360]) {
+        await page.setViewportSize({ width: w, height: w >= 640 ? 390 : 940 })
+        await page.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolve))
+            )
+        )
+        await checkTabStrip(page, "Файлы и списки")
+        if (w === 390)
+          await page.screenshot({
+            path: path.join(output, "nfqws-files-390.png"),
+          })
+      }
+    }
+    await page.getByRole("radio", { name: "Lua-скрипты", exact: true }).click()
+    await page
+      .getByText("example.lua", { exact: true })
+      .filter({ visible: true })
+      .first()
+      .waitFor()
+    await tabs.filter({ hasText: "Настройки" }).click()
+    await checkTabStrip(page, "Настройки")
+    const builder = page
+      .locator("summary")
+      .filter({ hasText: "Конструктор стратегии" })
+    await builder.waitFor()
+    assert.ok(await builder.evaluate((el) => el.parentElement.open))
+    await page.screenshot({
+      path: path.join(output, "nfqws-builder-" + width + ".png"),
+      animations: "disabled",
+    })
+    await tabs.filter({ hasText: "Диагностика" }).click()
+    await checkTabStrip(page, "Диагностика")
+    await page.getByText("История переключения стратегий").waitFor()
+    await tabs.filter({ hasText: "Стратегии" }).click()
+    await checkTabStrip(page, "Стратегии")
+    await editor.waitFor()
+    assert.ok((await editor.inputValue()).includes("demo.bin"))
+    assert.deepEqual(errors, [])
     await page.close()
   }
 }

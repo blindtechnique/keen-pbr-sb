@@ -30,12 +30,16 @@ struct ResolverStreamOperation {
     std::function<void(
         const ResolverStreamOperation&,
         const ResolverStreamResult&)> completion;
+    // Optional read-only proof under the same claim, on the I/O thread.
+    // If it fails the hook still needs its own exact stream completion.
+    std::function<bool()> confirm_unchanged;
 };
 
 struct ResolverStreamResult {
     bool completed{false};
     int hook_exit_code{0};
     std::string error;
+    bool reused{false};
 };
 
 // A deliberately policy-free handoff for resolver stream I/O. The daemon's

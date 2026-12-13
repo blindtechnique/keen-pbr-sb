@@ -49,6 +49,13 @@ TEST_CASE("nflog: packet parser accepts metadata and payload") {
     builder.put_u32_be(NFULA_IFINDEX_INDEV, 2);
     const uint8_t payload[] = {0x45, 0x00, 0x00, 0x14};
     builder.put(NFULA_PAYLOAD, payload, sizeof(payload));
+    const uint8_t ct[] = {4, 0, 1, 0};
+    bool with_ct = false;
+    SUBCASE("no conntrack metadata") {}
+    SUBCASE("conntrack metadata beyond older kernel headers") {
+        builder.put(uapi::kNfulaCt, ct, sizeof(ct));
+        with_ct = true;
+    }
     builder.end();
     LoggedPacket packet;
     REQUIRE(parse_nflog_packet(one_message(builder), packet));
@@ -57,6 +64,8 @@ TEST_CASE("nflog: packet parser accepts metadata and payload") {
     CHECK(packet.mark == 0xfeedbeef);
     CHECK(packet.indev == 2);
     CHECK(packet.payload.size() == sizeof(payload));
+    REQUIRE(packet.conntrack_attrs.size() == (with_ct ? sizeof(ct) : 0U));
+    if (with_ct) CHECK(std::memcmp(packet.conntrack_attrs.data(), ct, sizeof(ct)) == 0);
 }
 
 TEST_CASE("nflog: malformed packet is rejected") {

@@ -36,6 +36,7 @@ import { ListRefreshRouteFields } from "@/components/lists/list-refresh-route-fi
 import { InterfaceMultiSelectList } from "@/components/shared/interface-picker"
 import { OutboundSelect } from "@/components/shared/outbound-select"
 import { TunnelProbeHosts } from "@/components/shared/tunnel-probe-hosts"
+import { TunnelProbeResult } from "@/components/shared/tunnel-probe-result"
 import { ListIdentityLabel } from "@/components/shared/list-identity-label"
 import { ListPlaceholder } from "@/components/shared/list-placeholder"
 import { MultiSelectList } from "@/components/shared/multi-select-list"
@@ -269,46 +270,12 @@ const INITIAL_DEFERRED_SETTINGS_STATE: Record<
 // изменение маршрута и на практике необратимое, — и кого придержал реестр:
 // именно про них человек может захотеть решить сам.
 function TunnelProbeLastPass() {
-  const { t } = useTranslation()
   const query = useGetTunnelProbeState()
   const state = query.data?.status === 200 ? query.data.data : undefined
 
   if (!state) return null
 
-  const routed = state.routed ?? []
-  const heldBack = state.held_back ?? []
-
-  return (
-    <div className="space-y-1 text-[13px] text-muted-foreground">
-      {state.refusal ? (
-        <p>
-          {t("pages.settings.general.tunnelProbeRefused", {
-            reason: state.refusal,
-          })}
-        </p>
-      ) : state.ever_ran ? (
-        <p>{state.summary}</p>
-      ) : (
-        <p>{t("pages.settings.general.tunnelProbeNoPassYet")}</p>
-      )}
-
-      {routed.length > 0 ? (
-        <p className="text-foreground">
-          {t("pages.settings.general.tunnelProbeRouted", {
-            hosts: routed.join(", "),
-          })}
-        </p>
-      ) : null}
-
-      {heldBack.length > 0 ? (
-        <p>
-          {t("pages.settings.general.tunnelProbeHeldBack", {
-            hosts: heldBack.join(", "),
-          })}
-        </p>
-      ) : null}
-    </div>
-  )
+  return <TunnelProbeResult state={state} />
 }
 
 export function GeneralConfigPage() {

@@ -10,6 +10,8 @@
 // daemon.hpp only forward-declares the scheduler; arming a repeating task
 // needs the definition.
 #include "scheduler.hpp"
+#include "tunnel_probe_route.hpp"
+#include "../config/config_writer.hpp"
 
 #include "../health/differential_probe.hpp"
 #include "../health/nfqws_scan_source.hpp"
@@ -25,6 +27,11 @@
 #include <utility>
 
 namespace keen_pbr3 {
+
+TunnelProbeSetupResult RuntimeStateStore::tunnel_probe_setup(const Config& config) const {
+    KPBR_SHARED_LOCK(lock, mutex_);
+    return resolve_applied_tunnel_probe_setup(config, snapshot_);
+}
 
 void Daemon::schedule_tunnel_probe() {
     // The interval belongs to the configuration, so the timer cannot simply be
@@ -49,12 +56,13 @@ void Daemon::schedule_tunnel_probe() {
     scheduler_->schedule_repeating(
         kTick,
         [this]() {
-            const auto resolved = resolve_tunnel_probe_setup(active_config_snapshot_->config);
-            if (!resolved.setup.has_value()) return;
+            const auto& probe = active_config_snapshot_->config.tunnel_probe;
+            if (!probe || !probe->enabled.value_or(false)) return;
 
             const auto now = std::chrono::steady_clock::now();
+            const auto interval = probe->interval_ms.value_or(60000);
             const auto due = std::chrono::milliseconds(
-                static_cast<std::int64_t>(resolved.setup->interval_ms));
+                interval >= 60000 && interval <= 86400000 ? interval : 60000);
             if (tunnel_probe_last_pass_.has_value() &&
                 now - *tunnel_probe_last_pass_ < due) {
                 return;
@@ -76,7 +84,9 @@ void Daemon::schedule_tunnel_probe() {
 void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
     auto& log = Logger::instance();
     try {
-        if (!tunnel_probe_task_) {
+        const auto cache_dir = config.daemon && config.daemon->cache_dir
+            ? *config.daemon->cache_dir : std::string{"/var/cache/keen-pbr"};
+        if (!tunnel_probe_task_ || cache_dir != tunnel_probe_cache_dir_) {
             TunnelProbeTask::Io io;
             io.read_file = [](const std::string& path) {
                 return read_whole_file(path);
@@ -102,10 +112,12 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
                         std::chrono::system_clock::now().time_since_epoch()).count());
             };
             io.load_review = load_tunnel_probe_review;
+            auto registry = std::make_shared<ProbeRegistry>(cache_dir, io.clock_unix_ms);
+            io.use_local_registry(registry);
             io.save_review = save_tunnel_probe_review;
             io.current_setup = [this]() {
                 const auto active = config_store_.pin_active_snapshot();
-                return resolve_tunnel_probe_setup(active->config).setup;
+                return runtime_state_store_.tunnel_probe_setup(active->config).setup;
             };
             io.stat_log = [](const std::string& path,
                              std::uint64_t& size,
@@ -147,11 +159,12 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
             };
             io.write_file = [](const std::string& path,
                                const std::string& contents) {
-                std::ofstream out(path, std::ios::binary | std::ios::trunc);
-                if (!out.is_open()) return false;
-                out << contents;
-                out.flush();
-                return out.good();
+                try {
+                    write_file_atomically(path, contents);
+                    return true;
+                } catch (const std::exception&) {
+                    return false;
+                }
             };
             io.run_probe = [](const DifferentialProbeRequest& request) {
                 auto transport = default_http_transport();
@@ -170,9 +183,18 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
             };
             tunnel_probe_task_ =
                 std::make_unique<TunnelProbeTask>(std::move(io));
+            tunnel_probe_registry_ = std::move(registry);
+            tunnel_probe_cache_dir_ = cache_dir;
         }
 
-        const auto outcome = tunnel_probe_task_->run(config);
+        const auto resolved = runtime_state_store_.tunnel_probe_setup(config);
+        if (resolved.setup && resolved.setup->require_registry_confirmation) {
+            // Never wait on a feed transfer in the control loop or a probe.
+            blocking_executor_.try_post("probe-registry", [registry = tunnel_probe_registry_]() {
+                registry->maintain(*default_http_transport());
+            });
+        }
+        const auto outcome = tunnel_probe_task_->run(config, resolved);
 
         // Published before anything is logged, so a panel can show the pass
         // whatever the log level is - and a router's log level is `warn`,
@@ -187,6 +209,10 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
         report.remaining = outcome.remaining;
         report.routed = outcome.appended;
         report.held_back = outcome.unconfirmed;
+        report.registry_status = outcome.registry.state;
+        report.registry_updated_at_unix_ms = outcome.registry.source_ms;
+        report.registry_unknown = outcome.registry_unknown;
+        report.registry_pending = outcome.registry_pending;
         report.finished_at_unix_ms = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch())
@@ -204,9 +230,7 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
             // stops producing the evidence that put it there.
             log.warn("Tunnel probe routed {} host(s) through '{}': {}",
                      outcome.appended.size(),
-                     config.tunnel_probe.has_value()
-                         ? config.tunnel_probe->outbound.value_or(std::string{})
-                         : std::string{},
+                     resolved.setup->outbound_tag,
                      TunnelProbeTask::describe(outcome));
         } else {
             log.info("Tunnel probe: {}", TunnelProbeTask::describe(outcome));

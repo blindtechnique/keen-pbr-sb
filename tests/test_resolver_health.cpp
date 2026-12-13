@@ -24,6 +24,27 @@ ResolverConfigHashProbeResult make_probe_result(ResolverConfigHashProbeStatus st
 
 } // namespace
 
+TEST_CASE("DNS reuse requires a live active marker and a matching full hash") {
+    const std::string hash = "0123456789abcdef0123456789abcdef";
+    const std::string active = "1700000000|active|runtime_active";
+    auto probe = make_probe_result(ResolverConfigHashProbeStatus::SUCCESS, 1700000000, hash);
+    CHECK(resolver_reuse_confirmed(hash, probe, active));
+    CHECK(resolver_reuse_confirmed(hash, probe, "1700000001|active|runtime_active"));
+    CHECK_FALSE(resolver_reuse_confirmed(hash, probe, "1699999999|active|runtime_active"));
+    CHECK_FALSE(resolver_reuse_confirmed(hash, probe, "1700000030|active|runtime_active"));
+    CHECK_FALSE(resolver_reuse_confirmed("", probe, active));
+    CHECK_FALSE(resolver_reuse_confirmed("fedcba9876543210fedcba9876543210", probe, active));
+    CHECK_FALSE(resolver_reuse_confirmed(hash, probe, std::nullopt));
+    CHECK_FALSE(resolver_reuse_confirmed(hash, probe, "1700000000|fallback|not_ready"));
+    CHECK_FALSE(resolver_reuse_confirmed(hash, probe, "1700000000|active|unexpected"));
+    CHECK_FALSE(resolver_reuse_confirmed(hash, probe, "missing"));
+    probe.parsed_value.ts.reset();
+    CHECK_FALSE(resolver_reuse_confirmed(hash, probe, active));
+    probe.parsed_value.ts = 1700000000;
+    probe.status = ResolverConfigHashProbeStatus::QUERY_FAILED;
+    CHECK_FALSE(resolver_reuse_confirmed(hash, probe, active));
+}
+
 TEST_CASE("resolver health: matching live TXT yields healthy converged state") {
     const auto probe = make_probe_result(
         ResolverConfigHashProbeStatus::SUCCESS,

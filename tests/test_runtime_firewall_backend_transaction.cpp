@@ -1,9 +1,14 @@
 #include <doctest/doctest.h>
 
+#include "../src/config/rule_edit.hpp"
 #include "../src/daemon/runtime_firewall_backend_transaction.hpp"
+#include "../src/daemon/runtime_resolver_generation_snapshot.hpp"
+#include "../src/log/apply_timings.hpp"
 #include "../src/lists/list_entry_visitor.hpp"
 
 #include <filesystem>
+#include <fstream>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -49,10 +54,13 @@ public:
     bool refuse_rules_only_commit{false};
     bool refuse_preserve_sets_commit{false};
     bool refusal_is_external_repair{false};
+    std::size_t loaded_entries{0};
+    std::function<void()> on_rules_only;
 
     void prepare_apply(FirewallApplyMode mode) override {
         record("stage", mode);
         prepared_modes.push_back(mode);
+        if (mode == FirewallApplyMode::RulesOnly && on_rules_only) on_rules_only();
         if (mode == FirewallApplyMode::RulesOnly &&
             refuse_rules_only_stage) {
             throw FirewallRulesOnlyError(
@@ -97,7 +105,7 @@ public:
     std::unique_ptr<ListEntryVisitor> create_batch_loader(
         const std::string&) override {
         return std::make_unique<FunctionalVisitor>(
-            [](EntryType, std::string_view) {});
+            [this](EntryType, std::string_view) { ++loaded_entries; });
     }
 
     void apply(FirewallApplyMode mode) override {
@@ -308,6 +316,311 @@ RuntimeFirewallBackendTransactionInput meta_transaction_input(
 
 } // namespace
 
+TEST_CASE("rule reuse rejects unpinned sources and changes to a remote list") {
+    struct LocalTransport final : HttpTransport {
+        std::string body = "first.example\n";
+        HttpTransportResponse perform(const HttpTransportRequest&) override {
+            HttpTransportResponse response;
+            response.status_code = 200;
+            response.body = body;
+            return response;
+        }
+    };
+    BackendTransactionTempDirectory temp;
+    auto transport = std::make_shared<LocalTransport>();
+    CacheManager cache(temp.path(), kDefaultMaxFileSizeBytes, transport);
+    cache.ensure_dir();
+    const std::string url = "https://example.test/addresses.txt";
+    REQUIRE(cache.download("seam", url).updated());
+    RuntimeResolverGenerationInput desired;
+    desired.config = list_transaction_config();
+    desired.config.dns = nlohmann::json::parse(R"({
+        "servers":[{"tag":"primary","address":"192.0.2.53"}],
+        "fallback":["primary"],"system_resolver":{"address":"127.0.0.1"}
+    })").get<DnsConfig>();
+    auto& list = desired.config.lists->at("seam");
+    list.ip_cidrs.reset();
+    list.url = url;
+    desired.list_max_file_size_bytes = cache.max_file_size();
+    desired.list_cache_snapshot = cache.capture_generation({"seam"});
+    desired.generation = 1;
+    auto live = build_runtime_resolver_generation_snapshot(desired);
+    ++desired.generation;
+    desired.config.route->rules->front().dest_port = "8443";
+    desired.list_cache_snapshot = cache.capture_generation({"seam"});
+    REQUIRE(reuse_rule_edit_generation(live, desired));
+    SUBCASE("changed pinned body") {
+        transport->body = "second.example\n";
+        REQUIRE(cache.download("seam", url).updated());
+        desired.list_cache_snapshot = cache.capture_generation({"seam"});
+    }
+    SUBCASE("incomplete snapshots") {
+        live.list_cache_snapshot = desired.list_cache_snapshot = cache.capture_generation({});
+    }
+    SUBCASE("body belongs to an old URL in both snapshots") {
+        list.url = "https://example.test/replacement.txt";
+        live.config.lists->at("seam") = list;
+    }
+    SUBCASE("identical paths are not proof of file content") {
+        list.url.reset();
+        list.file = "/tmp/local.txt";
+        live.config.lists->at("seam") = list;
+    }
+    SUBCASE("inline list edit") {
+        list.domains = std::vector<std::string>{"added.example"};
+    }
+    CHECK_FALSE(reuse_rule_edit_generation(live, desired));
+}
+
+TEST_CASE("direct rule reuse is limited to one existing list and one exit switch") {
+    const auto base = parse_config(R"json({
+        "outbounds": [
+          {"tag":"vpn","type":"interface","interface":"nwg0"},
+          {"tag":"wan","type":"table","table":254}
+        ],
+        "lists": {
+          "apple":{"domains":["one.example"]},
+          "other":{"domains":["two.example"]}
+        },
+        "route":{"rules":[
+          {"id":"first","list":["apple"],"outbound":"vpn"},
+          {"id":"second","list":["other"],"outbound":"wan"}
+        ]}
+    })json");
+    auto next = base;
+    auto& first = next.route->rules->front();
+    first.outbound = "wan";
+    REQUIRE(rule_edit::single_list_switch(base, next));
+    CHECK(rule_edit::single_list_switch(next, base));
+    SUBCASE("no change") { first.outbound = "vpn"; }
+    SUBCASE("another rule moved") { next.route->rules->back().outbound = "vpn"; }
+    SUBCASE("port also changed") { first.dest_port = "443"; }
+    SUBCASE("new exit") { first.outbound = "unknown"; }
+    SUBCASE("changed exit definition") { next.outbounds->back().table = 123; }
+    SUBCASE("different rule identity") { first.id = "replacement"; }
+    SUBCASE("disabled rule") { first.enabled = false; }
+    SUBCASE("two lists") { first.list->push_back("other"); }
+    CHECK_FALSE(rule_edit::single_list_switch(base, next));
+}
+
+TEST_CASE("port edit reuses a complete DNS and firewall plan for ten thousand addresses") {
+    BackendTransactionTempDirectory temp;
+    auto config = list_transaction_config();
+    bool switch_exit = false;
+    bool staged = true;
+    SUBCASE("staged port") {}
+    SUBCASE("one list exit via panel") { switch_exit = true; }
+    SUBCASE("one list exit without a draft") { switch_exit = true; staged = false; }
+    if (switch_exit) {
+        config.route->rules->front().id = "catalog_seam";
+        Outbound wan;
+        wan.type = OutboundType::TABLE;
+        wan.table = 254;
+        wan.tag = "wan";
+        config.outbounds->push_back(wan);
+    }
+    config.dns = nlohmann::json::parse(R"({
+        "servers":[{"tag":"primary","address":"192.0.2.53"}],
+        "fallback":["primary"],"system_resolver":{"address":"127.0.0.1"}
+    })").get<DnsConfig>();
+    auto& ips = *config.lists->at("seam").ip_cidrs;
+    ips.clear();
+    for (unsigned i = 0; i < 10000; ++i) {
+        ips.emplace_back("198.18." + std::to_string(i / 256) + "." +
+                         std::to_string(i % 256));
+    }
+    auto input = transaction_input(temp.path() / "cache", std::move(config),
+        FirewallApplyMode::PreserveSets, {"seam"});
+    input.list_max_file_size_bytes = 1024U * 1024U;
+    if (switch_exit) input.outbound_marks["wan"] = 0x00080000U;
+    RuntimeResolverGenerationInput desired;
+    desired.config = input.config;
+    desired.generation = input.runtime_generation;
+    desired.list_cache_snapshot = input.list_cache_snapshot;
+    desired.list_max_file_size_bytes = input.list_max_file_size_bytes;
+    const auto live = build_runtime_resolver_generation_snapshot(desired);
+    BackendTransactionFirewall firewall;
+    BackendTransactionMetaServices meta;
+    const auto initial = execute_runtime_firewall_backend_transaction(input, firewall, meta);
+    REQUIRE(initial.committed());
+    REQUIRE(firewall.loaded_entries > 0);
+
+    ++desired.generation;
+    if (switch_exit) {
+        desired.config.route->rules->front().outbound = "wan";
+    } else {
+        desired.config.route->rules->front().dest_port = "8443";
+        CHECK_FALSE(reuse_rule_edit_generation(live, desired, false));
+    }
+    input.config = desired.config;
+    input.runtime_generation = desired.generation;
+    input.previous_rules = initial.committed_firewall->rule_states;
+    input.previous_list_usage = initial.committed_firewall->list_usage;
+    input.previous_list_content_state = initial.committed_firewall->list_content_state;
+    input.previous_list_fingerprints = input.requested_list_fingerprints =
+        input.list_cache_snapshot->fingerprints();
+    REQUIRE_FALSE(input.previous_list_fingerprints.empty());
+
+    auto full = ApplyTimings::create();
+    auto reuse = ApplyTimings::create();
+    REQUIRE(full);
+    REQUIRE(reuse);
+    const ApplyTimingScope full_scope(full);
+    ApplyTimer full_plan(ApplyStage::dns_plan);
+    const auto fresh = build_runtime_resolver_generation_snapshot(desired);
+    full_plan.finish();
+    const auto reference = execute_runtime_firewall_backend_transaction(input, firewall, meta);
+    REQUIRE(reference.committed());
+    const auto before = firewall.loaded_entries;
+
+    const ApplyTimingScope reuse_scope(reuse);
+    ApplyTimer reuse_plan(ApplyStage::dns_plan);
+    const auto next = reuse_rule_edit_generation(live, desired, staged);
+    reuse_plan.finish();
+    REQUIRE(next);
+    CHECK(next->expected_hash == fresh.expected_hash);
+    input.requested_mode = FirewallApplyMode::RulesOnly;
+    const auto result = execute_runtime_firewall_backend_transaction(input, firewall, meta);
+    REQUIRE(result.committed());
+    CAPTURE(full->server_timing());
+    CAPTURE(reuse->server_timing());
+    CHECK(result.committed_firewall->mode == FirewallApplyMode::RulesOnly);
+    CHECK_FALSE(result.rules_only_fallback);
+    CHECK(firewall.loaded_entries == before);
+    REQUIRE(result.committed_firewall->rule_states.size() == 1);
+    REQUIRE(reference.committed_firewall->rule_states.size() == 1);
+    CHECK(result.committed_firewall->rule_states.front().fwmark ==
+          reference.committed_firewall->rule_states.front().fwmark);
+    if (switch_exit) CHECK(result.committed_firewall->rule_states.front().fwmark == 0x00080000U);
+    CHECK(result.committed_firewall->list_content_state.static_destinations ==
+          reference.committed_firewall->list_content_state.static_destinations);
+    CHECK(reuse->server_timing().find("firewall_reuse;dur=") != std::string::npos);
+    CHECK(reuse->server_timing().find("firewall_stage") == std::string::npos);
+}
+
+TEST_CASE("Apple switch with active file-backed probe list: reuse only unchanged bytes") {
+    BackendTransactionTempDirectory temp;
+    const auto path = temp.path() / "found-by-probe.lst";
+    std::ofstream(path).close();
+    auto config = parse_config(R"json({
+        "outbounds": [
+          {"tag":"vpn","type":"interface","interface":"nwg0"},
+          {"tag":"wan","type":"table","table":254}
+        ],
+        "lists": {
+          "apple":{"domains":["apple.example"],"ip_cidrs":["192.0.2.1"]},
+          "learned":{"domains":["previous.example"]}
+        },
+        "route":{"rules":[
+          {"id":"catalog_apple","list":["apple"],"outbound":"vpn"},
+          {"id":"probe","list":["learned"],"outbound":"vpn"}
+        ]},
+        "dns":{"servers":[{"tag":"primary","address":"192.0.2.53"}],
+               "fallback":["primary"],"system_resolver":{"address":"127.0.0.1"}}
+    })json");
+    config.lists->at("learned").file = path.string();
+    auto input = transaction_input(temp.path() / "cache", config, FirewallApplyMode::PreserveSets);
+    CacheManager cache(temp.path() / "cache", input.list_max_file_size_bytes);
+    const auto capture = [&] {
+        return cache.capture_generation({"apple","learned"}, &*input.config.lists);
+    };
+    input.outbound_marks["wan"] = 0x00080000U;
+    input.list_cache_snapshot = capture();
+    RuntimeResolverGenerationInput desired;
+    desired.config = config;
+    desired.generation = input.runtime_generation;
+    desired.list_cache_snapshot = input.list_cache_snapshot;
+    desired.list_max_file_size_bytes = input.list_max_file_size_bytes;
+    const auto live = build_runtime_resolver_generation_snapshot(desired);
+    BackendTransactionFirewall fw;
+    BackendTransactionMetaServices meta;
+    const auto initial = execute_runtime_firewall_backend_transaction(input, fw, meta);
+    REQUIRE(initial.committed());
+    input.previous_rules = initial.committed_firewall->rule_states;
+    input.previous_list_usage = initial.committed_firewall->list_usage;
+    input.previous_list_content_state = initial.committed_firewall->list_content_state;
+    input.previous_list_fingerprints = input.list_cache_snapshot->fingerprints();
+
+    input.config.route->rules->front().outbound = "wan";
+    desired.config = input.config;
+    ++desired.generation;
+    input.runtime_generation = desired.generation;
+    desired.list_cache_snapshot = input.list_cache_snapshot = capture();
+    input.requested_list_fingerprints = input.list_cache_snapshot->fingerprints();
+    const auto reused = reuse_rule_edit_generation(live, desired, false);
+    REQUIRE(reused);
+    const auto full = build_runtime_resolver_generation_snapshot(desired);
+    CHECK(reused->expected_hash == full.expected_hash);
+    const auto reference = execute_runtime_firewall_backend_transaction(input, fw, meta);
+    REQUIRE(reference.committed());
+    auto before = fw.loaded_entries;
+    input.requested_mode = FirewallApplyMode::RulesOnly;
+    bool drift = false;
+    const auto change = [&]() { std::ofstream(path) << "new.example\n"; };
+    SUBCASE("no other change") {}
+    SUBCASE("changed after DNS planning") {
+        change();
+        drift = true;
+    }
+    SUBCASE("changed during staging") {
+        fw.on_rules_only = change;
+        drift = true;
+    }
+    SUBCASE("atomic replacement by the probe during staging") {
+        fw.on_rules_only = [&]() {
+            const auto temp_list = temp.path() / "probe-next.lst";
+            std::ofstream(temp_list) << "new.example\n";
+            std::filesystem::rename(temp_list, path);
+        };
+        drift = true;
+    }
+    SUBCASE("uncaptured local list cannot authorize reuse") {
+        desired.list_cache_snapshot = cache.capture_generation({"apple","learned"});
+        CHECK_FALSE(reuse_rule_edit_generation(live, desired, false));
+        return;
+    }
+    SUBCASE("symlink is not a trusted file snapshot") {
+        const auto target = temp.path() / "target.lst";
+        std::filesystem::rename(path, target);
+        std::filesystem::create_symlink(target, path);
+        CHECK_FALSE(capture()->local_files_current());
+        CHECK_FALSE(reuse_rule_edit_generation(live, desired, false));
+        return;
+    }
+    SUBCASE("removed file") {
+        std::filesystem::remove(path);
+        CHECK_FALSE(reuse_rule_edit_generation(live, desired, false));
+        CHECK_FALSE(capture()->local_files_current());
+        return;
+    }
+    SUBCASE("new bytes of same length") {
+        change();
+        desired.list_cache_snapshot = capture();
+        std::ofstream(path) << "alt.example\n";
+        CHECK(desired.list_cache_snapshot->fingerprints() != capture()->fingerprints());
+        return;
+    }
+    const auto result = execute_runtime_firewall_backend_transaction(input, fw, meta);
+    REQUIRE(result.committed());
+    if (drift) {
+        CHECK_FALSE(reuse_rule_edit_generation(live, desired, false));
+        CHECK_FALSE(result.rules_only_fallback);
+        CHECK(result.committed_firewall->mode == FirewallApplyMode::PreserveSets);
+        CHECK(fw.loaded_entries > before);
+    } else {
+        CHECK(result.committed_firewall->mode == FirewallApplyMode::RulesOnly);
+        CHECK(fw.loaded_entries == before);
+        REQUIRE(result.committed_firewall->rule_states.size() == 2);
+        REQUIRE(reference.committed_firewall->rule_states.size() == 2);
+        for (std::size_t i = 0; i < 2; ++i) {
+            CHECK(result.committed_firewall->rule_states[i].fwmark ==
+                  reference.committed_firewall->rule_states[i].fwmark);
+        }
+        CHECK(result.committed_firewall->rule_states[0].fwmark == 0x00080000U);
+        CHECK(result.committed_firewall->rule_states[1].fwmark == 0x00070000U);
+    }
+}
+
 TEST_CASE("backend transaction runs Meta preflight before initial commit") {
     BackendTransactionTempDirectory temp;
     auto input = meta_transaction_input(
@@ -472,6 +785,9 @@ TEST_CASE("fallback Meta failure does not enter fallback commit") {
 }
 
 TEST_CASE("backend transaction returns one owned committed value") {
+    auto timings = ApplyTimings::create();
+    REQUIRE(timings);
+    const ApplyTimingScope scope(timings);
     BackendTransactionTempDirectory temp;
     auto input = transaction_input(
         temp.path() / "cache",
@@ -485,6 +801,8 @@ TEST_CASE("backend transaction returns one owned committed value") {
             input, firewall, meta_services);
 
     CHECK(result.committed());
+    CHECK(timings->server_timing().find("firewall_stage;dur=") == 0);
+    CHECK(timings->server_timing().find(", firewall_commit;dur=") != std::string::npos);
     CHECK(result.operation_serial == 17U);
     CHECK(result.runtime_generation == 23U);
     CHECK(result.commit_entered);
@@ -614,6 +932,9 @@ TEST_CASE("backend transaction never retries a failed fallback commit") {
 }
 
 TEST_CASE("backend transaction reports the exact stage failure phase") {
+    auto timings = ApplyTimings::create();
+    REQUIRE(timings);
+    const ApplyTimingScope scope(timings);
     BackendTransactionTempDirectory temp;
     auto input = transaction_input(
         temp.path() / "cache",
@@ -628,6 +949,8 @@ TEST_CASE("backend transaction reports the exact stage failure phase") {
             input, firewall, meta_services);
 
     CHECK_FALSE(result.committed());
+    CHECK(timings->server_timing().find("firewall_stage;dur=") == 0);
+    CHECK(timings->server_timing().find("firewall_commit") == std::string::npos);
     CHECK_FALSE(result.committed_firewall.has_value());
     REQUIRE(result.failure.has_value());
     CHECK(result.failure->phase ==

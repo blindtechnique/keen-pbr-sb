@@ -1,4 +1,5 @@
 #include "firewall_runtime.hpp"
+#include "../log/apply_timings.hpp"
 #include "../intercept/intercept_cleanup.hpp"
 #include "interception_rules.hpp"
 #include "../config/dns_learning.hpp"
@@ -989,6 +990,7 @@ StagedRuntimeFirewall stage_runtime_firewall_from_snapshot(
 
 void commit_runtime_firewall(Firewall& firewall,
                              const StagedRuntimeFirewall& staged) {
+    ApplyTimer commit(ApplyStage::firewall_commit);
     firewall.apply(staged.mode);
     if (staged.interception_update) staged.interception_update->commit();
 }

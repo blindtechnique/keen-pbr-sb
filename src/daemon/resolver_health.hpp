@@ -33,4 +33,13 @@ bool resolver_reload_required(std::string_view expected_hash,
                               std::string_view actual_hash,
                               api::ResolverLiveStatus live_status);
 
+bool resolver_reuse_confirmed(
+    std::string_view expected_hash,
+    const ResolverConfigHashProbeResult& probe,
+    const std::optional<std::string>& state_txt);
+
+// Blocking loopback check for the resolver worker only.
+bool probe_local_resolver_for_reuse(const std::string& address,
+                                    std::string_view expected_hash);
+
 } // namespace keen_pbr3

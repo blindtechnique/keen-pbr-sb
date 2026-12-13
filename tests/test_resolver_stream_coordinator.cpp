@@ -7,6 +7,7 @@
 #include <chrono>
 #include <functional>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -79,6 +80,50 @@ ResolverStreamOperation operation(std::string attempt_id,
 }
 
 } // namespace
+
+TEST_CASE("confirmed DNS reuse completes the exact claim without a hook or a receipt") {
+    std::atomic<int> hooks{0};
+    CoordinatorHarness harness;
+    auto op = operation("rule-edit", 8, [&] { ++hooks; return 0; });
+    op.confirm_unchanged = [] { return true; };
+    REQUIRE(harness.coordinator.request(std::move(op)) ==
+            ResolverStreamCoordinator::RequestResult::started);
+    REQUIRE(wait_until([&] { return harness.queued() == 1; }));
+    CHECK(harness.coordinator.in_flight());
+    harness.run_one();
+    REQUIRE(harness.results.size() == 1);
+    CHECK(harness.results.front().completed);
+    CHECK(harness.results.front().reused);
+    CHECK(hooks.load() == 0);
+    CHECK(harness.coordinator.wait_for_idle_for(100ms));
+}
+
+TEST_CASE("failed DNS reuse still needs the exact receipt or reports hook failure") {
+    for (const int exit_code : {0, 7}) {
+        std::atomic<int> hooks{0};
+        CoordinatorHarness harness;
+        auto op = operation("rule-edit", 8, [&] { ++hooks; return exit_code; });
+        op.confirm_unchanged = [exit_code] {
+            if (exit_code) throw std::runtime_error("probe failed");
+            return false;
+        };
+        REQUIRE(harness.coordinator.request(std::move(op)) ==
+                ResolverStreamCoordinator::RequestResult::started);
+        REQUIRE(wait_until([&] { return hooks.load() == 1; }));
+        if (!exit_code) {
+            harness.coordinator.notify_stream_completed("rule-edit", 7);
+            CHECK(harness.queued() == 0);
+            harness.coordinator.notify_stream_completed("rule-edit", 8);
+        }
+        REQUIRE(wait_until([&] { return harness.queued() == 1; }));
+        harness.run_one();
+        REQUIRE(harness.results.size() == 1);
+        CHECK_FALSE(harness.results.front().reused);
+        CHECK(harness.results.front().completed == (exit_code == 0));
+        CHECK(harness.results.front().hook_exit_code == exit_code);
+        CHECK(hooks.load() == 1);
+    }
+}
 
 TEST_CASE("resolver stream coordinator accepts only the exact attempt and epoch") {
     CoordinatorHarness harness;

@@ -94,6 +94,51 @@ TEST_CASE("restore transaction preserves exact rollback bytes and effects") {
     CHECK(inspection.read_rollback_payload(*active) == payload);
 }
 
+TEST_CASE("single rule WAL keeps prepared recoverable until core is durable") {
+    RestoreTransactionTempDir temporary;
+    std::size_t active_writes = 0;
+    RestoreJournalTestHooks hooks;
+    hooks.fault_injector = [&](RestoreJournalFaultStage stage) {
+        if (stage == RestoreJournalFaultStage::active_write) ++active_writes;
+    };
+    RestoreTransaction tx(temporary.path, RestoreTransactionOperation::config_save, hooks);
+    const std::string original{"original\0route", 14};
+    tx.begin(kConfigTransaction, original,
+             {RestoreJournalEffect::files, RestoreJournalEffect::core});
+    tx.confirm_single_rule_write();
+    RestoreJournal restarted(tx.state_directory());
+    const auto active = restarted.read_active();
+    REQUIRE(active);
+    CHECK(active->phase == RestoreJournalPhase::prepared);
+    CHECK(restarted.read_rollback_payload(*active) == original);
+    CHECK(active_writes == 1);
+    CHECK_THROWS(restarted.advance_phase(kConfigTransaction, RestoreJournalPhase::core_applied));
+    CHECK_THROWS(tx.commit());
+    SUBCASE("interruption leaves exact rollback bytes") {
+        restarted.complete_rollback(kConfigTransaction);
+        CHECK_THROWS(tx.core_applied());
+    }
+    SUBCASE("terminal marker and idempotent receipt stay compatible") {
+        CHECK(tx.core_applied().phase == RestoreJournalPhase::core_applied);
+        CHECK(active_writes == 2);
+        tx.commit();
+        restarted.commit(kConfigTransaction);
+    }
+    CHECK_FALSE(restarted.read_active());
+}
+
+TEST_CASE("single rule WAL never covers restore or transport effects") {
+    RestoreTransactionTempDir temporary;
+    RestoreTransaction tx(temporary.path, RestoreTransactionOperation::config_save);
+    tx.begin(kConfigTransaction, "before", all_transaction_effects());
+    CHECK_THROWS(tx.confirm_single_rule_write());
+    CHECK_THROWS(tx.core_applied());
+    RestoreTransaction restore(temporary.path, RestoreTransactionOperation::backup_restore);
+    restore.begin(kRestoreTransaction, "before",
+        {RestoreJournalEffect::files, RestoreJournalEffect::core});
+    CHECK_THROWS(restore.confirm_single_rule_write());
+}
+
 TEST_CASE("restore transaction exposes explicit durable phase milestones") {
     RestoreTransactionTempDir temporary;
     RestoreTransaction transaction(

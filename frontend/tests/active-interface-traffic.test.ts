@@ -10,50 +10,93 @@ import {
   collectActiveTrafficPaths,
   interfaceConnectionState,
   isTrafficChartExpanded,
-  parseTrafficChartPreferences,
-  serializeTrafficChartPreferences,
-  toggleTrafficChartPreference,
+  type ActiveTrafficPath,
 } from "@/components/overview/active-interface-traffic-model"
 
 describe("dashboard active interface traffic", () => {
-  test("opens only the first two charts until the user stores a choice", () => {
-    const preferences = parseTrafficChartPreferences(null)
+  const paths: ActiveTrafficPath[] = [
+    { interfaceName: "nwg1", label: "One", status: "active" },
+    { interfaceName: "nwg2", label: "Two", status: "active" },
+    { interfaceName: "nwg3", label: "Three", status: "active" },
+    { interfaceName: "tun0", label: "Backup", status: "backup" },
+  ]
 
-    expect(isTrafficChartExpanded(preferences, "nwg1", 0)).toBe(true)
-    expect(isTrafficChartExpanded(preferences, "vless1", 1)).toBe(true)
-    expect(isTrafficChartExpanded(preferences, "hys1", 2)).toBe(false)
-  })
-
-  test("persists every visible chart and restores by stable interface name", () => {
-    const initial = parseTrafficChartPreferences(null)
-    const changed = toggleTrafficChartPreference(
-      initial,
-      ["nwg1", "vless1", "hys1"],
-      "nwg1"
-    )
-    const restored = parseTrafficChartPreferences(
-      serializeTrafficChartPreferences(changed)
-    )
-
-    expect(isTrafficChartExpanded(restored, "nwg1", 2)).toBe(false)
-    expect(isTrafficChartExpanded(restored, "vless1", 0)).toBe(true)
-    expect(isTrafficChartExpanded(restored, "hys1", 1)).toBe(false)
-    expect(isTrafficChartExpanded(restored, "new-interface", 0)).toBe(false)
-  })
-
-  test("ignores damaged or incompatible browser preferences", () => {
-    expect(
-      isTrafficChartExpanded(parseTrafficChartPreferences("not-json"), "a", 0)
-    ).toBe(true)
-    expect(
-      isTrafficChartExpanded(
-        parseTrafficChartPreferences(
-          JSON.stringify({ version: 2, states: { a: false } })
-        ),
-        "a",
-        0
+  test("opens only the first active row on wide and narrow screens", () => {
+    const visible = (twoColumns: boolean) =>
+      paths.map((path, index) =>
+        isTrafficChartExpanded(path, index, twoColumns, new Map())
       )
-    ).toBe(true)
+    expect(visible(true)).toEqual([true, true, false, false])
+    expect(visible(false)).toEqual([true, false, false, false])
+  })
+
+  test("does not fill an empty first-row slot with an inactive chart", () => {
+    for (const status of [
+      "backup",
+      "unavailable",
+      "unknown",
+      "degraded",
+    ] as const) {
+      const path = { interfaceName: "tun0", label: "VPN", status }
+      expect(isTrafficChartExpanded(path, 0, true, new Map())).toBe(false)
+      expect(isTrafficChartExpanded(path, 1, true, new Map())).toBe(false)
+    }
+  })
+
+  test("keeps manual toggles by interface for just this visit", () => {
+    const toggles = new Map([
+      ["nwg2", false],
+      ["nwg3", true],
+      ["tun0", true],
+    ])
+    const visible = (overrides: ReadonlyMap<string, boolean>) =>
+      paths.map((path, index) =>
+        isTrafficChartExpanded(path, index, true, overrides)
+      )
+    expect(visible(toggles)).toEqual([true, false, true, true])
+    expect(visible(new Map())).toEqual([true, true, false, false])
+  })
+
+  test("moves inactive tunnels below every active one without reordering peers", () => {
+    const roles = [
+      "active",
+      "active",
+      "backup",
+      "active",
+      "unavailable",
+      "active",
+    ] as const
+    const outbounds: Outbound[] = roles.map((_, i) => ({
+      tag: "vpn" + i,
+      type: "interface",
+      interface: "tun" + i,
+    }))
+    const runtime = new Map<string, RuntimeOutboundState>()
+    roles.forEach((status, i) => {
+      const tag = "vpn" + i
+      runtime.set(tag, {
+        tag,
+        type: "interface",
+        status: "healthy",
+        interfaces: [{ outbound_tag: tag, interface_name: "tun" + i, status }],
+      })
+    })
+    const ordered = collectActiveTrafficPaths(
+      outbounds,
+      outbounds.map(({ tag }) => ({ outbound: tag })),
+      runtime
+    )
+    expect(ordered.map((path) => path.interfaceName)).toEqual([
+      "tun0",
+      "tun1",
+      "tun3",
+      "tun5",
+      "tun2",
+      "tun4",
+    ])
+    expect(
+      ordered.map((path, i) => isTrafficChartExpanded(path, i, true, new Map()))
+    ).toEqual([true, true, false, false, false, false])
   })
 
   test("uses the dashboard namespace for member status labels", () => {
@@ -115,19 +158,19 @@ describe("dashboard active interface traffic", () => {
 
     expect(collectActiveTrafficPaths(outbounds, rules, runtime)).toEqual([
       {
-        interfaceName: "nwg1",
-        label: "Основной",
-        status: "backup",
-      },
-      {
         interfaceName: "nwg2",
         label: "Резервный",
         status: "active",
       },
+      {
+        interfaceName: "nwg1",
+        label: "Основной",
+        status: "backup",
+      },
     ])
   })
 
-  test("falls back to the configured interface before runtime arrives", () => {
+  test("keeps unconfirmed interfaces below active ones until runtime arrives", () => {
     const outbounds: Outbound[] = [
       {
         tag: "vpn",
@@ -139,7 +182,7 @@ describe("dashboard active interface traffic", () => {
 
     expect(
       collectActiveTrafficPaths(outbounds, [{ outbound: "vpn" }], new Map())
-    ).toEqual([{ interfaceName: "tun0", label: "VPN", status: "active" }])
+    ).toEqual([{ interfaceName: "tun0", label: "VPN", status: "unknown" }])
   })
 
   test("disabled routing rules do not contribute traffic paths", () => {

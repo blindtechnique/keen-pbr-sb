@@ -17,7 +17,10 @@ export function InterceptionPanel({
   const dnsState = interceptionState(health?.dns_state)
   const l7State = interceptionState(health?.l7_state)
   return (
-    <details id="learning" className="mt-4 scroll-mt-24 border-t pt-3 text-sm">
+    <details
+      id="learning"
+      className="mt-4 min-w-0 scroll-mt-24 border-t pt-3 text-sm [overflow-wrap:anywhere]"
+    >
       <summary className="cursor-pointer font-medium">
         {t("learning.title")}
       </summary>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState, useSyncExternalStore } from "react"
 import { useTranslation } from "react-i18next"
 
 import type {
@@ -13,10 +13,6 @@ import {
   collectActiveTrafficPaths,
   interfaceConnectionState,
   isTrafficChartExpanded,
-  parseTrafficChartPreferences,
-  serializeTrafficChartPreferences,
-  toggleTrafficChartPreference,
-  TRAFFIC_CHART_PREFERENCES_STORAGE_KEY,
   type ActiveTrafficPath,
 } from "@/components/overview/active-interface-traffic-model"
 import { KeeneticStatus } from "@/components/shared/keenetic-status"
@@ -29,8 +25,20 @@ const UPTIME_TICK_MS = 1_000
 import { InterfaceTraffic } from "@/components/transports/interface-traffic"
 import { Badge } from "@/components/ui/badge"
 import { useInterfaceProtocols } from "@/hooks/use-interface-protocols"
-import { safeStorageGet, safeStorageSet } from "@/lib/safe-storage"
 import { cn } from "@/lib/utils"
+
+// Keep in sync with the grid's lg:grid-cols-2 breakpoint.
+const TWO_COLUMNS = "(min-width: 64rem)"
+
+function subscribeToColumns(onChange: () => void) {
+  const media = window.matchMedia(TWO_COLUMNS)
+  media.addEventListener("change", onChange)
+  return () => media.removeEventListener("change", onChange)
+}
+
+function hasTwoColumns() {
+  return window.matchMedia(TWO_COLUMNS).matches
+}
 
 export function ActiveInterfaceTraffic({
   outbounds,
@@ -54,26 +62,15 @@ export function ActiveInterfaceTraffic({
   useVisibleTick(UPTIME_TICK_MS)
   const routerNow = routerNowMs()
   const { protocolOf } = useInterfaceProtocols()
-  const [chartPreferences, setChartPreferences] = useState(() =>
-    parseTrafficChartPreferences(
-      typeof window === "undefined"
-        ? null
-        : safeStorageGet(
-            () => window.localStorage,
-            TRAFFIC_CHART_PREFERENCES_STORAGE_KEY
-          )
-    )
+  const twoColumns = useSyncExternalStore(
+    subscribeToColumns,
+    hasTwoColumns,
+    () => false
   )
+  const [chartOverrides, setChartOverrides] = useState<
+    ReadonlyMap<string, boolean>
+  >(() => new Map())
   const paths = collectActiveTrafficPaths(outbounds, rules, runtimeByTag)
-
-  useEffect(() => {
-    if (!chartPreferences.initialized || typeof window === "undefined") return
-    safeStorageSet(
-      () => window.localStorage,
-      TRAFFIC_CHART_PREFERENCES_STORAGE_KEY,
-      serializeTrafficChartPreferences(chartPreferences)
-    )
-  }, [chartPreferences])
 
   if (paths.length === 0) {
     return null
@@ -91,9 +88,10 @@ export function ActiveInterfaceTraffic({
         {paths.map((path, index) => {
           const protocol = protocolOf(path.interfaceName)
           const expanded = isTrafficChartExpanded(
-            chartPreferences,
-            path.interfaceName,
-            index
+            path,
+            index,
+            twoColumns,
+            chartOverrides
           )
           const chartId = `dashboard-traffic-${safeDomId(path.interfaceName)}`
           const runtimeInterface = runtimeInterfaceByName.get(
@@ -145,12 +143,8 @@ export function ActiveInterfaceTraffic({
                       : "border-input bg-card text-muted-foreground hover:bg-muted/40 hover:text-foreground"
                   )}
                   onClick={() =>
-                    setChartPreferences((current) =>
-                      toggleTrafficChartPreference(
-                        current,
-                        paths.map((candidate) => candidate.interfaceName),
-                        path.interfaceName
-                      )
+                    setChartOverrides((current) =>
+                      new Map(current).set(path.interfaceName, !expanded)
                     )
                   }
                   title={
@@ -183,7 +177,7 @@ export function ActiveInterfaceTraffic({
                       transmitted: t("transports.traffic.transmitted"),
                       chart: t("transports.traffic.chart"),
                       noTraffic: t("transports.traffic.noTraffic"),
-          stale: t("transports.traffic.stale"),
+                      stale: t("transports.traffic.stale"),
                     }}
                     locale={i18n.resolvedLanguage ?? i18n.language}
                     showChart

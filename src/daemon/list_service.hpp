@@ -108,7 +108,24 @@ RemoteListTargetSelection select_remote_list_targets(
     const Config& config,
     const std::optional<std::string>& requested_name);
 
-std::set<std::string> collect_relevant_list_names(const Config& config);
+// Cache capture and reuse must consider exactly the same active lists.
+inline std::set<std::string> collect_relevant_list_names(const Config& config) {
+    std::set<std::string> names;
+    if (config.route && config.route->rules) {
+        for (const auto& rule : *config.route->rules) {
+            if (!route_rule_enabled(rule)) continue;
+            const auto& lists = route_rule_lists(rule);
+            names.insert(lists.begin(), lists.end());
+        }
+    }
+    if (config.dns && config.dns->rules) {
+        for (const auto& rule : *config.dns->rules) {
+            if (dns_rule_enabled(rule)) names.insert(rule.list.begin(), rule.list.end());
+        }
+    }
+    return names;
+}
+
 std::set<std::string> collect_dns_relevant_list_names(const Config& config);
 std::string format_list_names(const std::vector<std::string>& list_names);
 bool remote_list_sources_changed(const Config& current, const Config& next);

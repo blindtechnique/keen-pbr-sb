@@ -9,6 +9,7 @@
 
 #include "log_follower.hpp"
 #include "nfqws_scan_source.hpp"
+#include "probe_registry.hpp"
 #include "tunnel_candidate_scan.hpp"
 #include "tunnel_probe_automation.hpp"
 #include "tunnel_probe_review.hpp"
@@ -71,6 +72,8 @@ public:
         // pass that requires confirmation will hold everything back rather
         // than act on an unanswered question.
         TunnelCandidateScan::RegistryFn registry_lookup;
+        std::function<ProbeRegistry::Status()> registry_status;
+        void use_local_registry(std::shared_ptr<ProbeRegistry> registry);
         // Creates the list file when it is not there. Called on every pass
         // that gets as far as a resolved setup, because a list whose `file`
         // does not exist makes list streaming throw, and that throw surfaces
@@ -105,6 +108,9 @@ public:
         bool review_write_failed{false};
         std::vector<std::string> appended;
         std::vector<std::string> unconfirmed;
+        std::vector<std::string> registry_unknown;
+        std::size_t registry_pending{};
+        ProbeRegistry::Status registry{"disabled", 0};
         std::vector<std::string> already_present;
     };
 
@@ -113,6 +119,7 @@ public:
     // Runs one pass against the current configuration. Safe to call when the
     // automation is off: it reports the refusal and does nothing else.
     PassOutcome run(const Config& config);
+    PassOutcome run(const Config& config, const TunnelProbeSetupResult& resolved);
 
     // A sentence for a log line, whatever the outcome was.
     static std::string describe(const PassOutcome& outcome);

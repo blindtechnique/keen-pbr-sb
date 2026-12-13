@@ -440,6 +440,75 @@ TEST_CASE("zombie lock owner is stale and can be recovered") {
     CHECK(WIFEXITED(status));
 }
 
+TEST_CASE("generation flush covers the file then its directory without syncing unrelated storage") {
+    TempDirectory temporary;
+    PausedProcess owner;
+    const auto pid = std::to_string(static_cast<long>(owner.pid()));
+    const auto acquired =
+        run_command(temporary.path, {"acquire", pid, "config-save"});
+    REQUIRE(acquired.exit_code == 0);
+    const auto token = strip_newline(acquired.output);
+    const auto dir = temporary.path / "opt/var/lib/keen-pbr";
+    const auto bin = temporary.path / "bin";
+    const auto calls = temporary.path / "calls";
+    // Keep host fsync out of PATH even on distros that ship the applet.
+    fs::create_directory(bin);
+    for (const char* tool : {"cat", "chmod", "id", "mkdir", "mv", "rm", "stat", "wc"}) {
+        const auto system_tool = fs::path("/usr/bin") / tool;
+        fs::create_symlink(fs::exists(system_tool) ? system_tool : fs::path("/bin") / tool,
+                           bin / tool);
+    }
+    const std::string script = R"sh(#!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >> "$KEEN_PBR_RESCUE_ROOT/calls"
+case "${FAIL:-}" in
+    all) exit 1 ;;
+    flags) [ "$#" = 0 ] || exit 1 ;;
+esac
+)sh";
+    write_file(bin / "sync", script, 0700);
+    const auto reserve = [&](const std::string& fail = "") {
+        return run_command(temporary.path, {"reserve", pid, token, "0"},
+                           {{"PATH", bin.string()}, {"FAIL", fail}});
+    };
+    const auto log = [&] {
+        std::ifstream input(calls);
+        std::ostringstream result;
+        result << input.rdbuf();
+        return result.str();
+    };
+    const auto local_flush = "fsync " + (dir / "maintenance-generation").string() +
+                             " " + dir.string() + "\n";
+    SUBCASE("targeted flush") {
+        write_file(bin / "fsync", script, 0700);
+        REQUIRE(reserve().exit_code == 0);
+        CHECK(log() == local_flush);
+    }
+    SUBCASE("fsync error is a post-rename failure, not a second reservation") {
+        write_file(bin / "fsync", script, 0700);
+        CHECK(reserve("all").exit_code == 74);
+        CHECK(log() == local_flush);
+        CHECK(run_command(temporary.path, {"generation"}).output == "1\n");
+        CHECK(reserve().exit_code == 73);
+        CHECK(log() == local_flush);
+        CHECK(run_command(temporary.path, {"sync-generation", pid, token, "1"},
+                          {{"PATH", bin.string()}}).exit_code == 0);
+        CHECK(log() == local_flush + local_flush);
+    }
+    SUBCASE("sync -f already covers the whole filesystem") {
+        REQUIRE(reserve().exit_code == 0);
+        CHECK(log() == "sync -f " + dir.string() + "\n");
+    }
+    SUBCASE("legacy sync without -f") {
+        REQUIRE(reserve("flags").exit_code == 0);
+        CHECK(log() == "sync -f " + dir.string() + "\nsync \n");
+    }
+    SUBCASE("failure of both fallback commands stays indeterminate") {
+        REQUIRE(reserve("all").exit_code == 74);
+        CHECK(log() == "sync -f " + dir.string() + "\nsync \n");
+        CHECK(run_command(temporary.path, {"generation"}).output == "1\n");
+    }
+}
+
 TEST_CASE("sync-generation is owner checked and reports canonical result") {
     TempDirectory temporary;
     PausedProcess owner;

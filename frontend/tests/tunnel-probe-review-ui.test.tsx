@@ -7,8 +7,54 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { getGetTunnelProbeHostsQueryKey } from "../src/api/generated/keen-api"
 import type { TunnelProbeHostsResponse } from "../src/api/generated/model/tunnelProbeHostsResponse"
 import { TunnelProbeHosts } from "../src/components/shared/tunnel-probe-hosts"
+import { TunnelProbeResult } from "../src/components/shared/tunnel-probe-result"
 import { enTranslation } from "../src/i18n/en"
 import { ruTranslation } from "../src/i18n/ru"
+
+for (const language of ["ru", "en"] as const) {
+  test(`probe registry distinguishes unanswered and negative results (${language})`, async () => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: language,
+      resources: {
+        ru: { translation: ruTranslation },
+        en: { translation: enTranslation },
+      },
+    })
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TunnelProbeResult
+          state={{
+            ever_ran: true,
+            registry_status: "cached",
+            probed: 4,
+            registry_pending: 1,
+            registry_unknown: ["pending.example"],
+            held_back: ["pending.example", "negative.example"],
+            routed: ["added.example"],
+          }}
+        />
+      </I18nextProvider>
+    )
+    const t = i18n.getFixedT(language, undefined, "pages.settings.general")
+    expect(html).toContain(t("probeIndexCached"))
+    expect(html).toContain(t("probeIndexUnknown", { hosts: "pending.example" }))
+    expect(html).toContain(
+      t("tunnelProbeHeldBack", { hosts: "negative.example" })
+    )
+    expect(html.split("pending.example")).toHaveLength(2)
+    expect(html).toContain("added.example")
+    const legacy = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TunnelProbeResult
+          state={{ ever_ran: true, summary: "Previous result" }}
+        />
+      </I18nextProvider>
+    )
+    expect(legacy).toContain("Previous result")
+    expect(legacy).not.toContain(t("probeIndexUnavailable"))
+  })
+}
 
 const observedState: TunnelProbeHostsResponse = {
   available: true,

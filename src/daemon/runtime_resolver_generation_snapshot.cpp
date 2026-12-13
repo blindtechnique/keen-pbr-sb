@@ -1,5 +1,7 @@
 #include "runtime_resolver_generation_snapshot.hpp"
+#include "list_service.hpp"
 
+#include "../config/rule_edit.hpp"
 #include "../dns/dns_router.hpp"
 #include "../lists/list_streamer.hpp"
 #include "../runtime/runtime_state_machine.hpp"
@@ -10,6 +12,7 @@
 #include <stdexcept>
 
 namespace keen_pbr3 {
+
 
 RuntimeResolverStreamSelection select_runtime_resolver_stream_generation(
     std::string_view requested_attempt_id,
@@ -123,6 +126,65 @@ bool runtime_resolver_stream_completion_is_exact(
            completed_generation == active_generation &&
            completed_generation->stream_epoch == completed_stream_epoch &&
            active_generation->stream_epoch == completed_stream_epoch;
+}
+
+std::optional<ResolverGenerationSnapshot> reuse_rule_edit_generation(
+    const ResolverGenerationSnapshot& committed,
+    const RuntimeResolverGenerationInput& candidate,
+    bool has_staged_draft) {
+    if (!committed.list_cache_snapshot || !candidate.list_cache_snapshot ||
+        !committed.dns_registry || committed.expected_hash.empty() ||
+        candidate.list_max_file_size_bytes == 0 ||
+        committed.generation == 0 || candidate.generation != committed.generation + 1 ||
+        candidate.resolver_type != committed.resolver_type ||
+        candidate.ipv6_policy.targets_enabled != committed.ipv6_policy.targets_enabled ||
+        candidate.ipv6_policy.suppress_aaaa != committed.ipv6_policy.suppress_aaaa ||
+        candidate.trusted_dns_interfaces != committed.trusted_dns_interfaces ||
+        !(has_staged_draft
+            ? rule_edit::only_existing_rules_changed(committed.config, candidate.config)
+            : rule_edit::single_list_switch(committed.config, candidate.config))) {
+        return std::nullopt;
+    }
+    const auto& old_dns = committed.keenetic_dns.snapshot;
+    const auto& new_dns = candidate.keenetic_dns.snapshot;
+    if (old_dns.has_value() != new_dns.has_value() ||
+        (old_dns && !keenetic_dns_snapshots_equal(*old_dns, *new_dns))) {
+        return std::nullopt;
+    }
+    if (!committed.list_cache_snapshot->local_files_current() ||
+        !candidate.list_cache_snapshot->local_files_current()) return std::nullopt;
+    const auto fingerprints = candidate.list_cache_snapshot->fingerprints();
+    if (fingerprints != committed.list_cache_snapshot->fingerprints()) return std::nullopt;
+    for (const auto& name : collect_relevant_list_names(candidate.config)) {
+        if (!candidate.config.lists || !fingerprints.count(name)) return std::nullopt;
+        const auto it = candidate.config.lists->find(name);
+        // A path is not a content identity. Inline data was compared above;
+        // a remote source also needs an actual pinned body.
+        if (it == candidate.config.lists->end()) return std::nullopt;
+        if (it->second.file &&
+            (!candidate.list_cache_snapshot->covers_file(name, *it->second.file) ||
+             !committed.list_cache_snapshot->covers_file(name, *it->second.file)))
+            return std::nullopt;
+        if (it->second.url) {
+            const auto* handle = candidate.list_cache_snapshot->find(name);
+            if (!handle || fingerprints.at(name).empty() ||
+                !handle->matches_source(*it->second.url,
+                                        it->second.source_format.value_or("text"))) {
+                return std::nullopt;
+            }
+        }
+    }
+    ResolverGenerationSnapshot next;
+    next.config = candidate.config;
+    next.keenetic_dns = candidate.keenetic_dns;
+    next.list_cache_snapshot = candidate.list_cache_snapshot;
+    next.resolver_type = candidate.resolver_type;
+    next.ipv6_policy = candidate.ipv6_policy;
+    next.trusted_dns_interfaces = candidate.trusted_dns_interfaces;
+    next.generation = candidate.generation;
+    next.dns_registry = committed.dns_registry;
+    next.expected_hash = committed.expected_hash;
+    return next;
 }
 
 ResolverGenerationSnapshot build_runtime_resolver_generation_snapshot(

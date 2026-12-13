@@ -548,6 +548,7 @@ add_executable(keen-pbr-tests
   ../src/health/nfqws_scan_source.cpp
   ../src/health/tunnel_probe_automation.cpp
   ../src/health/tunnel_probe_task.cpp
+  ../src/health/probe_registry.cpp
   ../src/health/tunnel_probe_report.cpp
   ../src/health/tunnel_candidate_scan.cpp
   ../src/cmd/scan_tunnel_candidates.cpp
@@ -1394,6 +1395,7 @@ add_executable(keen-pbr-runtime-resolver-generation-tests
   ../src/daemon/resolver_stream_attempt_owner.cpp
   ../src/daemon/runtime_firewall_lifecycle_resolver_attempt.cpp
   ../src/config/config_writer.cpp
+  ../src/dns/keenetic_dns.cpp
   ../src/dns/dns_router.cpp
   ../src/dns/dns_server.cpp
   ../src/dns/dnsmasq_access_policy.cpp
@@ -2319,6 +2321,7 @@ add_executable(keen-pbr-tunnel-probe-review-tests
   ../src/health/entry_review.cpp
   ../src/health/tunnel_probe_review.cpp
   ../src/health/tunnel_probe_task.cpp
+  ../src/health/probe_registry.cpp
   ../src/health/tunnel_probe_automation.cpp
   ../src/health/tunnel_candidate_scan.cpp
   ../src/health/probe_candidates.cpp
@@ -2329,6 +2332,7 @@ add_executable(keen-pbr-tunnel-probe-review-tests
   ../src/config/config_writer.cpp
   ../src/config/list_parser.cpp
   ../src/nfqws/list_match.cpp
+  ../src/routing/firewall_state.cpp
   ../src/log/logger.cpp
   ../src/log/trace.cpp
 )
@@ -2338,7 +2342,7 @@ target_include_directories(keen-pbr-tunnel-probe-review-tests PRIVATE
   ${KEEN_PBR_GENERATED_INCLUDE_DIR} ${CMAKE_SOURCE_DIR}/include
   ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/third_party/doctest)
 target_link_libraries(keen-pbr-tunnel-probe-review-tests PRIVATE
-  nlohmann_json::nlohmann_json fmt::fmt-header-only Threads::Threads)
+  nlohmann_json::nlohmann_json fmt::fmt-header-only Threads::Threads ${KEEN_PBR_CURL_TARGET})
 keen_pbr_apply_project_options(keen-pbr-tunnel-probe-review-tests)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
   target_link_libraries(keen-pbr-tunnel-probe-review-tests PRIVATE stdc++fs)
