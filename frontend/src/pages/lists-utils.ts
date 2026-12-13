@@ -1,6 +1,7 @@
 import type { ConfigObject } from "@/api/generated/model/configObject"
 import type { ListDeleteTarget } from "@/api/generated/model/listDeleteTarget"
 import type { RouteRule } from "@/api/generated/model/routeRule"
+import type { TunnelProbeHostsResponse } from "@/api/generated/model/tunnelProbeHostsResponse"
 
 export type ListDeleteImpact = {
   dnsRuleIndexes: number[]
@@ -177,19 +178,34 @@ export function buildUpdatedConfigForListDelete(
   }
 }
 
-/**
- * Что показать в колонке «Записей».
- *
- * `counted` — список хранится прямо в конфигурации, панель считает его сама,
- * включая ноль записей. `loaded` и `notLoaded` — список приезжает по ссылке
- * или из файла: сколько в нём строк, панель не знает, демон это не отдаёт.
- * Раньше оба последних случая показывались прочерком, и «пустой список» было
- * не отличить от «ни разу не скачался».
- */
+// The hosts endpoint reads the active file, while the list editor may show a
+// draft. A matching name alone must never expose the old file under a new path.
+export function getProbeFileDomains(
+  id: string | undefined,
+  file: string | undefined,
+  hosts: TunnelProbeHostsResponse | undefined
+): string[] | undefined {
+  if (
+    !id ||
+    !file ||
+    !hosts?.available ||
+    hosts.list_name !== id ||
+    hosts.list_file !== file ||
+    !Array.isArray(hosts.routed)
+  ) {
+    return undefined
+  }
+  return hosts.routed
+}
+
+// Only URL sources have a download history. File and inline counts are
+// independent: the same host may be present in both.
 export function getListStatsState(list: {
   stats?: unknown
+  draft?: { file: string; url: string }
   lastUpdated?: string
-}): "counted" | "loaded" | "notLoaded" {
+}): "counted" | "file" | "loaded" | "notLoaded" {
+  if (list.draft?.file && !list.draft.url) return "file"
   if (list.stats) return "counted"
   return list.lastUpdated ? "loaded" : "notLoaded"
 }

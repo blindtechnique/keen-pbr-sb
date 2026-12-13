@@ -4084,7 +4084,7 @@ export const ruTranslation = {
         tunnelProbeHostsHint:
           "«Убрать» вынимает адрес из списка — автоматика сможет найти его снова. «Никогда» вносит его в отдельный список, который проверяется раньше пробы и раньше реестра: такой адрес больше не проверяется и не уводится, что бы ни показали новые измерения.",
         tunnelProbeHostsEmpty: "Пока пусто.",
-        tunnelProbeHostsRouted: "Идут через туннель:",
+        tunnelProbeHostsRouted: "Доменов в файле: {{count}}",
         tunnelProbeHostsExcluded: "Никогда не уводить:",
         tunnelProbeHostRemove: "Убрать",
         tunnelProbeHostRemoveHint: "Убрать из списка; может найтись снова",
@@ -4129,7 +4129,7 @@ export const ruTranslation = {
         probeIndexDate: " Данные от {{date}}.",
         probeIndexUnknown: "Не удалось сверить с реестром: {{hosts}}",
         tunnelProbeRefused: "Не выполняется: {{reason}}.",
-        tunnelProbeRouted: "Уведено в туннель: {{hosts}}",
+        tunnelProbeRouted: "Добавлено в файл за эту проверку: {{hosts}}",
         tunnelProbeHeldBack:
           "Туннель бы помог, но реестр не подтвердил: {{hosts}}",
         tunnelProbeListAuto: "Завести новый список",
@@ -5411,6 +5411,11 @@ export const ruTranslation = {
       noStats: "-",
       statsLoaded: "Загружен",
       statsNotLoaded: "Не загружен",
+      statsLocalFile: "Локальный файл",
+      statsFileDomains: "Доменов в файле: {{count}}",
+      statsInline: "В конфигурации: {{count}}",
+      probeFileHint:
+        "Эти адреса добавляет проверка. Убрать их можно в «Настройках». Записи в полях «Домены / IP» хранятся отдельно.",
       statsParts: {
         domains: "Доменов",
         ipv4: "IPv4",

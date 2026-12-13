@@ -59,6 +59,7 @@ import { PageActionBar } from "@/components/shared/page-action-bar"
 import { StatsDisplay } from "@/components/shared/stats-display"
 import { TableSkeleton } from "@/components/shared/table-skeleton"
 import { useRowSelection } from "@/hooks/use-row-selection"
+import { useProbeListFile } from "@/hooks/use-probe-list-file"
 import { nextTableSortState, type TableSortState } from "@/hooks/use-table-sort"
 import { useVirtualRows } from "@/hooks/use-virtual-rows"
 import { buildListPageRequest } from "@/pages/lists-pagination"
@@ -105,6 +106,8 @@ type ListTableRow = {
   lastError?: string
   lastDetour?: string
   shrinkRejection?: ListShrinkRejection
+  inlineCount: number
+  fileDomainCount?: number
   stats?: {
     domains: number
     ipv4Subnets: number
@@ -159,6 +162,9 @@ export function ListsPage() {
     placeholderData: keepPreviousData,
   })
   const page = pageQuery.data
+  const probe = loadedConfig?.tunnel_probe
+  const probeItem = page?.items.find((item) => item.id === probe?.list)
+  const fileDomains = useProbeListFile(probe, probeItem?.id, probeItem?.file)
   const pageBusy = pageQuery.isFetching || search !== deferredSearch
   const sort: TableSortState = {
     ...sortState,
@@ -252,9 +258,18 @@ export function ListsPage() {
         page?.items,
         listRefreshState,
         createOutboundDisplayNameMap(loadedConfig?.outbounds ?? []),
-        t
+        t,
+        probeItem?.id,
+        fileDomains?.length
       ),
-    [page?.items, loadedConfig?.outbounds, listRefreshState, t]
+    [
+      page?.items,
+      loadedConfig?.outbounds,
+      listRefreshState,
+      t,
+      probeItem?.id,
+      fileDomains?.length,
+    ]
   )
   const tableRowsById = useMemo(
     () => new Map(tableRows.map((row) => [row.id, row])),
@@ -750,13 +765,7 @@ export function ListsPage() {
                           {getListSourceLabel(list.draft, t)}
                         </Badge>
                       </div>
-                      {list.stats ? (
-                        <StatsDisplay
-                          domains={list.stats.domains}
-                          ipv4Subnets={list.stats.ipv4Subnets}
-                          ipv6Subnets={list.stats.ipv6Subnets}
-                        />
-                      ) : null}
+                      <ListStats list={list} />
                       <DependencyList
                         dependencies={dependenciesByList.get(list.id) ?? []}
                         emptyHint={t("common.dependencies.none")}
@@ -869,37 +878,7 @@ export function ListsPage() {
                 <Badge key={`${list.id}-type`} variant="outline">
                   {getListSourceLabel(list.draft, t)}
                 </Badge>,
-                // «0» и «не загружен» выглядели одинаково — прочерком. Свои
-                // записи панель считает сама, а что лежит в скачанном файле,
-                // она не знает: демон количество не отдаёт. Поэтому здесь не
-                // выдуманное число, а честное состояние загрузки.
-                getListStatsState(list) === "counted" && list.stats ? (
-                  <StatsDisplay
-                    domains={list.stats.domains}
-                    ipv4Subnets={list.stats.ipv4Subnets}
-                    ipv6Subnets={list.stats.ipv6Subnets}
-                    key={`${list.id}-stats`}
-                  />
-                ) : getListStatsState(list) === "loaded" ? (
-                  <span
-                    className="text-sm text-muted-foreground"
-                    key={`${list.id}-stats-loaded`}
-                  >
-                    {t("pages.lists.statsLoaded")}
-                  </span>
-                ) : (
-                  <span
-                    className="text-sm text-warning-foreground"
-                    key={`${list.id}-stats-empty`}
-                    title={
-                      list.lastError
-                        ? t("pages.lists.statsNotLoadedFailed")
-                        : undefined
-                    }
-                  >
-                    {t("pages.lists.statsNotLoaded")}
-                  </span>
-                ),
+                <ListStats key={`${list.id}-stats`} list={list} />,
                 <DependencyList
                   dependencies={dependenciesByList.get(list.id) ?? []}
                   emptyHint={t("common.dependencies.none")}
@@ -1041,7 +1020,9 @@ function getTableRowsFromListPage(
   items: ListPageItem[] | undefined,
   listRefreshState: ConfigStateResponseListRefreshState,
   outboundNames: ReadonlyMap<string, string>,
-  t: (key: string) => string
+  t: (key: string) => string,
+  probeId: string | undefined,
+  fileDomainCount: number | undefined
 ): ListTableRow[] {
   return (items ?? []).map((listConfig) => {
     const name = listConfig.id
@@ -1078,9 +1059,47 @@ function getTableRowsFromListPage(
             ipv6Subnets: listConfig.ipv6_count,
           }
         : undefined,
+      inlineCount:
+        listConfig.domain_count + listConfig.ipv4_count + listConfig.ipv6_count,
+      fileDomainCount: name === probeId ? fileDomainCount : undefined,
       canRefresh: Boolean(listConfig.url),
     }
   })
+}
+
+function ListStats({ list }: { list: ListTableRow }) {
+  const { t } = useTranslation()
+  const state = getListStatsState(list)
+  if (state === "counted" && list.stats) return <StatsDisplay {...list.stats} />
+
+  return (
+    <div className="space-y-1 text-sm text-muted-foreground">
+      {list.draft.file ? (
+        <div>
+          {list.fileDomainCount === undefined
+            ? t("pages.lists.statsLocalFile")
+            : t("pages.lists.statsFileDomains", {
+                count: list.fileDomainCount,
+              })}
+        </div>
+      ) : null}
+      {list.draft.file && list.inlineCount > 0 ? (
+        <div>{t("pages.lists.statsInline", { count: list.inlineCount })}</div>
+      ) : null}
+      {state === "loaded" ? (
+        <span>{t("pages.lists.statsLoaded")}</span>
+      ) : state === "notLoaded" ? (
+        <span
+          className="text-warning-foreground"
+          title={
+            list.lastError ? t("pages.lists.statsNotLoadedFailed") : undefined
+          }
+        >
+          {t("pages.lists.statsNotLoaded")}
+        </span>
+      ) : null}
+    </div>
+  )
 }
 
 function ListRefreshSummary({

@@ -4066,7 +4066,7 @@ export const enTranslation = {
         tunnelProbeHostsHint:
           "Remove takes a host out of the list; the automation may find it again. Never puts it on a separate list that is checked before the probe and before the registry: it is not measured and not moved again, whatever a later measurement says.",
         tunnelProbeHostsEmpty: "Nothing here yet.",
-        tunnelProbeHostsRouted: "Going through the tunnel:",
+        tunnelProbeHostsRouted: "Domains in file: {{count}}",
         tunnelProbeHostsExcluded: "Never route:",
         tunnelProbeHostRemove: "Remove",
         tunnelProbeHostRemoveHint: "Take out of the list; may be found again",
@@ -4108,7 +4108,7 @@ export const enTranslation = {
         probeIndexDate: " Data from {{date}}.",
         probeIndexUnknown: "Could not check against the registry: {{hosts}}",
         tunnelProbeRefused: "Not running: {{reason}}.",
-        tunnelProbeRouted: "Routed through the tunnel: {{hosts}}",
+        tunnelProbeRouted: "Added to the file during this check: {{hosts}}",
         tunnelProbeHeldBack:
           "A tunnel would help, but the registry did not confirm: {{hosts}}",
         tunnelProbeListAuto: "Create a new list",
@@ -5367,6 +5367,11 @@ export const enTranslation = {
       noStats: "-",
       statsLoaded: "Downloaded",
       statsNotLoaded: "Not downloaded",
+      statsLocalFile: "Local file",
+      statsFileDomains: "Domains in file: {{count}}",
+      statsInline: "In configuration: {{count}}",
+      probeFileHint:
+        "The probe adds these addresses automatically. You can remove them in Settings. Entries in the Domains / IP fields are stored separately.",
       statsParts: {
         domains: "Domains",
         ipv4: "IPv4",

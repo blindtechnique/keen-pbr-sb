@@ -160,7 +160,9 @@ export function TunnelProbeHosts() {
       {routed.length > 0 ? (
         <div className="space-y-1">
           <p className="text-[13px] text-muted-foreground">
-            {t("pages.settings.general.tunnelProbeHostsRouted")}
+            {t("pages.settings.general.tunnelProbeHostsRouted", {
+              count: routed.length,
+            })}
           </p>
           <ul className="space-y-1">
             {routed.map((host) => (
