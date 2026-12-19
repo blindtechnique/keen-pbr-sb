@@ -424,6 +424,7 @@ export * from './tunnelProbeHostRequest';
 export * from './tunnelProbeHostRequestAction';
 export * from './tunnelProbeHostReview';
 export * from './tunnelProbeHostsResponse';
+export * from './tunnelProbeIpObservation';
 export * from './tunnelProbeStateResponse';
 export * from './uiPreferencesConfig';
 export * from './updateChannelPreference';

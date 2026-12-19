@@ -55,6 +55,34 @@ const char* const kValid =
 
 } // namespace
 
+TEST_CASE("nfqws postinst must not reset operator WAN and IPv6 on upgrade") {
+    const std::string before = "ISP_INTERFACE=\"eth3\"\nIPV6_ENABLED=0\n";
+    CHECK(nfqws_preserves_network(before, "IPV6_ENABLED=0\nISP_INTERFACE='eth3'\n"));
+    CHECK_FALSE(nfqws_preserves_network(before, "ISP_INTERFACE=eth9\nIPV6_ENABLED=0\n"));
+    CHECK_FALSE(nfqws_preserves_network(before, "ISP_INTERFACE=eth3\nIPV6_ENABLED=1\n"));
+    CHECK_FALSE(nfqws_preserves_network(before, "ISP_INTERFACE=eth3\n"));
+}
+
+TEST_CASE("nfqws init features follow the installed script, not the strategy label") {
+    const std::string script = "--uid=$RAW_SOCKET_UID:$NFQWS_GID --fastpath-workaround=auto "
+                               "--hostlist-domains=@&()";
+    const std::string config = "USER=custom\nNFQWS_ARGS_IPSET='--ipset-ip=1.1.1.1'\n";
+    const auto legacy = build_nfqws_dry_run_args(config, 300, {}, nfqws_startup("", "42", "43"));
+    CHECK(legacy.at(1) == "--user=custom");
+    const auto args = build_nfqws_dry_run_args(config, 300, {}, nfqws_startup(script, "42", "43"));
+    CHECK(args.at(1) == "--uid=42:43");
+    CHECK(args.at(3) == "--fastpath-workaround=auto");
+    CHECK(args.at(4) == "--hostlist-domains=@&()");
+    CHECK(args.at(5) == "--hostlist=/opt/etc/nfqws2/lists/exclude.list");
+    for (const auto* uid : {"0", "65534", "", "012", "abc", "4294967296"}) {
+        const auto fallback = build_nfqws_dry_run_args(config, 300, {}, nfqws_startup(script, uid, "43"));
+        CHECK(fallback.at(1) == "--user=nobody");
+    }
+    CHECK_FALSE(nfqws_overrides_identity(config));
+    for (const auto* opt : {"--uid=23", "-use=bob", "--ui", "--us", "--user=nobody"})
+        CHECK(nfqws_overrides_identity(std::string("NFQWS_ARGS_CUSTOM='") + opt + "'\n"));
+}
+
 TEST_CASE("nfqws validator: candidate accepts a structurally sound Keenetic profile") {
     const auto issues = validate_nfqws_candidate(
         kValid, allow_paths({"/opt/lua/base.lua"}));

@@ -111,6 +111,11 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
                     std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::system_clock::now().time_since_epoch()).count());
             };
+            io.observe_flow = [](const std::vector<std::string>& lines, std::uint64_t now) {
+                std::ifstream flows("/proc/net/nf_conntrack");
+                return observed_https_target(lines, flows, now);
+            };
+            io.confirm_ip = independently_confirmed_ip;
             io.load_review = load_tunnel_probe_review;
             auto registry = std::make_shared<ProbeRegistry>(cache_dir, io.clock_unix_ms);
             io.use_local_registry(registry);
@@ -208,6 +213,7 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
         report.probed = outcome.probed;
         report.remaining = outcome.remaining;
         report.routed = outcome.appended;
+        report.ip_observations = outcome.ip_observations;
         report.held_back = outcome.unconfirmed;
         report.registry_status = outcome.registry.state;
         report.registry_updated_at_unix_ms = outcome.registry.source_ms;

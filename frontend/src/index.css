@@ -305,6 +305,57 @@
   }
 }
 
+/* Keep all five tabs visible and put the indicator under its own label. */
+@media (width < 640px) {
+  .nfqws-tabs[role="tablist"] {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .nfqws-tabs > [role="tab"] {
+    grid-column: span 2;
+    min-width: 0;
+    min-height: 44px;
+    height: auto;
+  }
+  .nfqws-tabs > [role="tab"]:nth-child(n+4) { grid-column: span 3; }
+}
+
+/* Native disclosures and AdvancedSection share the same focus and open
+   states. Absolute decoration keeps multi-line titles and hints aligned. */
+details > summary {
+  position: relative;
+  display: block;
+  min-height: 2.5rem;
+  padding: .625rem .25rem .625rem 1.5rem;
+  list-style: none;
+  cursor: pointer;
+  font-size: .875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  color: var(--primary);
+  overflow-wrap: anywhere;
+}
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before {
+  content: "";
+  position: absolute;
+  left: .25rem;
+  top: 1rem;
+  width: .5rem;
+  height: .5rem;
+  border-top: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+details[open] > summary::before { transform: rotate(135deg); }
+details > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (hover: hover) {
+  details > summary:hover { text-decoration: underline; }
+}
+@media (pointer: coarse) {
+  details > summary { min-height: 44px; }
+}
+
 @layer base {
   * {
     @apply box-border border-border outline-ring/50;

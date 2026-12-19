@@ -23,6 +23,7 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
     PassOutcome outcome;
     if (!setup_result.setup.has_value()) {
         scan_.reset();
+        ips_.reset();
         scan_key_.clear();
         outcome.refusal = setup_result.refusal;
         return outcome;
@@ -50,6 +51,8 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
                current->list_name == setup.list_name &&
                current->list_file == setup.list_file &&
                current->exclude_file == setup.exclude_file &&
+               current->ip_enabled == setup.ip_enabled &&
+               current->ip_observe_only == setup.ip_observe_only &&
                current->require_registry_confirmation ==
                    setup.require_registry_confirmation;
     };
@@ -116,6 +119,13 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
         log_position_ = LogPosition{};
         single_probe_review_turn_ = true;
     }
+    const bool ip_active = setup.ip_enabled && io_.clock_unix_ms && io_.observe_flow &&
+        source_result.source && !source.isp_interface.empty() && source.isp_interface != setup.interface;
+    const auto now_ip = ip_active ? io_.clock_unix_ms() : 0U;
+    const auto ip_context = key + (setup.ip_observe_only ? "\nobserve" : "\nstrict");
+    if (!ip_active || ip_context_ != ip_context) ips_.reset();
+    ip_context_ = ip_context;
+    ips_.expire(now_ip);
     if (source_result.source) {
         auto coverage = build_scan_coverage(config, source);
         CoverageIndex::RoutingList routed;
@@ -170,6 +180,11 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
                 log_position_.fingerprint = fingerprint;
                 outcome.new_log_lines = followed.lines.size();
                 scan_->observe(followed.lines);
+                if (ip_active && !followed.lines.empty()) {
+                    auto found = io_.observe_flow(followed.lines, now_ip);
+                    if (found && !local_probe_endpoint(config, found->address))
+                        ips_.observe(*found, setup.outbound_tag, now_ip);
+                }
             }
         }
     }
@@ -291,7 +306,48 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
         if (setup.require_registry_confirmation && io_.registry_status)
             outcome.registry = io_.registry_status();
     }
-    if (outcome.target_changed || report.proposals.empty()) return outcome;
+    // Domain probes and review take priority. IP comparisons can only
+    // consume one unused slot; they never expand the per-pass budget.
+    std::optional<IpProbeTarget> promote;
+    const auto allowed = [](const auto& routed, const auto& never,
+                            const std::string& host, const std::string& ip) {
+        return !nfqws::match_hostlist(never, host) &&
+               std::find(never.begin(), never.end(), ip) == never.end() &&
+               std::find(routed.begin(), routed.end(), ip) == routed.end();
+    };
+    if (ip_active && !outcome.target_changed && target_is_current()) {
+        IpObservation* item = nullptr;
+        if (outcome.probed < setup.max_probes_per_pass && !ips_.rows().empty()) {
+            const auto routed = parse_host_list_file(*existing);
+            const auto never = parse_host_list_file(*excluded);
+            item = ips_.next(now_ip, [&](const IpObservation& row) {
+                return allowed(routed, never, row.host, row.address) &&
+                       !local_probe_endpoint(config, row.address);
+            });
+        }
+        if (item) {
+            DifferentialProbeRequest req;
+            req.url = "https://" + item->host + "/";
+            req.direct = {0, source.isp_interface};
+            req.tunnel = {0, setup.interface};
+            req.pinned_ip = item->address;
+            req.timeout_ms = 3000;
+            outcome.ran = true;
+            ++outcome.probed;
+            const auto response = io_.run_probe(req);
+            if (!target_is_current()) {
+                ips_.reset();
+                outcome.target_changed = true;
+                return outcome;
+            }
+            const bool proof = !setup.ip_observe_only && io_.confirm_ip &&
+                               io_.confirm_ip(item->address, now_ip);
+            if (IpObservations::record(*item, response, setup.ip_observe_only, proof, now_ip))
+                promote = IpProbeTarget{item->host, item->address};
+        }
+        outcome.ip_observations = ips_.rows();
+    }
+    if (outcome.target_changed || (report.proposals.empty() && !promote)) return outcome;
 
     {
         std::lock_guard<std::mutex> guard(tunnel_probe_list_io_mutex());
@@ -316,6 +372,11 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
                     != outcome.unconfirmed.end()) outcome.registry_unknown.push_back(entry.host);
         }
         outcome.already_present = std::move(plan.already_present);
+        if (promote && setup.ip_enabled && !setup.ip_observe_only &&
+            allowed(parse_host_list_file(*current_list), parse_host_list_file(*current_excluded),
+                    promote->host, promote->address) &&
+            io_.confirm_ip && io_.confirm_ip(promote->address, io_.clock_unix_ms()))
+            plan.to_append.push_back(promote->address);
         if (plan.to_append.empty()) return outcome;
         const auto rendered = render_appended_list(*current_list, plan.to_append);
         if (rendered.size() > kListReadBudget || !io_.write_file ||

@@ -21,6 +21,8 @@ namespace {
 constexpr std::size_t kMaxContextBytes = 4096U;
 
 bool valid_host(const std::string& host) {
+    // Numeric addresses are measured only by the pinned IP pipeline.
+    if (host.find_first_not_of("0123456789.") == std::string::npos) return false;
     if (host.empty() || host.size() > 253U || host.front() == '.' ||
         host.back() == '.' || host.find('.') == std::string::npos) return false;
     return std::all_of(host.begin(), host.end(), [](unsigned char value) {

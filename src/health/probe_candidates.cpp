@@ -133,6 +133,9 @@ void ProbeCandidateQueue::drop_weakest() {
 
 void ProbeCandidateQueue::observe(const NfqwsLogEvent& event) {
     if (event.host.empty()) return;
+    // Keep literal addresses visible to log readers, but never let them
+    // bypass the separate IP evidence gate through the domain queue.
+    if (event.host.find_first_not_of("0123456789.") == std::string::npos) return;
 
     if (event.evidence == NfqwsEvidence::recovered) {
         // It started working. Whatever it was, it is not a candidate now, and

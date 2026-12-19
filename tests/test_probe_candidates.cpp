@@ -164,15 +164,16 @@ TEST_CASE("candidates: lines that name no host are skipped") {
 }
 
 TEST_CASE("candidates: an address instead of a name is still a candidate") {
-    // A connection with no name in it keys on the address, and an address can
-    // be probed and routed just as well. Recorded here because it decides what
-    // the caller has to accept, not because it is obvious.
+    // The parser preserves the event even when there was no TLS name.
     NfqwsLogEvent event;
     REQUIRE(parse_nfqws_log_line(
         "28.08.2026 19:37:25 : 5.9.202.203 : profile 10 (noname) : client "
         "192.168.1.82:1 : proto tls : retrans threshold reached",
         event));
     CHECK(event.host == "5.9.202.203");
+    ProbeCandidateQueue queue{nothing_covered()};
+    queue.observe(event);
+    CHECK(queue.size() == 0U); // never as a domain, even without registry checks
 }
 
 TEST_CASE("candidates: every reason has a name to show next to the host") {

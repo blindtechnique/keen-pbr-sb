@@ -191,6 +191,8 @@ export const configKnownFields = {
   "TunnelProbeConfig": [
     "enabled",
     "interval_ms",
+    "ip_enabled",
+    "ip_observe_only",
     "list",
     "max_probes_per_pass",
     "outbound",

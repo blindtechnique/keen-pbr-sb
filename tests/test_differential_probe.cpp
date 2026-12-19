@@ -126,6 +126,36 @@ TEST_CASE("differential: nothing but blocked_here may move traffic") {
     }
 }
 
+TEST_CASE("differential: exact IP on both legs with original TLS name; DNS or TLS errors are not IP blocks") {
+    for (const std::string ip : {"8.8.8.8", "2606:4700:4700::1111"}) {
+        ScriptedTransport transport;
+        auto request = probe_for();
+        request.pinned_ip = ip;
+        transport.by_interface["eth3"] = []() -> HttpTransportResponse {
+            throw HttpTransportError("timeout", HttpTransportError::Reason::timeout);
+        };
+        transport.by_interface["nwg1"] = answering(200);
+        CHECK(run_differential_probe(transport, request).verdict == DifferentialVerdict::blocked_here);
+        REQUIRE(transport.seen.size() == 2);
+        for (const auto& seen : transport.seen) {
+            CHECK(seen.url == request.url);
+            CHECK(seen.max_redirects == 0);
+            REQUIRE(seen.resolve_entries.size() == 1);
+            const auto address = ip.find(':') == std::string::npos ? ip : "[" + ip + "]";
+            CHECK(seen.resolve_entries.front() == "example.com:443:" + address);
+            REQUIRE(seen.destination_filter);
+            CHECK(seen.destination_filter(ip));
+            CHECK_FALSE(seen.destination_filter("127.0.0.1"));
+        }
+        for (auto reason : {HttpTransportError::Reason::tls, HttpTransportError::Reason::resolve}) {
+            transport.by_interface["eth3"] = [reason]() -> HttpTransportResponse {
+                throw HttpTransportError("local failure", reason);
+            };
+            CHECK(run_differential_probe(transport, request).verdict == DifferentialVerdict::inconclusive);
+        }
+    }
+}
+
 TEST_CASE("differential: a refusal from the server is still an answer") {
     // Reachability is not success. URLTester requires 2xx and is right to, but
     // here a 403 proves the packets arrived - which is the entire question.

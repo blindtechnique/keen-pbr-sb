@@ -7628,6 +7628,28 @@ components:
             again; `exclude` also writes it to the never-list; `restore` takes
             it off the never-list.
 
+    TunnelProbeIpObservation:
+      type: object
+      description: Recent HTTPS comparison pinned to one observed public IP and applied tunnel.
+      required: [address, host, outbound, samples, differences, status, observed_at_ms]
+      properties:
+        address:
+          type: string
+        host:
+          type: string
+        outbound:
+          type: string
+        samples:
+          type: integer
+        differences:
+          type: integer
+        status:
+          type: string
+          description: pending, direct, inconclusive, observing, unconfirmed, or confirmed
+        observed_at_ms:
+          type: integer
+          format: int64
+
     TunnelProbeStateResponse:
       type: object
       additionalProperties: false
@@ -7687,6 +7709,10 @@ components:
           format: int64
           minimum: 0
           description: Source modification time of the last validated index.
+        ip_observations:
+          type: array
+          items:
+            $ref: "#/components/schemas/TunnelProbeIpObservation"
         registry_pending:
           type: integer
           minimum: 0
@@ -7783,6 +7809,14 @@ components:
             How many hosts one pass measures. Two requests each, so this bounds
             the traffic a pass generates; the rest of the queue waits for the
             next one.
+        ip_enabled:
+          type: boolean
+          default: false
+          description: Experimental comparisons for recent, unambiguously attributed HTTPS destinations.
+        ip_observe_only:
+          type: boolean
+          default: false
+          description: Never promote IP observations to routing even when independently confirmed.
         require_registry_confirmation:
           type: boolean
           default: true

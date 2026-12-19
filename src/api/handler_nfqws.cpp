@@ -640,6 +640,10 @@ constexpr const char* kNfqwsPackageCommandPath =
 ExecCaptureResult run_nfqws_package_command(
     const std::vector<std::string>& argv, SafeExecTimeouts timeouts,
     const std::filesystem::path& working_directory) {
+    ChildEnvironmentOverrides env{{"PATH", kNfqwsPackageCommandPath}};
+    if (const auto upgrade = nfqws_preinst_upgrade(argv)) {
+        env.emplace_back("PKG_UPGRADE", *upgrade);
+    }
     return safe_exec_capture(
         argv,
         /*suppress_stderr=*/false,
@@ -648,7 +652,7 @@ ExecCaptureResult run_nfqws_package_command(
         /*drain_after_limit=*/true,
         SafeExecFailureLog::Enabled,
         timeouts,
-        /*child_environment=*/{{"PATH", kNfqwsPackageCommandPath}},
+        env,
         working_directory.string());
 }
 
@@ -2620,6 +2624,24 @@ std::string last_nonempty_line(const std::string& text) {
     return result;
 }
 
+NfqwsStartup installed_nfqws_startup() {
+    std::error_code ec;
+    const auto init = fs::is_regular_file(kInit, ec) ? kInit : kInitHeld;
+    if (!fs::is_regular_file(init, ec)) return {};
+    const auto script = read_file(init);
+    auto startup = nfqws_startup(script);
+    if (!startup.dedicated_user_support || ::access("/bin/ndmc", X_OK) != 0) return startup;
+    const auto id = [](const char* flag) -> std::string {
+        const auto result = safe_exec_capture(
+            {"/opt/bin/busybox", "id", flag, "nfqws2"}, true, 32, false, false,
+            SafeExecFailureLog::Suppressed,
+            SafeExecTimeouts{std::chrono::seconds{2}, std::chrono::seconds{1}});
+        if (result.timed_out || result.exit_code != 0) return {};
+        return result.stdout_output.substr(0, result.stdout_output.find_first_of("\r\n"));
+    };
+    return nfqws_startup(script, id("-u"), id("-g"));
+}
+
 void validate_candidate_or_throw(const std::string& name,
                                  const std::string& content,
                                  bool require_engine_check = false) {
@@ -2637,6 +2659,12 @@ void validate_candidate_or_throw(const std::string& name,
     };
 
     auto issues = validate_nfqws_candidate(content, resolve_path);
+    const auto startup = installed_nfqws_startup();
+    if (!startup.uid_gid.empty() && nfqws_overrides_identity(content)) {
+        issues.push_back({"NFQWS_BASE_ARGS", "Remove --user/--uid from the strategy: "
+                          "Keenetic assigns the nfqws2 user automatically",
+                          "nfqws.identity.conflict", {}});
+    }
     if (!issues.empty()) throw_candidate_invalid(issues);
 
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -2662,7 +2690,7 @@ void validate_candidate_or_throw(const std::string& name,
         }
 
         auto args = build_nfqws_dry_run_args(
-            content, configured_nfqueue_num(), resolve_path);
+            content, configured_nfqueue_num(), resolve_path, startup);
         args.insert(args.begin(), kBinary);
         const auto verified = safe_exec_capture(
             args,
@@ -4108,6 +4136,15 @@ void register_nfqws_handler_impl(
                     const auto opkg = run_bounded_nfqws_opkg_upgrade(
                         version_before,
                         [&](BoundedOpkgUpgradeResult& prepared) {
+                            // Reject conflicting raw-socket identities before stopping the
+                            // old service. USER= is a legacy setting, not a CLI override.
+                            if (::access("/bin/ndmc", X_OK) == 0 &&
+                                !natural_less(prepared.target_version, "1.6.1") &&
+                                nfqws_overrides_identity(previous)) {
+                                output += "Remove explicit --uid/--user from the active strategy "
+                                          "before upgrading: nfqws2 now assigns its own UID.\n";
+                                return false;
+                            }
                             if (!capture_nfqws_upgrade_payload(
                                     footprint_before, output,
                                     prepared.termination_uncertain)) {
@@ -4214,8 +4251,7 @@ void register_nfqws_handler_impl(
                     // then ask the NEW engine to check them before any start.
                     // Unsupported migrations retain the existing rollback path;
                     // never accept package defaults merely because Lua was added.
-                    if (status == 0 && config_migrated &&
-                        nfqws_config_has_owned_rotator_telemetry(previous) &&
+                    if (status == 0 && config_migrated && !previous.empty() &&
                         judge_nfqws_config(config_before, observe_nfqws_config()) ==
                             NfqwsConfigOutcome::replaced_by_package) {
                         const auto package_defaults = read_file(active_config);
@@ -4232,9 +4268,18 @@ void register_nfqws_handler_impl(
                             // The panel's flag means the user's config was
                             // replaced. Its settings are now retained instead.
                             config_migrated = false;
-                            output += "\nKept the selected nfqws2 strategy and keen-pbr Lua "
-                                      "integration in the new configuration version.\n";
+                            output += "\nKept the selected nfqws2 strategy and its settings "
+                                      "in the new configuration version.\n";
                         }
+                    }
+
+                    // A successful postinst may still have run its *install*
+                    // branch. Never start or accept that config as an upgrade.
+                    if (status == 0 && !previous.empty() &&
+                        !nfqws_preserves_network(previous, read_file(active_config))) {
+                        output += "\nUnexpected WAN or IPv6 change during nfqws2 upgrade; "
+                                  "restoring the captured configuration.\n";
+                        status = 1;
                     }
 
                     // A scripted install suppressed the package's own start,

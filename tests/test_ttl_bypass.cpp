@@ -167,6 +167,18 @@ TEST_CASE("a missing comment match also reports instead of writing") {
     CHECK(plan.detail.find("comment") != std::string::npos);
 }
 
+TEST_CASE("nfqws2 owner mark must be restored before firmware TTL processing") {
+    const std::string owner =
+        "-A nfqws_out -m owner --uid-owner 42 -j MARK --set-xmark 0x0/0x40000000\n"
+        "-A nfqws_post -m owner --uid-owner 42 -j MARK --or-mark 0x40000000\n";
+    const std::string first = "-A POSTROUTING -j nfqws_post\n";
+    const std::string ttl = "-A POSTROUTING -j _NDM_POSTROUTING_TTL\n";
+    CHECK(keen_pbr3::nfqws_mark_reaches_ttl(ttl));
+    CHECK(keen_pbr3::nfqws_mark_reaches_ttl(first + ttl + owner));
+    CHECK_FALSE(keen_pbr3::nfqws_mark_reaches_ttl(ttl + first + owner));
+    CHECK_FALSE(keen_pbr3::nfqws_mark_reaches_ttl(ttl + owner));
+}
+
 TEST_CASE("an absent or changed nfqws processed mark keeps the bypass inert") {
     auto inputs = supported({our_rule()});
     inputs.nfqws_processed_mark_compatible = false;

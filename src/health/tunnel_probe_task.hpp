@@ -13,6 +13,7 @@
 #include "tunnel_candidate_scan.hpp"
 #include "tunnel_probe_automation.hpp"
 #include "tunnel_probe_review.hpp"
+#include "probe_ip.hpp"
 
 #include "../config/config.hpp"
 
@@ -84,6 +85,10 @@ public:
         // Called once after a write that changed the file, so the caller can
         // make the new hosts take effect.
         std::function<void(const TunnelProbeSetup&)> on_list_changed;
+        std::function<std::optional<IpProbeTarget>(const std::vector<std::string>&,
+                                                   std::uint64_t)> observe_flow;
+        std::function<bool(const std::string&, std::uint64_t)> confirm_ip;
+
     };
 
     struct PassOutcome {
@@ -112,6 +117,7 @@ public:
         std::size_t registry_pending{};
         ProbeRegistry::Status registry{"disabled", 0};
         std::vector<std::string> already_present;
+        std::vector<IpObservation> ip_observations;
     };
 
     explicit TunnelProbeTask(Io io);
@@ -130,6 +136,8 @@ private:
     // and rebuilt when the configuration names a different tunnel or list.
     std::unique_ptr<TunnelCandidateScan> scan_;
     std::string scan_key_;
+    std::string ip_context_;
+    IpObservations ips_;
     // With a one-probe budget and both queues ready, alternate their turns.
     bool single_probe_review_turn_{true};
     // Where the last pass stopped reading nfqws2's log.

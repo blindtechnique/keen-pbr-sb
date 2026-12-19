@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { NfqwsPanelSettings } from "@/components/nfqws/panel-settings"
 import { newStrategyNameAllowed, prepareNfqwsImport } from "@/lib/nfqws-import"
 import { CdnLab } from "@/components/nfqws/cdn-lab"
 import {
@@ -164,6 +165,9 @@ import {
   nfqwsBreakdownSubject,
   nfqwsStrategyIsApplied,
   nfqwsBuiltinStrategyDisplayKey,
+  nfqwsBuiltinTitle,
+  primaryEdition,
+  nfqwsBundle,
 } from "@/pages/nfqws-strategy-model"
 
 type NfqwsFile = {
@@ -206,6 +210,7 @@ const NFQWS_TAB_VALUES = [
   "strategies",
   "settings",
   "files",
+  "probe",
   "diagnostics",
 ] as const
 
@@ -259,6 +264,8 @@ export function NfqwsPage() {
     action: "download" | "restore"
     scope: NfqwsBackupScope
   } | null>(null)
+  const [probeDirty, setProbeDirty] = useState(false)
+  const [ttlDirty, setTtlDirty] = useState(false)
   const [backupRevision, setBackupRevision] = useState(0)
   const [configDirty, setConfigDirty] = useState(false)
   const [strategyDirty, setStrategyDirty] = useState(false)
@@ -489,7 +496,8 @@ export function NfqwsPage() {
   const luaDraftCount = Object.values(drafts).filter(
     (draft) => draft.category === "lua"
   ).length
-  const configScopeDirty = configDirty || strategyDirty || luaDraftCount > 0
+  const configScopeDirty =
+    configDirty || strategyDirty || probeDirty || ttlDirty || luaDraftCount > 0
   const scopeHasDrafts = (scope: NfqwsBackupScope) =>
     (scope !== "list" && configScopeDirty) ||
     (scope !== "config" && listDraftCount > 0)
@@ -980,6 +988,7 @@ export function NfqwsPage() {
             )}
           <SectionTabs
             inlineOnMobile
+            className="nfqws-tabs"
             ariaLabel={t("nfqws.tabs.ariaLabel")}
             onValueChange={setTab}
             tabs={nfqwsTabs}
@@ -996,14 +1005,23 @@ export function NfqwsPage() {
                 />
               </div>
             )}
-            {(tab === "settings" || configDirty) && (
+            {(tab === "settings" || configDirty || ttlDirty) && (
               <div hidden={tab !== "settings"} className="min-w-0 space-y-4">
                 <SettingsEditor
                   key={`settings-${backupRevision}`}
                   onDirtyChange={setConfigDirty}
+                  onTtlDirtyChange={setTtlDirty}
                   blockLists={listDraftCount > 0}
                   status={status}
                   refresh={() => void query.refetch()}
+                />
+              </div>
+            )}
+            {(tab === "probe" || probeDirty) && (
+              <div hidden={tab !== "probe"}>
+                <NfqwsPanelSettings
+                  section="probe"
+                  onDirtyChange={setProbeDirty}
                 />
               </div>
             )}
@@ -1536,11 +1554,13 @@ async function readFile(file: NfqwsFile) {
 
 function SettingsEditor({
   blockLists,
+  onTtlDirtyChange,
   onDirtyChange,
   status,
   refresh,
 }: {
   onDirtyChange: (dirty: boolean) => void
+  onTtlDirtyChange: (dirty: boolean) => void
   status: Status
   refresh: () => void
   blockLists: boolean
@@ -1759,6 +1779,7 @@ function SettingsEditor({
           {t("nfqws.workspace.advanced")}
         </summary>
         <div className="space-y-4">
+          <NfqwsPanelSettings section="ttl" onDirtyChange={onTtlDirtyChange} />
           <SectionHeading
             description={t("nfqws.groups.scopeDescription")}
             size="compact"
@@ -2173,6 +2194,7 @@ export function StrategiesEditor({
       draftContent,
       status.active_strategy
     )
+  const edition = primaryEdition(status.strategies)
   const displayStrategyName = (name: string | null): string => {
     if (!name) return ""
     const item = status.strategies.find((candidate) => candidate.name === name)
@@ -2183,7 +2205,10 @@ export function StrategiesEditor({
       return t("nfqws.standardStrategyName", { name })
     }
     const key = item ? nfqwsBuiltinStrategyDisplayKey(item) : undefined
-    return key ? t(`nfqws.strategyDisplayNames.${key}`) : name
+    if (key) return t(`nfqws.strategyDisplayNames.${key}`)
+    return item?.builtin && nfqwsBundle(name)?.edition === edition
+      ? nfqwsBuiltinTitle(name)
+      : name
   }
 
   const strategyRow = (name: string): ReactNode[] => {

@@ -45,6 +45,7 @@ import { OutboundSelect } from "@/components/shared/outbound-select"
 import { RouteFailurePolicyFields } from "@/components/shared/route-failure-policy-fields"
 import { ListRefreshRouteFields } from "@/components/lists/list-refresh-route-fields"
 import { ListSourcePreview } from "@/components/lists/list-source-preview"
+import { ProbeListFilePreview } from "@/components/lists/probe-list-file"
 import { ListIpCidrsField } from "@/components/lists/list-ip-cidrs-field"
 import {
   ListContentImport,
@@ -1348,6 +1349,13 @@ function ListForm({
                       <FieldHint
                         description={t("pages.listUpsert.fields.fileHint")}
                       />
+                      {mode === "edit" && listId ? (
+                        <ProbeListFilePreview
+                          probe={loadedConfig.tunnel_probe}
+                          id={listId}
+                          file={field.state.value}
+                        />
+                      ) : null}
                     </FieldContent>
                   </Field>
                 )}

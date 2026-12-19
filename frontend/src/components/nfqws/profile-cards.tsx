@@ -1,3 +1,4 @@
+import { nfqwsBuiltinTitle } from "@/pages/nfqws-strategy-model"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -86,7 +87,7 @@ export function NfqwsProfileCards({
           <div className="space-y-2 rounded-[4px] bg-primary/5 p-3 text-sm [overflow-wrap:anywhere]">
             <strong>
               {!selected.active && activeName ? activeName + " → " : ""}
-              {selected.name}
+              {nfqwsBuiltinTitle(selected.name)}
             </strong>
             <p>
               {selected.modified

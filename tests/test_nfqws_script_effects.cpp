@@ -129,6 +129,14 @@ struct ScriptEffectsFixture {
 
 } // namespace
 
+TEST_CASE("nfqws 1.5.3+ preinst distinguishes upgrade and reinstall from fresh install") {
+    using keen_pbr3::nfqws_preinst_upgrade;
+    CHECK(nfqws_preinst_upgrade({"/opt/bin/sh", "/tmp/txn/preinst", "upgrade"}) == "1");
+    CHECK(nfqws_preinst_upgrade({"/opt/bin/sh", "/tmp/txn/preinst", "install"}) == "0");
+    CHECK_FALSE(nfqws_preinst_upgrade({"/opt/bin/sh", "/tmp/txn/postinst", "configure"}));
+    CHECK_FALSE(nfqws_preinst_upgrade({"/opt/bin/opkg", "install", "upgrade"}));
+}
+
 TEST_CASE("nfqws known script effects are four exact bounded Entware leaves") {
     const std::vector<std::string> expected{
         "/opt/etc/nfqws2/lists/user.list-old",

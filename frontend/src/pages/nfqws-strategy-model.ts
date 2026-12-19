@@ -624,9 +624,31 @@ const PROFILE_IDS = new Map<string, NfqwsProfileTier>([
   ["03 max", "max"],
 ])
 
+// The package directories are compatibility aliases, not engine requirements.
+// Unversioned built-ins also work when a later package drops those aliases.
 export function nfqwsBundle(name: string) {
   const match = /^(\d+\.\d+\.\d+) (.+)$/.exec(name)
-  return match && { edition: match[1]!, id: match[2]! }
+  if (match) return { edition: match[1]!, id: match[2]! }
+  // Bare "01 safe" etc. are the pre-bundle rollback set. Do not let them
+  // replace a partial current edition or a retained override.
+  const current = { Safe: "01 safe", Balanced: "02 balanced", Max: "03 max" }
+  return Object.hasOwn(current, name)
+    ? { edition: "current", id: current[name as keyof typeof current] }
+    : null
+}
+
+export function nfqwsBuiltinTitle(name: string) {
+  const id = nfqwsBundle(name)?.id ?? name
+  switch (PROFILE_IDS.get(id)) {
+    case "safe":
+      return "Safe"
+    case "balanced":
+      return "Balanced"
+    case "max":
+      return "Max"
+    default:
+      return id
+  }
 }
 
 export function canonicalNfqwsProfileTier(
@@ -643,7 +665,7 @@ export function canonicalNfqwsProfileTier(
 
 // Pick a complete edition before a partial upgrade. Decide before filtering
 // drafts so editing Safe never substitutes the old Safe as an Apply target.
-function primaryEdition(strategies: readonly NfqwsProfileCandidate[]) {
+export function primaryEdition(strategies: readonly NfqwsProfileCandidate[]) {
   const editions = new Map<string, Set<NfqwsProfileTier>>()
   for (const item of strategies) {
     const tier = canonicalNfqwsProfileTier(item)
@@ -655,7 +677,9 @@ function primaryEdition(strategies: readonly NfqwsProfileCandidate[]) {
   }
   return [...editions].sort(
     ([a, x], [b, y]) =>
-      y.size - x.size || b.localeCompare(a, "en", { numeric: true })
+      y.size - x.size ||
+      Number(b === "current") - Number(a === "current") ||
+      b.localeCompare(a, "en", { numeric: true })
   )[0]?.[0]
 }
 

@@ -1,4 +1,3 @@
-import { ChevronDownIcon } from "lucide-react"
 import type { ReactNode } from "react"
 
 import { cn } from "@/lib/utils"
@@ -39,12 +38,8 @@ export function AdvancedSection({
           "[&::-webkit-details-marker]:hidden"
         )}
       >
-        <ChevronDownIcon
-          aria-hidden="true"
-          className="size-4 shrink-0 text-muted-foreground transition-transform group-open/advanced:rotate-180"
-        />
         <span className="min-w-0">
-          <span className="block text-[14px] leading-[22px] font-bold text-foreground">
+          <span className="block leading-[22px]">
             {title}
           </span>
           {hint ? (
