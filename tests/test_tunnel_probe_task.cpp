@@ -4,6 +4,8 @@
 #include <doctest/doctest.h>
 
 #include <cstdlib>
+#include <ctime>
+#include <sstream>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -480,6 +482,118 @@ TEST_CASE("pass: stops on nfqws2's configuration rather than guessing") {
     CHECK_FALSE(outcome.ran);
     CHECK(outcome.source_error == NfqwsScanSourceError::config_unreadable);
     CHECK(world.probed.empty());
+}
+
+TEST_CASE("IP observation: require a recent unambiguous original TCP tuple") {
+    std::tm time{};
+    time.tm_year = 126;
+    time.tm_mon = 7;
+    time.tm_mday = 28;
+    time.tm_hour = 21;
+    time.tm_min = 7;
+    time.tm_sec = 40;
+    time.tm_isdst = -1;
+    const auto now = static_cast<std::uint64_t>(std::mktime(&time)) * 1000;
+    const auto line = retrans_line("site.example");
+    const std::string flow = "ipv4 2 tcp 6 300 ESTABLISHED src=192.168.1.117 dst=8.8.8.8 "
+                             "sport=38218 dport=443 src=8.8.8.8 dst=192.168.1.117 sport=443 dport=38218\n";
+    std::istringstream input(flow);
+    const auto match = observed_https_target({line}, input, now);
+    REQUIRE(match.has_value());
+    CHECK(match->address == "8.8.8.8");
+    CHECK(match->host == "site.example");
+    for (const auto& data : {flow + flow, std::string("ipv4 2 udp 17") + flow.substr(12),
+                             std::string("ipv4 2 tcp 6 src=192.168.1.117 dst=8.8.8.8 sport=38218 dport=80")}) {
+        std::istringstream rejected(data);
+        CHECK_FALSE(observed_https_target({line}, rejected, now));
+    }
+    std::istringstream stale(flow);
+    CHECK_FALSE(observed_https_target({line}, stale, now + 90001));
+    for (const auto* address : {"127.0.0.1", "10.0.0.1", "100.64.1.2", "169.254.169.254",
+                                "192.0.2.1", "239.1.2.3", "::1", "fc00::1", "fe80::1",
+                                "2001:db8::1", "::ffff:8.8.8.8", "8.8.8.8/24"})
+        CHECK_FALSE(public_probe_ip(address));
+    CHECK(public_probe_ip("2606:4700:4700::1111"));
+}
+
+TEST_CASE("IP confirmation accepts only fresh, exact public addresses; skip ineligible rows") {
+    const auto now = 1797110670000ULL;
+    const std::string data = "# verified\n8.8.8.8\t1797110670\n";
+    CHECK(confirmed_in_ip_records(data, "8.8.8.8", now));
+    CHECK_FALSE(confirmed_in_ip_records(data, "8.8.8.8", now - 1));
+    CHECK_FALSE(confirmed_in_ip_records(data, "8.8.8.8", now + 86400001));
+    CHECK_FALSE(confirmed_in_ip_records(data, "8.8.8.9", now));
+    CHECK_FALSE(confirmed_in_ip_records(data + "untrusted.example\n", "8.8.8.8", now));
+    CHECK_FALSE(confirmed_in_ip_records("8.8.8.8/24\t1797110670\n", "8.8.8.8", now));
+    IpObservations rows;
+    rows.observe({"excluded.example", "8.8.8.8"}, "wan", now);
+    rows.observe({"next.example", "8.8.4.4"}, "wan", now);
+    const auto* next = rows.next(now, [](const auto& row) { return row.address != "8.8.8.8"; });
+    REQUIRE(next);
+    CHECK(next->host == "next.example");
+}
+
+TEST_CASE("IP comparisons: strict independent evidence, observation only, exclusions and changes") {
+    World world;
+    world.with_nfqws_config();
+    world.files[kLogFile] = log_for("site.example");
+    auto config = enabled_config();
+    auto io = world.io(true);
+    int reads = 0;
+    io.observe_flow = [&](const auto&, auto) -> std::optional<IpProbeTarget> {
+        ++reads;
+        return IpProbeTarget{"site.example", "8.8.8.8"};
+    };
+    bool proof = false;
+    io.confirm_ip = [&](const auto& ip, auto) { return proof && ip == "8.8.8.8"; };
+    io.run_probe = [&](const DifferentialProbeRequest& request) {
+        DifferentialProbeReport report;
+        if (request.pinned_ip.empty()) return report;
+        CHECK(request.url == "https://site.example/");
+        CHECK(request.direct.interface == "eth3");
+        CHECK(request.tunnel.interface == "kpbr9786265a");
+        CHECK(request.pinned_ip == "8.8.8.8");
+        report.direct.outcome = PathOutcome::unreachable;
+        report.tunnel.outcome = PathOutcome::reachable;
+        report.tunnel.status_code = 200;
+        report.verdict = DifferentialVerdict::blocked_here;
+        return report;
+    };
+    {
+        // Check the default on every branch. Returning from a SUBCASE
+        // before the runner sees the other cases would skip them.
+        TunnelProbeTask task(io);
+        CHECK(task.run(config).ip_observations.empty());
+        CHECK(reads == 0);
+    }
+    config.tunnel_probe->ip_enabled = true;
+    config.tunnel_probe->require_registry_confirmation = false;
+    auto current = resolve_tunnel_probe_setup(config).setup;
+    io.current_setup = [&] { return current; };
+    bool append = false;
+    SUBCASE("strict without proof") {}
+    SUBCASE("strict with separate IP confirmation") { proof = true; append = true; }
+    SUBCASE("empirical never routes even confirmed IPs") {
+        proof = true;
+        config.tunnel_probe->ip_observe_only = true;
+        current = resolve_tunnel_probe_setup(config).setup;
+    }
+    TunnelProbeTask task(io);
+    const auto first = task.run(config);
+    REQUIRE(first.ip_observations.size() == 1);
+    CHECK(first.ip_observations.front().differences == 1);
+    CHECK(world.written.empty());
+    world.now += 60001;
+    const auto second = task.run(config);
+    REQUIRE(second.ip_observations.size() == 1);
+    CHECK(second.ip_observations.front().differences == 2);
+    CHECK(world.list_changed_calls == (append ? 1 : 0));
+    if (append) CHECK(world.files[kListFile] == "8.8.8.8\n");
+    else CHECK(world.written.empty());
+    current->interface = "another";
+    world.now += 60001;
+    CHECK(task.run(config).target_changed);
+    CHECK(world.list_changed_calls == (append ? 1 : 0));
 }
 
 TEST_CASE("pass: an empty log is a reason to wait, not to act") {

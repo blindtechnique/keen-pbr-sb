@@ -13,6 +13,7 @@
 // context. One writer (the pass, on a worker thread), any number of readers
 // (the API), one mutex, and no coupling to the daemon's wiring.
 
+#include "probe_ip.hpp"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -37,6 +38,7 @@ struct TunnelProbeReport {
     std::uint64_t registry_updated_at_unix_ms{};
     std::size_t registry_pending{};
     std::vector<std::string> registry_unknown;
+    std::vector<IpObservation> ip_observations;
 };
 
 // Replaces what the last pass left. Safe to call from any thread.

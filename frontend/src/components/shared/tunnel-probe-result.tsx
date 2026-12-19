@@ -27,6 +27,48 @@ export function TunnelProbeResult({
 
   return (
     <div className="space-y-1 text-[13px] text-muted-foreground">
+      {!!state.ip_observations?.length && (
+        <details>
+          <summary>
+            {t("pages.settings.general.probeIpsTitle")} (
+            {state.ip_observations.length})
+          </summary>
+          <ul className="divide-y">
+            {state.ip_observations.map((item) => (
+              <li
+                key={item.host + "/" + item.address}
+                className="py-2 break-all"
+              >
+                <strong>{item.address}</strong>{" "}
+                {t("pages.settings.general.probeIpsTarget", {
+                  host: item.host,
+                })}
+                <p>
+                  {item.outbound} ·{" "}
+                  {new Date(item.observed_at_ms).toLocaleString()}
+                </p>
+                <p>
+                  {t("pages.settings.general.probeIpsCounts", {
+                    count: item.samples,
+                    matches: item.differences,
+                  })}
+                </p>
+                <p>
+                  {item.status === "direct"
+                    ? t("pages.settings.general.probeIpsDirect")
+                    : item.status === "unconfirmed"
+                      ? t("pages.settings.general.probeIpsNoProof")
+                      : item.status === "confirmed"
+                        ? t("pages.settings.general.probeIpsProof")
+                        : item.status === "observing"
+                          ? t("pages.settings.general.probeIpsWatching")
+                          : t("pages.settings.general.probeIpsPending")}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {state.refusal ? (
         <p>
           {t("pages.settings.general.tunnelProbeRefused", {

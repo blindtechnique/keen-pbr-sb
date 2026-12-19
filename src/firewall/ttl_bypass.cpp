@@ -88,6 +88,25 @@ std::size_t count_our_rules(const std::vector<std::string>& chain_rules) {
 
 } // namespace
 
+bool nfqws_mark_reaches_ttl(const std::string& mangle) {
+    std::istringstream lines(mangle);
+    std::string line;
+    bool cleared = false, restored = false, post = false, early = false;
+    while (std::getline(lines, line)) {
+        if (line.rfind("-A nfqws_out ", 0) == 0 &&
+            line.find("--uid-owner ") != std::string::npos &&
+            line.find("--set-xmark 0x0/0x40000000") != std::string::npos) cleared = true;
+        if (line.rfind("-A nfqws_post ", 0) == 0 &&
+            line.find("--uid-owner ") != std::string::npos &&
+            (line.find("--or-mark 0x40000000") != std::string::npos ||
+             line.find("--set-xmark 0x40000000/0x40000000") != std::string::npos)) restored = true;
+        if (line == "-A POSTROUTING -j nfqws_post") post = true;
+        if (line.rfind("-A POSTROUTING ", 0) == 0 &&
+            line.find(std::string(" -j ") + kTtlChain) != std::string::npos && !post) early = true;
+    }
+    return !cleared || (restored && post && !early);
+}
+
 TtlBypassPlan plan_ttl_bypass(const TtlBypassInputs& inputs) {
     TtlBypassPlan plan;
 

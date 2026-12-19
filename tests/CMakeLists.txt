@@ -547,6 +547,7 @@ add_executable(keen-pbr-tests
   ../src/health/log_follower.cpp
   ../src/health/nfqws_scan_source.cpp
   ../src/health/tunnel_probe_automation.cpp
+  ../src/health/probe_ip.cpp
   ../src/health/tunnel_probe_task.cpp
   ../src/health/probe_registry.cpp
   ../src/health/tunnel_probe_report.cpp
@@ -2321,6 +2322,7 @@ add_executable(keen-pbr-tunnel-probe-review-tests
   ../src/health/entry_review.cpp
   ../src/health/tunnel_probe_review.cpp
   ../src/health/tunnel_probe_task.cpp
+  ../src/health/probe_ip.cpp
   ../src/health/probe_registry.cpp
   ../src/health/tunnel_probe_automation.cpp
   ../src/health/tunnel_candidate_scan.cpp

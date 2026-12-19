@@ -4120,7 +4120,13 @@ void IptablesFirewall::reconcile_ttl_bypass() const {
         }
     }
 
-    const auto plan = plan_ttl_bypass(inputs);
+    auto plan = plan_ttl_bypass(inputs);
+    // Keep our rule for normally marked packets. Never reorder firmware or
+    // third-party jumps to repair the raw socket path.
+    if (plan.state == TtlBypassState::active && !nfqws_mark_reaches_ttl(mangle.stdout_output)) {
+        plan.state = TtlBypassState::conflict;
+        plan.detail = "nfqws2 socket mark not restored before the firmware TTL chain";
+    }
     {
         std::lock_guard<std::mutex> lock(ttl_bypass_mutex_);
         ttl_bypass_state_ = plan.state;

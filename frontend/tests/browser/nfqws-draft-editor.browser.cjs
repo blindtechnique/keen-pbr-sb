@@ -82,7 +82,7 @@ async function checkTabStrip(page, label) {
     }
   })
   const detail = label + " " + JSON.stringify(metrics)
-  assert.equal(metrics.visible, 4, detail)
+  assert.equal(metrics.visible, 5, detail)
   assert.ok(metrics.fits && metrics.underline && metrics.offset <= 1, detail)
 }
 
@@ -106,17 +106,70 @@ async function checkProfiles(browser, origin) {
     const page = await browser.newPage({ viewport: { width, height: 940 } })
     page.setDefaultTimeout(6000)
     const errors = []
-    page.on("pageerror", (error) => errors.push(error.message))
+    page.on("pageerror", (error) => {
+      errors.push(error.message)
+      console.error(error.stack || error.message)
+    })
     await page.route("**/*", (route) => {
       const req = route.request()
       const url = new URL(req.url())
       if (url.origin !== origin) return route.abort()
+      if (url.pathname === "/api/config" && req.method() === "GET")
+        return route.fulfill({
+          json: {
+            revision: "sample",
+            is_draft: false,
+            config: {
+              daemon: { ttl_bypass_enabled: true },
+              outbounds: [],
+              lists: {},
+              tunnel_probe: { enabled: true, list: "found" },
+            },
+          },
+        })
+      if (url.pathname === "/api/tunnel-probe" && req.method() === "GET")
+        return route.fulfill({
+          json: {
+            ever_ran: true,
+            probed: 4,
+            registry_status: "current",
+            routed: ["found.example"],
+            ip_observations: [
+              {
+                host: "example.test",
+                address: "203.0.113.2",
+                status: "unconfirmed",
+                samples: 2,
+                differences: 2,
+                outbound: "vpn",
+                observed_at_ms: 1797110670000,
+              },
+            ],
+          },
+        })
+      if (url.pathname === "/api/tunnel-probe/hosts")
+        return route.fulfill({
+          json: {
+            available: true,
+            routed: ["found.example", "192.0.2.1"],
+            excluded: [],
+          },
+        })
+      if (url.pathname.startsWith("/api/") && url.pathname !== "/api/nfqws") {
+        if (req.method() !== "GET")
+          errors.push("unexpected write: " + url.pathname)
+        if (url.pathname === "/api/runtime/outbounds")
+          return route.fulfill({ json: { outbounds: [] } })
+        if (url.pathname === "/api/transports")
+          return route.fulfill({ json: [] })
+        return route.fulfill({ status: 503, json: {} })
+      }
       if (url.pathname !== "/api/nfqws") return route.continue()
       if (req.method() === "GET")
         return route.fulfill({
           json: {
             ...status,
-            version: "1.5.3",
+            version: width < 640 ? "1.5.2" : "1.6.2",
             files: [
               {
                 category: "config",
@@ -160,8 +213,8 @@ async function checkProfiles(browser, origin) {
     assert.equal(await version.isVisible(), false)
     const primary = ["1.5.2 01 safe", "1.5.2 02 balanced", "1.5.2 03 max"]
     for (const [i, title] of ["Safe", "Balanced", "Max"].entries()) {
-      const pick = page.getByRole("button", {
-        name: new RegExp("^" + title + "\\b"),
+      const pick = page.locator("button[aria-pressed]").filter({
+        hasText: new RegExp("^" + title + "\\b"),
       })
       await pick.click()
       assert.equal(await pick.getAttribute("aria-pressed"), "true")
@@ -175,7 +228,7 @@ async function checkProfiles(browser, origin) {
         await review.click()
         const dialog = page.getByRole("dialog")
         await dialog.waitFor()
-        assert.ok((await dialog.innerText()).includes("«" + primary[i] + "»"))
+        assert.ok((await dialog.innerText()).includes("«" + title + "»"))
         await dialog.getByText("Изменённые параметры").waitFor()
         await page.keyboard.press("Escape")
         await dialog.waitFor({ state: "hidden" })
@@ -215,7 +268,7 @@ async function checkProfiles(browser, origin) {
       .locator("details")
       .filter({ hasText: "Показать старые пресеты" })
     for (const [group, name] of [
-      [more, "1.5.2 ver1"],
+      [more, "ver1"],
       [rollback, "01 safe"],
     ]) {
       await group.waitFor()
@@ -249,7 +302,7 @@ async function checkProfiles(browser, origin) {
       animations: "disabled",
     })
     const tabs = page.getByRole("tab")
-    assert.equal(await tabs.count(), 4)
+    assert.equal(await tabs.count(), 5)
     assert.ok(
       await tabs.evaluateAll((items) =>
         items.every((t) => t.scrollWidth <= t.clientWidth)
@@ -330,6 +383,60 @@ async function checkProfiles(browser, origin) {
       path: path.join(output, "nfqws-builder-" + width + ".png"),
       animations: "disabled",
     })
+    const ttl = page.getByRole("checkbox", { name: /Не менять TTL/ })
+    await page
+      .locator("details")
+      .filter({ has: page.locator("#ttl-bypass-enabled") })
+      .locator(":scope > summary")
+      .click()
+    assert.equal(await ttl.isChecked(), true)
+    await ttl.click()
+    await tabs.filter({ hasText: "Найдено пробой" }).click()
+    const routed = page.getByText("Уведённые адреса (2)", { exact: true })
+    await routed.waitFor()
+    const observations = page.getByText("Наблюдения по IP (1)", { exact: true })
+    await observations.waitFor()
+    await checkTabStrip(page, "Найдено пробой")
+    await page.screenshot({
+      path: path.join(output, "nfqws-probe-" + width + ".png"),
+      fullPage: true,
+      animations: "disabled",
+    })
+    assert.equal(
+      await page.getByText("found.example", { exact: true }).isVisible(),
+      false
+    )
+    await routed.click()
+    await page
+      .getByText("В файле: доменов — 1, IP-адресов — 1.", { exact: true })
+      .waitFor()
+    await page.getByText("found.example", { exact: true }).waitFor()
+    const ip = page.getByRole("checkbox", { name: /Проверять IP-адреса/ })
+    assert.equal(await ip.isChecked(), false)
+    await ip.click()
+    const observe = page.getByRole("checkbox", { name: /Только наблюдение/ })
+    assert.equal(await observe.isChecked(), false)
+    await observations.click()
+    await page
+      .getByText("Нет подтверждения по самому IP, не добавлен", { exact: true })
+      .waitFor()
+    await page.screenshot({
+      path: path.join(output, "nfqws-probe-strict-" + width + ".png"),
+      fullPage: true,
+      animations: "disabled",
+    })
+    await observe.click()
+    await tabs.filter({ hasText: "Настройки" }).click()
+    assert.equal(await ttl.isChecked(), false)
+    await ttl.click()
+    await tabs.filter({ hasText: "Найдено пробой" }).click()
+    assert.equal(await observe.isChecked(), true)
+    await observe.click()
+    await ip.click()
+    assert.equal(
+      await page.getByRole("button", { name: "Отмена", exact: true }).count(),
+      0
+    )
     await tabs.filter({ hasText: "Диагностика" }).click()
     await checkTabStrip(page, "Диагностика")
     await page.getByText("История переключения стратегий").waitFor()

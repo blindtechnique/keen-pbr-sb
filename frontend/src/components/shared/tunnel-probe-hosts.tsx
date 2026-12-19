@@ -41,6 +41,9 @@ export function TunnelProbeHosts() {
   if (!state?.available) return null
 
   const routed = state.routed ?? []
+  const ipCount = routed.filter(
+    (host) => host.includes(":") || /^\d+(?:\.\d+){3}$/.test(host)
+  ).length
   const excluded = state.excluded ?? []
   const suggested = new Set(
     state.review_available === true
@@ -49,14 +52,6 @@ export function TunnelProbeHosts() {
           .map((review) => review.host)
       : []
   )
-  if (routed.length === 0 && excluded.length === 0) {
-    return (
-      <p className="text-[13px] text-muted-foreground">
-        {t("pages.settings.general.tunnelProbeHostsEmpty")}
-      </p>
-    )
-  }
-
   const act = async (
     host: string,
     action: "remove" | "exclude" | "restore",
@@ -126,7 +121,15 @@ export function TunnelProbeHosts() {
   }
 
   return (
-    <div className="space-y-3">
+    <details className="space-y-3">
+      <summary>
+        {t("pages.settings.general.tunnelProbeHostsLabel")} ({routed.length})
+      </summary>
+      {!routed.length && !excluded.length && (
+        <p className="text-sm text-muted-foreground">
+          {t("pages.settings.general.tunnelProbeHostsEmpty")}
+        </p>
+      )}
       {state.config_is_draft === true ? (
         <p className="text-[13px] text-muted-foreground">
           {t("pages.settings.general.tunnelProbeHostsDraftNotice")}
@@ -160,9 +163,14 @@ export function TunnelProbeHosts() {
       {routed.length > 0 ? (
         <div className="space-y-1">
           <p className="text-[13px] text-muted-foreground">
-            {t("pages.settings.general.tunnelProbeHostsRouted", {
-              count: routed.length,
-            })}
+            {ipCount
+              ? t("pages.settings.general.tunnelProbeHostsMixed", {
+                  domains: routed.length - ipCount,
+                  ips: ipCount,
+                })
+              : t("pages.settings.general.tunnelProbeHostsRouted", {
+                  count: routed.length,
+                })}
           </p>
           <ul className="space-y-1">
             {routed.map((host) => (
@@ -254,6 +262,9 @@ export function TunnelProbeHosts() {
           </ul>
         </div>
       ) : null}
-    </div>
+      <p className="text-sm text-muted-foreground">
+        {t("pages.settings.general.tunnelProbeHostsHint")}
+      </p>
+    </details>
   )
 }

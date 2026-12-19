@@ -67,6 +67,8 @@ struct TunnelProbeSetup {
     std::size_t max_probes_per_pass{8};
     std::uint64_t interval_ms{60000};
     bool require_registry_confirmation{true};
+    bool ip_enabled{false};
+    bool ip_observe_only{false};
 };
 
 struct TunnelProbeSetupResult {

@@ -89,6 +89,8 @@ struct DifferentialProbeRequest {
     DifferentialPath direct;
     DifferentialPath tunnel;
     std::uint32_t timeout_ms{5000};
+    // Empty for the domain pipeline. Only recent attributed TCP/443 flows may set this.
+    std::string pinned_ip{};
 };
 
 struct DifferentialLeg {
@@ -173,7 +175,7 @@ BlockShape classify_block_shape_from_legs(PathOutcome direct_tls,
 DifferentialLeg probe_one_path(HttpTransport& transport,
                                const std::string& url,
                                const DifferentialPath& path,
-                               std::uint32_t timeout_ms);
+                               std::uint32_t timeout_ms, const std::string& pinned_ip = {});
 
 // Both legs and the verdict. Blocking: callers put it on the blocking executor.
 DifferentialProbeReport run_differential_probe(HttpTransport& transport,

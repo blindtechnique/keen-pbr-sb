@@ -1,4 +1,4 @@
-"""Optional offline engine test: point at extracted 1.5.2 config tree and matching native nfqws2."""
+"""Test all current and rollback profiles with an extracted stock tree and matching nfqws2."""
 import argparse
 from pathlib import Path
 import re
@@ -50,7 +50,7 @@ if __name__ == "__main__":
     parser.add_argument("engine")
     parser.add_argument("stock", type=Path)
     opts = parser.parse_args()
-    configs = sorted((share / "nfqws-strategies").glob("1.5.2 */nfqws2.conf"))
+    configs = sorted((share / "nfqws-strategies").glob("*/nfqws2.conf"))
     if not configs:
         raise SystemExit("Missing profiles")
     for conf in configs:

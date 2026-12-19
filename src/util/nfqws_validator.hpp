@@ -102,13 +102,26 @@ NfqwsPpePortContract extract_nfqws_ppe_port_contract(
 NfqwsPpePortContract extract_nfqws_ppe_port_contract_from_argv(
     const std::vector<std::string>& argv);
 
+// Match the installed init script, not the profile's filename or package label.
+struct NfqwsStartup {
+    bool dedicated_user_support{false};
+    bool fastpath_auto{false};
+    bool ipset_exclusions{false};
+    std::string uid_gid;
+};
+NfqwsStartup nfqws_startup(const std::string& script,
+                           const std::string& uid = {}, const std::string& gid = {});
+bool nfqws_overrides_identity(const std::string& content);
+bool nfqws_preserves_network(const std::string& before, const std::string& after);
+
 // Reproduces nfqws2-keenetic's _startup_args profile order for the engine's
 // --dry-run mode.  Runtime-only flags are included when they are present in the
 // candidate, and input paths are rewritten through resolve_path.
 std::vector<std::string> build_nfqws_dry_run_args(
     const std::string& content,
     int fallback_queue_number = 300,
-    const NfqwsPathResolver& resolve_path = {});
+    const NfqwsPathResolver& resolve_path = {},
+    const NfqwsStartup& startup = {});
 
 struct NfqwsBinaryIdentity {
     std::uint64_t device{0};

@@ -1,6 +1,15 @@
 #include "nfqws_script_effects.hpp"
+#include <filesystem>
 
 namespace keen_pbr3 {
+
+std::optional<std::string> nfqws_preinst_upgrade(const std::vector<std::string>& argv) {
+    if (argv.size() != 3 || argv[0] != "/opt/bin/sh" ||
+        std::filesystem::path(argv[1]).filename() != "preinst") return std::nullopt;
+    if (argv[2] == "upgrade") return "1";
+    if (argv[2] == "install") return "0";
+    return std::nullopt;
+}
 
 std::vector<std::string> nfqws_known_script_effect_paths() {
     // Evidence: locally retained nfqws2-keenetic 1.2.3 control scripts,

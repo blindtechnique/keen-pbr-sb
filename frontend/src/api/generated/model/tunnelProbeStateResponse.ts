@@ -5,6 +5,7 @@
  * REST API for the keen-pbr policy-based routing daemon.
  * OpenAPI spec version: 3.0.0
  */
+import type { TunnelProbeIpObservation } from './tunnelProbeIpObservation';
 
 /**
  * The most recent pass of the nfqws2-to-tunnel automation.
@@ -44,6 +45,7 @@ export interface TunnelProbeStateResponse {
      * @minimum 0
      */
   registry_updated_at_unix_ms?: number;
+  ip_observations?: TunnelProbeIpObservation[];
   /**
      * Number of candidates waiting for a usable local index and a fresh probe.
      * @minimum 0

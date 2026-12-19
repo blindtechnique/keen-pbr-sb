@@ -50,6 +50,10 @@ export interface TunnelProbeConfig {
      * @maximum 64
      */
   max_probes_per_pass?: number;
+  /** Experimental comparisons for recent, unambiguously attributed HTTPS destinations. */
+  ip_enabled?: boolean;
+  /** Never promote IP observations to routing even when independently confirmed. */
+  ip_observe_only?: boolean;
   /** Whether a host must also match the local domain index before it is acted on. When enabled the daemon periodically downloads a fixed public list, never a request containing a candidate domain. A differential probe proves that this connection failed here and worked through the tunnel; it cannot tell deliberate blocking from a host that simply refuses this network. On real traffic this gate is what keeps advertising endpoints out of the result.
    */
   require_registry_confirmation?: boolean;

@@ -603,6 +603,8 @@ namespace api {
     struct TunnelProbe {
         std::optional<bool> enabled;
         std::optional<int64_t> interval_ms;
+        std::optional<bool> ip_enabled;
+        std::optional<bool> ip_observe_only;
         std::optional<std::string> list;
         std::optional<int64_t> max_probes_per_pass;
         std::optional<std::string> outbound;
@@ -2582,10 +2584,21 @@ namespace api {
         std::vector<std::string> routed;
     };
 
+    struct TunnelProbeIpObservation {
+        std::string address;
+        int64_t differences = 0;
+        std::string host;
+        int64_t observed_at_ms = 0;
+        std::string outbound;
+        int64_t samples = 0;
+        std::string status;
+    };
+
     struct TunnelProbeStateResponse {
         bool ever_ran = false;
         std::optional<int64_t> finished_at_unix_ms;
         std::optional<std::vector<std::string>> held_back;
+        std::optional<std::vector<TunnelProbeIpObservation>> ip_observations;
         std::optional<int64_t> probed;
         std::optional<std::string> refusal;
         std::optional<int64_t> registry_pending;
@@ -2919,6 +2932,7 @@ namespace api {
         std::optional<TunnelProbeHostRequest> tunnel_probe_host_request;
         std::optional<TunnelProbeHostReview> tunnel_probe_host_review;
         std::optional<TunnelProbeHostsResponse> tunnel_probe_hosts_response;
+        std::optional<TunnelProbeIpObservation> tunnel_probe_ip_observation;
         std::optional<TunnelProbeStateResponse> tunnel_probe_state_response;
         std::optional<UiPreferences> ui_preferences_config;
         std::optional<UpdateChannelPreference> update_channel_preference;
@@ -3643,6 +3657,9 @@ void to_json(json & j, const TunnelProbeHostReview & x);
 
 void from_json(const json & j, TunnelProbeHostsResponse & x);
 void to_json(json & j, const TunnelProbeHostsResponse & x);
+
+void from_json(const json & j, TunnelProbeIpObservation & x);
+void to_json(json & j, const TunnelProbeIpObservation & x);
 
 void from_json(const json & j, TunnelProbeStateResponse & x);
 void to_json(json & j, const TunnelProbeStateResponse & x);
@@ -5221,13 +5238,15 @@ namespace api {
         x._config_unknown_fields = nullptr;
         if (j.is_object()) {
             for (auto it = j.begin(); it != j.end(); ++it) {
-                if (it.key() == "enabled" || it.key() == "interval_ms" || it.key() == "list" || it.key() == "max_probes_per_pass" || it.key() == "outbound" || it.key() == "require_registry_confirmation") continue;
+                if (it.key() == "enabled" || it.key() == "interval_ms" || it.key() == "ip_enabled" || it.key() == "ip_observe_only" || it.key() == "list" || it.key() == "max_probes_per_pass" || it.key() == "outbound" || it.key() == "require_registry_confirmation") continue;
                 if (x._config_unknown_fields.is_null()) x._config_unknown_fields = json::object();
                 x._config_unknown_fields[it.key()] = it.value();
             }
         }
         x.enabled = get_stack_optional<bool>(j, "enabled");
         x.interval_ms = get_stack_optional<int64_t>(j, "interval_ms");
+        x.ip_enabled = get_stack_optional<bool>(j, "ip_enabled");
+        x.ip_observe_only = get_stack_optional<bool>(j, "ip_observe_only");
         x.list = get_stack_optional<std::string>(j, "list");
         x.max_probes_per_pass = get_stack_optional<int64_t>(j, "max_probes_per_pass");
         x.outbound = get_stack_optional<std::string>(j, "outbound");
@@ -5238,6 +5257,8 @@ namespace api {
         j = x._config_unknown_fields.is_object() ? x._config_unknown_fields : json::object();
         j["enabled"] = x.enabled;
         j["interval_ms"] = x.interval_ms;
+        j["ip_enabled"] = x.ip_enabled;
+        j["ip_observe_only"] = x.ip_observe_only;
         j["list"] = x.list;
         j["max_probes_per_pass"] = x.max_probes_per_pass;
         j["outbound"] = x.outbound;
@@ -8846,10 +8867,32 @@ namespace api {
         j["routed"] = x.routed;
     }
 
+    inline void from_json(const json & j, TunnelProbeIpObservation& x) {
+        x.address = j.at("address").get<std::string>();
+        x.differences = j.at("differences").get<int64_t>();
+        x.host = j.at("host").get<std::string>();
+        x.observed_at_ms = j.at("observed_at_ms").get<int64_t>();
+        x.outbound = j.at("outbound").get<std::string>();
+        x.samples = j.at("samples").get<int64_t>();
+        x.status = j.at("status").get<std::string>();
+    }
+
+    inline void to_json(json & j, const TunnelProbeIpObservation & x) {
+        j = json::object();
+        j["address"] = x.address;
+        j["differences"] = x.differences;
+        j["host"] = x.host;
+        j["observed_at_ms"] = x.observed_at_ms;
+        j["outbound"] = x.outbound;
+        j["samples"] = x.samples;
+        j["status"] = x.status;
+    }
+
     inline void from_json(const json & j, TunnelProbeStateResponse& x) {
         x.ever_ran = j.at("ever_ran").get<bool>();
         x.finished_at_unix_ms = get_stack_optional<int64_t>(j, "finished_at_unix_ms");
         x.held_back = get_stack_optional<std::vector<std::string>>(j, "held_back");
+        x.ip_observations = get_stack_optional<std::vector<TunnelProbeIpObservation>>(j, "ip_observations");
         x.probed = get_stack_optional<int64_t>(j, "probed");
         x.refusal = get_stack_optional<std::string>(j, "refusal");
         x.registry_pending = get_stack_optional<int64_t>(j, "registry_pending");
@@ -8866,6 +8909,7 @@ namespace api {
         j["ever_ran"] = x.ever_ran;
         j["finished_at_unix_ms"] = x.finished_at_unix_ms;
         j["held_back"] = x.held_back;
+        j["ip_observations"] = x.ip_observations;
         j["probed"] = x.probed;
         j["refusal"] = x.refusal;
         j["registry_pending"] = x.registry_pending;
@@ -9228,6 +9272,7 @@ namespace api {
         x.tunnel_probe_host_request = get_stack_optional<TunnelProbeHostRequest>(j, "TunnelProbeHostRequest");
         x.tunnel_probe_host_review = get_stack_optional<TunnelProbeHostReview>(j, "TunnelProbeHostReview");
         x.tunnel_probe_hosts_response = get_stack_optional<TunnelProbeHostsResponse>(j, "TunnelProbeHostsResponse");
+        x.tunnel_probe_ip_observation = get_stack_optional<TunnelProbeIpObservation>(j, "TunnelProbeIpObservation");
         x.tunnel_probe_state_response = get_stack_optional<TunnelProbeStateResponse>(j, "TunnelProbeStateResponse");
         x.ui_preferences_config = get_stack_optional<UiPreferences>(j, "UiPreferencesConfig");
         x.update_channel_preference = get_stack_optional<UpdateChannelPreference>(j, "UpdateChannelPreference");
@@ -9537,6 +9582,7 @@ namespace api {
         j["TunnelProbeHostRequest"] = x.tunnel_probe_host_request;
         j["TunnelProbeHostReview"] = x.tunnel_probe_host_review;
         j["TunnelProbeHostsResponse"] = x.tunnel_probe_hosts_response;
+        j["TunnelProbeIpObservation"] = x.tunnel_probe_ip_observation;
         j["TunnelProbeStateResponse"] = x.tunnel_probe_state_response;
         j["UiPreferencesConfig"] = x.ui_preferences_config;
         j["UpdateChannelPreference"] = x.update_channel_preference;
@@ -13132,6 +13178,12 @@ namespace api {
         }
         if (auto it = j.find("interval_ms"); it != j.end()) {
             if (prune_config_json_for_persistence(*it, x.interval_ms)) j.erase(it);
+        }
+        if (auto it = j.find("ip_enabled"); it != j.end()) {
+            if (prune_config_json_for_persistence(*it, x.ip_enabled)) j.erase(it);
+        }
+        if (auto it = j.find("ip_observe_only"); it != j.end()) {
+            if (prune_config_json_for_persistence(*it, x.ip_observe_only)) j.erase(it);
         }
         if (auto it = j.find("list"); it != j.end()) {
             if (prune_config_json_for_persistence(*it, x.list)) j.erase(it);

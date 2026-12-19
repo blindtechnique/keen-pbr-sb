@@ -1,9 +1,8 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
-import { ChevronRightIcon } from "lucide-react"
 import { nfqwsAction } from "@/api/nfqws"
-import { nfqwsBundle } from "@/pages/nfqws-strategy-model"
+import { nfqwsBundle, nfqwsBuiltinTitle } from "@/pages/nfqws-strategy-model"
 import { Button } from "@/components/ui/button"
 import { parseNfqwsConfig, type NfqwsConfigForm } from "@/lib/nfqws-config"
 import {
@@ -21,12 +20,7 @@ const disclosure =
   "min-w-0 space-y-3 text-sm [&_summary]:cursor-pointer [&_summary]:font-medium [&>p]:text-muted-foreground"
 
 function ToolTitle({ children }: { children: string }) {
-  return (
-    <summary className="flex min-h-10 list-none items-center gap-2 text-primary hover:underline focus-visible:outline-ring [&::-webkit-details-marker]:hidden [[open]>&>svg]:rotate-90">
-      <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0" />
-      {children}
-    </summary>
-  )
+  return <summary>{children}</summary>
 }
 const select =
   "w-full min-w-0 rounded-md border bg-background px-2 py-2 text-sm"
@@ -348,7 +342,7 @@ export function Studio({
                       ? t("nfqws.studio.incoming")
                       : o.id === "default"
                         ? t("nfqws.studio.stock")
-                        : o.name}
+                        : nfqwsBuiltinTitle(o.name)}
                   </option>
                 ))}
               </select>

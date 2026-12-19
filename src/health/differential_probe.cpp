@@ -107,7 +107,7 @@ bool differential_verdict_justifies_tunnel(
 DifferentialLeg probe_one_path(HttpTransport& transport,
                                const std::string& url,
                                const DifferentialPath& path,
-                               const std::uint32_t timeout_ms) {
+                               const std::uint32_t timeout_ms, const std::string& pinned_ip) {
     DifferentialLeg leg;
     if (path.interface.empty()) {
         // Refused before any packet leaves. Performing the request anyway would
@@ -128,6 +128,16 @@ DifferentialLeg probe_one_path(HttpTransport& transport,
     // own page, and following it would turn interference into "reachable".
     request.max_redirects = 0;
     request.discard_body = true;
+    if (!pinned_ip.empty()) {
+        const auto host = differential_url_host(url);
+        if (host.empty() || url != "https://" + host + "/") return leg;
+        const auto address = pinned_ip.find(':') == std::string::npos
+                                 ? pinned_ip : "[" + pinned_ip + "]";
+        request.resolve_entries.push_back(host + ":443:" + address);
+        request.destination_filter = [pinned_ip](const std::string& connected) {
+            return connected == pinned_ip;
+        };
+    }
 
     try {
         const auto response = transport.perform(request);
@@ -156,6 +166,13 @@ DifferentialLeg probe_one_path(HttpTransport& transport,
                      ": " + error.what();
         return leg;
     } catch (const HttpTransportError& error) {
+        // Local setup, DNS and TLS verification errors cannot prove IP blocking.
+        if (!pinned_ip.empty() && error.reason() != HttpTransportError::Reason::timeout &&
+            error.reason() != HttpTransportError::Reason::connect) {
+            leg.outcome = PathOutcome::unattributed;
+            leg.detail = error.what();
+            return leg;
+        }
         leg.outcome = PathOutcome::unreachable;
         leg.detail = error.what();
         return leg;
@@ -249,9 +266,9 @@ DifferentialProbeReport run_differential_probe(
     HttpTransport& transport, const DifferentialProbeRequest& request) {
     DifferentialProbeReport report;
     report.direct = probe_one_path(transport, request.url, request.direct,
-                                   request.timeout_ms);
+                                   request.timeout_ms, request.pinned_ip);
     report.tunnel = probe_one_path(transport, request.url, request.tunnel,
-                                   request.timeout_ms);
+                                   request.timeout_ms, request.pinned_ip);
     report.verdict = classify_differential(
         DifferentialObservation{report.direct.outcome, report.tunnel.outcome});
     return report;

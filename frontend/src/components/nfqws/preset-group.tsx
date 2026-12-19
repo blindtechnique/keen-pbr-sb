@@ -1,4 +1,3 @@
-import { ChevronRightIcon } from "lucide-react"
 import type { ReactNode } from "react"
 import { useTranslation } from "react-i18next"
 
@@ -37,11 +36,7 @@ export function NfqwsPresetGroup({
       ) : null}
       {inactive.length ? (
         <details className="group/presets space-y-2">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-[4px] px-3 py-1.5 text-sm hover:bg-accent focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-            <ChevronRightIcon
-              aria-hidden="true"
-              className="size-3.5 shrink-0 group-open/presets:rotate-90"
-            />
+          <summary className="rounded-[4px] hover:bg-accent">
             <span className="group-open/presets:hidden">
               {kind === "modern"
                 ? t("nfqws.modernShow", { count: inactive.length })

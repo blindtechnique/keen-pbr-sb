@@ -118,6 +118,10 @@ std::vector<std::string> ttl_bypass_delete_argv();
 
 // Decides what to do. Never returns a command that creates, flushes or deletes
 // the chain, and never one that touches a rule without our tag.
+// Dedicated sockets lose their mark in OUTPUT; the nfqws_post jump
+// must restore it before the firmware's POSTROUTING TTL jump.
+bool nfqws_mark_reaches_ttl(const std::string& mangle);
+
 TtlBypassPlan plan_ttl_bypass(const TtlBypassInputs& inputs);
 
 const char* ttl_bypass_state_name(TtlBypassState state) noexcept;

@@ -32,6 +32,7 @@ api::TunnelProbeStateResponse to_response(const TunnelProbeReport& report) {
     // something, and an absent field would leave it unable to tell that from
     // "no pass has run".
     response.routed = report.routed;
+    response.ip_observations = report.ip_observations;
     response.held_back = report.held_back;
     if (!report.registry_status.empty()) {
         response.registry_status = report.registry_status;

@@ -540,6 +540,7 @@ set(SOURCES
   src/health/log_follower.cpp
   src/health/nfqws_scan_source.cpp
   src/health/tunnel_probe_automation.cpp
+  src/health/probe_ip.cpp
   src/health/tunnel_probe_task.cpp
   src/health/probe_registry.cpp
   src/health/entry_review.cpp

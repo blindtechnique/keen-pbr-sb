@@ -157,10 +157,7 @@ export function CdnLab() {
       className="min-w-0 space-y-3 text-sm"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="flex min-h-10 cursor-pointer list-none items-center gap-2 font-medium text-primary hover:underline [&::-webkit-details-marker]:hidden [[open]>&>svg]:rotate-90">
-        <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0" />
-        {t("nfqws.studio.cdnTitle")}
-      </summary>
+      <summary>{t("nfqws.studio.cdnTitle")}</summary>
       <p className="text-muted-foreground">{t("nfqws.studio.cdnHint")}</p>
       {(status.isError || mutation.isError || timedOut) && (
         <p role="alert">{t("nfqws.studio.cdnError")}</p>

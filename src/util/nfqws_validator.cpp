@@ -1330,10 +1330,54 @@ NfqwsPpePortContract extract_nfqws_ppe_port_contract_from_argv(
     return result;
 }
 
+NfqwsStartup nfqws_startup(const std::string& script,
+                           const std::string& uid, const std::string& gid) {
+    NfqwsStartup startup;
+    startup.dedicated_user_support = script.find("--uid=$RAW_SOCKET_UID:") != std::string::npos;
+    startup.fastpath_auto = script.find("--fastpath-workaround=auto") != std::string::npos;
+    startup.ipset_exclusions = script.find("--hostlist-domains=@&()") != std::string::npos;
+    auto valid = [](const std::string& id) {
+        return !id.empty() && id.size() <= 10 && id.find_first_not_of("0123456789") == std::string::npos &&
+               (id.size() == 1 || id.front() != '0') && (id.size() < 10 || id < "4294967295");
+    };
+    if (startup.dedicated_user_support && valid(uid) && valid(gid) &&
+        uid != "0" && uid != "65534") startup.uid_gid = uid + ":" + gid;
+    return startup;
+}
+
+bool nfqws_preserves_network(const std::string& before, const std::string& after) {
+    if (before == after || before.empty()) return true;
+    const auto old = parse_candidate(before);
+    const auto candidate = parse_candidate(after);
+    if (!old.issues.empty() || !candidate.issues.empty()) return false;
+    for (const auto* key : {"ISP_INTERFACE", "IPV6_ENABLED"}) {
+        const auto it = old.values.find(key);
+        if (it == old.values.end()) continue;
+        const auto found = candidate.values.find(key);
+        if (found == candidate.values.end() || it->second != found->second) return false;
+    }
+    return true;
+}
+
+bool nfqws_overrides_identity(const std::string& content) {
+    const auto parsed = parse_candidate(content);
+    for (const auto* key : {"NFQWS_BASE_ARGS", "NFQWS_ARGS_CUSTOM", "NFQWS_ARGS_UDP",
+                            "NFQWS_ARGS_QUIC", "NFQWS_ARGS_IPSET", "NFQWS_ARGS", "NFQWS_EXTRA_ARGS"}) {
+        for (const auto& token : split_fields(value_of(parsed, key))) {
+            const auto flag = token.substr(0, token.find('='));
+            for (const auto* option : {"--uid", "--ui", "-uid", "-ui", "--user", "--use",
+                                       "--us", "-user", "-use", "-us"})
+                if (flag == option) return true;
+        }
+    }
+    return false;
+}
+
 std::vector<std::string> build_nfqws_dry_run_args(
     const std::string& content,
     int fallback_queue_number,
-    const NfqwsPathResolver& resolve_path) {
+    const NfqwsPathResolver& resolve_path,
+    const NfqwsStartup& startup) {
     const auto parsed = parse_candidate(content);
     std::vector<std::string> args;
     args.push_back("--dry-run");
@@ -1344,10 +1388,15 @@ std::vector<std::string> build_nfqws_dry_run_args(
                        (destination.empty() ? std::string("syslog") : destination));
     }
     const auto& user = value_of(parsed, "USER");
-    args.push_back("--user=" + (user.empty() ? std::string("nobody") : user));
+    if (!startup.uid_gid.empty()) args.push_back("--uid=" + startup.uid_gid);
+    else args.push_back("--user=" + (startup.dedicated_user_support || user.empty()
+                                         ? std::string("nobody") : user));
     args.push_back("--qnum=" +
                    std::to_string(parsed_queue_number(parsed, fallback_queue_number)));
-    append_tokens(args, value_of(parsed, "NFQWS_BASE_ARGS"), resolve_path);
+    const auto& base = value_of(parsed, "NFQWS_BASE_ARGS");
+    if (startup.fastpath_auto && base.find("--fastpath-workaround=") == std::string::npos)
+        args.push_back("--fastpath-workaround=auto");
+    append_tokens(args, base, resolve_path);
 
     if (split_fields(value_of(parsed, "ISP_INTERFACE")).size() > 1U) {
         args.push_back("--bind-fix4");
@@ -1367,6 +1416,11 @@ std::vector<std::string> build_nfqws_dry_run_args(
     const auto& main = value_of(parsed, "NFQWS_ARGS");
     const auto& ipset = value_of(parsed, "NFQWS_ARGS_IPSET");
     const auto& extra = value_of(parsed, "NFQWS_EXTRA_ARGS");
+    if (startup.ipset_exclusions && !split_fields(ipset).empty()) {
+        args.push_back("--hostlist-domains=@&()");
+        append_tokens(args, "--hostlist=/opt/etc/nfqws2/lists/exclude.list", resolve_path);
+        args.push_back("--new");
+    }
     if (!split_fields(quic).empty()) {
         if (!split_fields(ipset).empty()) {
             append_tokens(args, quic, resolve_path);

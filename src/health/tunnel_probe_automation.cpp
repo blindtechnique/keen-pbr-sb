@@ -87,6 +87,8 @@ TunnelProbeSetupResult resolve_tunnel_probe_setup(
     }
 
     TunnelProbeSetup setup;
+    setup.ip_enabled = configured->ip_enabled.value_or(false);
+    setup.ip_observe_only = configured->ip_observe_only.value_or(false);
     setup.outbound_tag = outbound_tag;
     setup.interface = *outbound_it->interface;
     setup.list_name = list_name;

@@ -1,9 +1,14 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace keen_pbr3 {
+
+// Preserve the positional argument for old IPKs. From 1.5.3 preinst
+// consults PKG_UPGRADE instead; postinst consumes the resulting marker.
+std::optional<std::string> nfqws_preinst_upgrade(const std::vector<std::string>& argv);
 
 // Exact additional leaves named by known Entware nfqws2 maintainer scripts.
 // Merge these into the observed old/target capture union before any script

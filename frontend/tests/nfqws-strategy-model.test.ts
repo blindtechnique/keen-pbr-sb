@@ -8,6 +8,7 @@ import {
   nfqwsStrategyIsApplied,
   nfqwsBreakdownSubject,
   nfqwsBuiltinStrategyDisplayKey,
+  nfqwsBuiltinTitle,
   parseNfqwsProfileMarker,
   parseNfqwsStrategy,
   parseShellAssignments,
@@ -456,6 +457,13 @@ describe("nfqws strategy generations", () => {
     name: "1.5.2 " + name,
     content: "# keen-pbr / nfqws2 1.5.2; rollback: " + name + "\n",
   }))
+  test("stable display names preserve the original keys for apply and rollback", () => {
+    expect(modern.map(({ name }) => nfqwsBuiltinTitle(name))).toEqual(["Max", "Safe", "Balanced"])
+    expect(nfqwsBuiltinTitle("1.5.2 ver8 max aggressive")).toBe("ver8 max aggressive")
+    const plain = ["Max", "Safe", "Balanced"].map(name => ({...old, name}))
+    expect(groupNfqwsStrategies([...plain, old, ...modern], {}, "Safe").profiles.map(p => p.name))
+      .toEqual(["Safe", "Balanced", "Max"])
+  })
   test("only the exact current built-ins own the three ordered buttons", () => {
     const extra = { ...old, name: "1.5.2 ver9 E max plus" }
     const copy = { ...old, name: "my max", builtin: false }

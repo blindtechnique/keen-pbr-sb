@@ -104,7 +104,17 @@ async function run() {
         assert.equal(await page.getByText("Не загружен").count(), 0)
       }
       await open("?settings")
+      const summary = page.getByText("Уведённые адреса (6)", { exact: true })
+      await summary.waitFor()
+      assert.equal(
+        await page.getByText("a.test", { exact: true }).isVisible(),
+        false
+      )
+      await summary.focus()
+      await page.keyboard.press("Enter")
       await visible("Доменов в файле: 6")
+      await visible("a.test")
+      await page.getByRole("button", { name: "Обновить данные" }).click()
       await visible("a.test")
       await open("?edit")
       await page.getByText("Доменов в файле: 6", { exact: true }).click()
