@@ -15,8 +15,8 @@
 <meta property="og:title" content="Установка keen-pbr-sb — шаг за шагом">
 <meta property="og:description" content="Подготовьте роутер, установите панель и выберите VPN для сайтов или устройства.">
 <link rel="preload" as="font" type="font/woff2" href="assets/fonts/roboto-cyrillic-400-normal.woff2" crossorigin>
-<link rel="stylesheet" href="assets/style.css?v=20261206">
-<link rel="stylesheet" href="assets/guide.css?v=20261206">
+<link rel="stylesheet" href="assets/style.css?v=20261219">
+<link rel="stylesheet" href="assets/guide.css?v=20261219">
 </head>
 <body class="guide-page">
 <a class="skip-link" href="#content">К инструкции</a>
@@ -164,7 +164,7 @@ df -h /opt /tmp</code></pre>
     </ol>
     <p>Если VPN нужен <b>всему устройству по IPv4</b>, после создания подключения перейдите к следующему шагу. Выбирать все каталоги сайтов не нужно. Если используете только nfqws2, настройте его раздел отдельно — создавать фиктивный VPN не требуется.</p>
     <p>Если после импорта панель просит подтвердить привязку VPN, нажмите «Повторить». Панель проверит существующее подключение. Импортировать тот же файл ещё раз не нужно.</p>
-    <p>Для прямого подключения откройте <b>nfqws2 → Стратегии</b>. Перед сменой сохраните свой профиль. В версии 1.5.2 начните с Safe или Balanced. Max, дополнительные варианты и старые профили доступны там же. <a href="./#youtube">Как выглядит диагностика YouTube</a>.</p>
+    <p>Для прямого подключения откройте <b>nfqws2 → Стратегии</b>. Перед сменой сохраните свой профиль. Начните с Safe или Balanced. Max, дополнительные варианты и старые профили доступны там же. <a href="./#youtube">Как выглядит диагностика YouTube</a>.</p>
     <details class="guide-details" id="web-password">
       <summary>Как добавить внутренний пароль панели</summary>
       <p>При входе через Keenetic можно добавить второй способ входа с правами администратора панели. Он доступен в Stable. Это отдельный пароль, который вы задаёте в консоли Entware. Пароли роутера и SSH не изменятся. Введите пароль только после приглашения программы.</p>
@@ -242,6 +242,11 @@ df -h /opt /tmp</code></pre>
       <summary>wget сообщает «not an http or ftp url»</summary>
       <p>Запущен wget без поддержки HTTPS. Вернитесь к шагу 3: установите wget-ssl и сертификаты либо используйте curl. Если команда всё ещё вызывает системный wget, используйте установленный вариант из /opt/bin. Не заменяйте HTTPS на HTTP.</p>
     </details>
+    <details class="guide-details" id="giga">
+      <summary>Не найден пакет для архитектуры, в том числе на Giga KN-1011</summary>
+      <p>В SSH Entware выполните <code>/opt/bin/opkg print-architecture</code>. Для Giga KN-1011 ожидается <code>mipsel-3.4</code>, а не <code>mips-3.4</code>. Ориентируйтесь на вывод opkg, а не только на название модели. Если команды нет, проверьте, что Entware запущен.</p>
+      <p>В <a href="https://github.com/blindtechnique/keen-pbr-sb/releases/latest">файлах Stable</a> должен быть IPK с соответствующим окончанием, например <code>_keenetic_mipsel-3.4.ipk</code>. Пакет лежит в релизе проекта, а не в стандартном списке пакетов Entware. Не подменяйте архитектуру вручную. Если не найден архив sing-box, это уже отдельный компонент для прокси.</p>
+    </details>
     <details class="guide-details">
       <summary>GitHub не отвечает, загрузка оборвалась или не проходит подпись</summary>
       <p>Проверьте дату и время роутера, его DNS и доступ к GitHub. Доступность сайта на компьютере ещё не означает доступность с роутера. Сохраните полный текст ошибки: установщик обращается также к API GitHub и серверу файлов релизов. Не закрепляйте случайный IP в hosts и не отключайте TLS или проверку подписи. Повторяйте загрузку после устранения причины, а не устанавливайте неполный файл.</p>
@@ -268,6 +273,6 @@ df -h /opt /tmp</code></pre>
     <p>keen-pbr-sb — независимый проект для Keenetic и Netcraze. Автор — <a href="https://github.com/blindtechnique">blindtechnique</a>. Открытый код, GPL-3.0.</p>
   </div>
 </footer>
-<script src="assets/app.js?v=20261206"></script>
+<script src="assets/app.js?v=20261219"></script>
 </body>
 </html>

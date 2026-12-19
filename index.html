@@ -16,7 +16,7 @@
 <meta property="og:image" content="https://blindtechnique.github.io/keen-pbr-sb/assets/img/dashboard.webp">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" as="font" type="font/woff2" href="assets/fonts/roboto-cyrillic-400-normal.woff2" crossorigin>
-<link rel="stylesheet" href="assets/style.css?v=20261206">
+<link rel="stylesheet" href="assets/style.css?v=20261219">
 </head>
 <body>
 
@@ -84,7 +84,7 @@
       </div>
     </div>
     <figure class="hero__shot" style="margin:56px 0 0">
-      <a class="zoom" href="assets/img/dashboard.webp?v=20261206"><img fetchpriority="high" decoding="async" src="assets/img/dashboard.webp?v=20261206" width="2880" height="2480" alt="Главная страница keen-pbr-sb: маршруты, службы и трафик. Демонстрационные данные."></a>
+      <a class="zoom" href="assets/img/dashboard.webp?v=20261219"><img fetchpriority="high" decoding="async" src="assets/img/dashboard.webp?v=20261219" width="2880" height="2480" alt="Главная страница keen-pbr-sb: маршруты, службы и трафик. Демонстрационные данные."></a>
     </figure>
   </div>
 </section>
@@ -94,15 +94,15 @@
     <div class="section__head">
       <div class="eyebrow">Стабильный канал</div>
       <h2 id="news-title">Что нового</h2>
-      <p><a id="release-link" href="https://github.com/blindtechnique/keen-pbr-sb/releases/tag/v3.5.0-20261206100316">3.5.0-20261206100316</a> · <time id="release-date" datetime="2026-12-06">6 декабря 2026 г.</time></p>
+      <p><a id="release-link" href="https://github.com/blindtechnique/keen-pbr-sb/releases/tag/v3.5.0-20261219142554">3.5.0-20261219142554</a> · <time id="release-date" datetime="2026-12-19">19 декабря 2026 г.</time></p>
     </div>
     <!-- Доступно и без JavaScript. Называем выпуск Latest только после ответа GitHub. -->
     <ul id="release-notes">
-      <li>Детектор YouTube в nfqws2 проверяет рост трафика по каждому соединению. Несколько коротких ответов больше не считаются успешной загрузкой.</li>
-      <li>Панель показывает имя сохранённой стратегии, даже если она совпадает с копией <code>before-edit-…</code>. Копия остаётся для отката.</li>
-      <li>В <a href="#youtube">диагностике видеосерверов YouTube</a> видны повторные сбои. Можно на пять минут сравнить варианты для одного устройства без смены основной стратегии.</li>
-      <li>При открытии «Интерфейсов» панель проверяет сохранённую привязку VPN. Повторно импортировать подключение не нужно.</li>
-    </ul>
+          <li>Исправлено обновление nfqws2 для пакетов 1.6.2: установщик отличает обновление от установки с нуля, а панель проверяет сохранность настроек WAN и IPv6 и учитывает системного пользователя модуля.</li>
+          <li>Названия основных стратегий Safe, Balanced и Max больше не зависят от версии nfqws2. Сохранённые профили и предыдущие наборы остаются доступны для отката.</li>
+          <li>В nfqws2 появилась вкладка «Найдено пробой». Список адресов теперь свёрнут, а число записей видно в заголовке. Настройка TTL перенесена в расширенные параметры nfqws2. Раскрывающиеся разделы панели оформлены одинаково.</li>
+          <li>Проверка IP по HTTPS (TCP/443) экспериментальная и по умолчанию выключена. В строгом режиме нужны повторные сравнения и отдельное подтверждение самого IP. Доменный реестр не подтверждает IP. Без него адрес остаётся в наблюдениях. Режим «Только наблюдение» не добавляет IP в маршрутизацию.</li>
+        </ul>
     <p class="news__hint" id="release-source">Это описание конкретного выпуска. Текущую версию можно проверить по ссылке Latest.</p>
     <div class="news__links">
       <a href="https://github.com/blindtechnique/keen-pbr-sb/releases/latest">Latest на GitHub</a>
@@ -224,7 +224,7 @@
 <section class="section section--alt">
   <div class="wrap">
     <div class="stats">
-      <div class="stat"><b>3</b><span>основные стратегии nfqws2: Safe, Balanced и Max. Для версии 1.5.2 есть ещё 13 вариантов</span></div>
+      <div class="stat"><b>3</b><span>основные стратегии nfqws2: Safe, Balanced и Max. Дополнительные профили доступны отдельно</span></div>
       <div class="stat"><b>9</b><span>видов прокси-подключений: VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, AnyTLS, SOCKS и HTTP(S)</span></div>
       <div class="stat"><b>0 ₽</b><span>сама панель бесплатна; VPN-сервер или подписку вы выбираете отдельно</span></div>
       <div class="stat"><b>3</b><span>архитектуры Entware: aarch64-3.10, mips-3.4 и mipsel-3.4. Установщик сам выберет пакет</span></div>
@@ -286,7 +286,7 @@
         <h3>nfqws2: прямое подключение без VPN</h3>
         <p>Для некоторых сайтов достаточно изменить способ передачи первых пакетов. Соединение остаётся прямым, а трафик не расходует лимит VPN. Результат зависит от провайдера. Если заблокирован сам адрес или сервис недоступен в вашем регионе, одной стратегии может не хватить.</p>
         <ul class="feature-list">
-          <li><b>Выбор стратегии.</b> Вверху — Safe, Balanced и Max. Для nfqws2-keenetic 1.5.2 ещё 13 вариантов собраны в раскрывающемся списке. Старые профили доступны отдельно. Обновление панели само по себе стратегию не переключает.</li>
+          <li><b>Выбор стратегии.</b> Вверху — Safe, Balanced и Max. Их названия не зависят от версии nfqws2. Дополнительные варианты и старые профили собраны в отдельных списках. Обновление панели само по себе стратегию не переключает.</li>
           <li><b>Шифрованный DNS и Discord.</b> В новых профилях есть правила для DoT и DoH, в Max — отдельные правила для Discord. Адреса DNS-серверов роутера от этого не меняются.</li>
           <li><b>Своя стратегия.</b> Соберите её из блоков в конструкторе, проверьте порты и списки, сохраните под своим именем. Автоматическая копия для возврата не подменяет это имя в панели.</li>
           <li><b>Обслуживание.</b> Можно выбрать версию nfqws2, сравнить файлы после обновления и посмотреть историю переключений с причинами. Откат конфигурации и смена версии пакета выполняются отдельно.</li>
@@ -297,7 +297,7 @@
       <article class="card card--wide">
         <h3>Почему YouTube долго открывает видео?</h3>
         <p>В диагностике видны устройство, адрес видеосервера, протокол и объём полученных данных. Если один сервер отвечает, но загрузка останавливается после первых килобайт, это видно отдельно от удачных подключений к другим адресам.</p>
-        <p style="margin-top:12px">В профилях 1.5.2 Balanced, Max, ver8, ver9 и ver10 детектор YouTube QUIC проверяет рост входящего трафика. Два коротких ответа не считаются успехом. При следующей попытке для этого сервера может использоваться другой вариант. Уже открытое видео детектор не перезапускает.</p>
+        <p style="margin-top:12px">В профилях Balanced, Max, ver8, ver9 и ver10 детектор YouTube QUIC проверяет рост входящего трафика. Два коротких ответа не считаются успехом. При следующей попытке для этого сервера может использоваться другой вариант. Уже открытое видео детектор не перезапускает.</p>
         <p style="margin-top:12px"><a href="#youtube">В разделе видеосерверов</a> можно на пять минут сравнить варианты для одного устройства и отметить первый кадр и воспроизведение без пауз. Основная стратегия остаётся прежней.</p>
       </article>
 
@@ -348,11 +348,12 @@
 
       <article class="card">
         <h3>Меньше «залипаний» WhatsApp и Telegram — эксперимент</h3>
-        <p>После смены маршрута приложение иногда продолжает держаться за старое соединение. Сервис может помочь ему переподключиться. Для некоторых зависших сессий WhatsApp есть дополнительное точечное восстановление при использовании штатного списка Meta/WhatsApp. <b>Это экспериментальная функция: отсутствие зависаний и бесшовное переключение не гарантируются.</b> <a href="https://github.com/blindtechnique/keen-pbr-sb#экспериментальные-возможности">Подробнее об ограничениях</a>.</p>
+        <p>После смены маршрута приложение иногда продолжает держаться за старое соединение. Сервис может помочь ему переподключиться. Для некоторых зависших сессий WhatsApp есть дополнительное точечное восстановление при использовании штатного списка Meta/WhatsApp. <b>Это экспериментальная функция: отсутствие зависаний и бесшовное переключение не гарантируются.</b> <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/main/docs/guide.ru.md#экспериментальные-возможности">Подробнее об ограничениях</a>.</p>
       </article>
       <article class="card">
-        <h3>Если nfqws2 не справился — пробуем VPN. Эксперимент</h3>
-        <p>При включённой настройке сервис сравнивает доступ к проблемному домену напрямую и через выбранный VPN. Если напрямую домен недоступен, а через VPN доступен, он может попасть в отдельный список маршрутизации. По умолчанию также требуется подтверждение по реестру блокировок. <b>Функция экспериментальная</b>; для отдельных доменов можно запретить такое перенаправление.</p>
+        <h3>«Найдено пробой»: когда прямой маршрут не работает</h3>
+        <p>В разделе <b>nfqws2 → Найдено пробой</b> можно сравнить доступ к сайту напрямую и через туннель. Если помог только туннель, сервис проверяет домен по реестру и добавляет его в выбранный список. Проверка по реестру включена по умолчанию. Список можно раскрыть и исключить отдельные адреса.</p>
+        <p>Проверка IP по HTTPS экспериментальная и по умолчанию выключена. В режиме «Только наблюдение» маршруты для IP не меняются. В строгом режиме нужны повторные пробы и отдельное подтверждение конкретного IP. Записи домена в реестре для этого недостаточно.</p>
       </article>
     </div>
 
@@ -499,6 +500,7 @@
       <button class="tab" role="tab" id="tab-p5" aria-controls="p5" aria-selected="false" data-p="p5">Соединения</button>
       <button class="tab" role="tab" id="tab-p6" aria-controls="p6" aria-selected="false" data-p="p6">DNS-серверы</button>
       <button class="tab" role="tab" id="tab-p7" aria-controls="p7" aria-selected="false" data-p="p7">nfqws2</button>
+      <button class="tab" role="tab" id="tab-probe" aria-controls="probe" aria-selected="false" data-p="probe">Найдено пробой</button>
       <button class="tab" role="tab" id="tab-youtube" aria-controls="youtube" aria-selected="false" data-p="youtube">YouTube</button>
       <button class="tab" role="tab" id="tab-p12" aria-controls="p12" aria-selected="false" data-p="p12">Проверка сайта</button>
       <button class="tab" role="tab" id="tab-p8" aria-controls="p8" aria-selected="false" data-p="p8">Настройки</button>
@@ -510,148 +512,159 @@
 
     <div class="panel" id="p1" role="tabpanel" aria-labelledby="tab-p1">
       <figure class="shot">
-        <a class="zoom" href="assets/img/dashboard-notifications.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/dashboard-notifications.webp?v=20261206" width="2880" height="2480" alt="Уведомления на главной странице"></a>
+        <a class="zoom" href="assets/img/dashboard-notifications.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/dashboard-notifications.webp?v=20261219" width="2880" height="2480" alt="Уведомления на главной странице"></a>
         <figcaption><b>Уведомления на главной странице.</b> Колокольчик сообщает о новых серверах в подписке. На том же экране видны роутер, службы и состояние маршрутов.</figcaption>
       </figure>
       <figure class="shot">
-        <a class="zoom" href="assets/img/traffic.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/traffic.webp?v=20261206" width="2880" height="1800" alt="Трафик интерфейсов"></a>
+        <a class="zoom" href="assets/img/traffic.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/traffic.webp?v=20261219" width="2880" height="1800" alt="Трафик интерфейсов"></a>
         <figcaption><b>Трафик интерфейсов.</b> Графики показывают скорость приёма и передачи. Круговая диаграмма сравнивает объёмы на интерфейсах, а не доли отдельных сайтов.</figcaption>
       </figure>
       <figure class="shot">
-        <a class="zoom" href="assets/img/dashboard-bottom.webp?v=20261206-dns"><img loading="lazy" decoding="async" src="assets/img/dashboard-bottom.webp?v=20261206-dns" width="2278" height="1094" alt="Зелёная отметка: проверочный DNS-запрос из браузера дошёл до роутера"></a>
+        <a class="zoom" href="assets/img/dashboard-bottom.webp?v=20261219-dns"><img loading="lazy" decoding="async" src="assets/img/dashboard-bottom.webp?v=20261219-dns" width="2880" height="1800" alt="Зелёная отметка: проверочный DNS-запрос из браузера дошёл до роутера"></a>
         <figcaption><b>Проверка DNS пройдена.</b> В этом примере на демонстрационном стенде панель получила повторный пробный запрос. Принудительный DNS — отдельная настройка: для успешной проверки включать её не обязательно.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="p2" role="tabpanel" aria-labelledby="tab-p2">
       <figure class="shot">
-        <a class="zoom" href="assets/img/tunnels.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/tunnels.webp?v=20261206" width="2880" height="1800" alt="Подключения и маршруты"></a>
+        <a class="zoom" href="assets/img/tunnels.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/tunnels.webp?v=20261219" width="2880" height="1800" alt="Подключения и маршруты"></a>
         <figcaption><b>Подключения и маршруты.</b> Видны задержка и правила, которые используют подключение. Через эту же страницу можно добавить VPN из файла, ссылки или подписки.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="p11" role="tabpanel" aria-labelledby="tab-p11">
       <figure class="shot">
-        <a class="zoom" href="assets/img/groups.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/groups.webp?v=20261206" width="2880" height="1800" alt="Основной и резервный VPN"></a>
+        <a class="zoom" href="assets/img/groups.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/groups.webp?v=20261219" width="2880" height="1800" alt="Основной и резервный VPN"></a>
         <figcaption><b>Основной и резервный VPN.</b> Группа объединяет подключения в один маршрут. В примере первым идёт Амстердам, запасным — Хельсинки.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="p10" role="tabpanel" aria-labelledby="tab-p10">
       <figure class="shot">
-        <a class="zoom" href="assets/img/subscriptions.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/subscriptions.webp?v=20261206" width="2880" height="1800" alt="Серверы и остаток трафика"></a>
+        <a class="zoom" href="assets/img/subscriptions.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/subscriptions.webp?v=20261219" width="2880" height="1800" alt="Серверы и остаток трафика"></a>
         <figcaption><b>Серверы и остаток трафика.</b> Панель обновляет существующие подключения по расписанию. Новые серверы вы выбираете сами. Лимит и срок видны, если их передаёт провайдер.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="p3" role="tabpanel" aria-labelledby="tab-p3">
       <figure class="shot">
-        <a class="zoom" href="assets/img/catalog.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/catalog.webp?v=20261206" width="2880" height="1800" alt="Каталог готовых списков"></a>
+        <a class="zoom" href="assets/img/catalog.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/catalog.webp?v=20261219" width="2880" height="1800" alt="Каталог готовых списков"></a>
         <figcaption><b>Каталог готовых списков.</b> Найдите сервисы, отметьте нужные и выберите маршрут. Мастер подготовит списки и правила.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="p4" role="tabpanel" aria-labelledby="tab-p4">
       <figure class="shot">
-        <a class="zoom" href="assets/img/lists.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/lists.webp?v=20261206" width="2880" height="1800" alt="Списки доменов и адресов"></a>
+        <a class="zoom" href="assets/img/lists.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/lists.webp?v=20261219" width="2880" height="1800" alt="Списки доменов и адресов"></a>
         <figcaption><b>Списки доменов и адресов.</b> Рядом с каждым списком указано, в каких правилах он используется.</figcaption>
       </figure>
       <figure class="shot">
-        <a class="zoom" href="assets/img/list-modal.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/list-modal.webp?v=20261206" width="2880" height="1800" alt="Редактирование списка"></a>
+        <a class="zoom" href="assets/img/list-modal.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/list-modal.webp?v=20261219" width="2880" height="1800" alt="Редактирование списка"></a>
         <figcaption><b>Редактирование списка.</b> В одном окне можно уточнить состав списка и выбрать для него DNS.</figcaption>
       </figure>
       <figure class="shot">
-        <a class="zoom" href="assets/img/rules.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/rules.webp?v=20261206" width="2880" height="1800" alt="Порядок маршрутизации"></a>
+        <a class="zoom" href="assets/img/rules.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/rules.webp?v=20261219" width="2880" height="1800" alt="Порядок маршрутизации"></a>
         <figcaption><b>Порядок маршрутизации.</b> Правила проверяются сверху вниз. Порядок можно изменить перетаскиванием.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="p5" role="tabpanel" aria-labelledby="tab-p5">
       <figure class="shot">
-        <a class="zoom" href="assets/img/connections.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/connections.webp?v=20261206" width="2880" height="1800" alt="Соединения по устройствам"></a>
+        <a class="zoom" href="assets/img/connections.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/connections.webp?v=20261219" width="2880" height="1800" alt="Соединения по устройствам"></a>
         <figcaption><b>Соединения по устройствам.</b> Разверните устройство, чтобы увидеть адреса, протоколы и известные роутеру имена сайтов.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="p6" role="tabpanel" aria-labelledby="tab-p6">
       <figure class="shot">
-        <a class="zoom" href="assets/img/dns.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/dns.webp?v=20261206" width="2880" height="1800" alt="Общий DNS и отдельные серверы"></a>
+        <a class="zoom" href="assets/img/dns.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/dns.webp?v=20261219" width="2880" height="1800" alt="Общий DNS и отдельные серверы"></a>
         <figcaption><b>Общий DNS и отдельные серверы.</b> Задайте порядок основных резолверов. Для выбранных списков можно использовать другой DNS.</figcaption>
       </figure>
       <figure class="shot">
-        <a class="zoom" href="assets/img/dns-modal.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/dns-modal.webp?v=20261206" width="2880" height="1800" alt="Добавление DNS-сервера"></a>
+        <a class="zoom" href="assets/img/dns-modal.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/dns-modal.webp?v=20261219" width="2880" height="1800" alt="Добавление DNS-сервера"></a>
         <figcaption><b>Добавление DNS-сервера.</b> Выберите готового провайдера или введите адрес своего сервера. При необходимости укажите маршрут для запросов.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="p7" role="tabpanel" aria-labelledby="tab-p7">
       <figure class="shot">
-        <a class="zoom" href="assets/img/nfqws.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/nfqws.webp?v=20261206" width="2880" height="1800" alt="Стратегии nfqws2 1.5.2"></a>
-        <figcaption><b>Стратегии nfqws2 1.5.2.</b> Safe, Balanced и Max доступны сразу. Остальные варианты и старые профили собраны в отдельных списках. В этом примере активен Max.</figcaption>
+        <a class="zoom" href="assets/img/nfqws.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/nfqws.webp?v=20261219" width="2880" height="1800" alt="Стратегии nfqws2"></a>
+        <figcaption><b>Стратегии nfqws2.</b> Safe, Balanced и Max доступны сразу. Остальные варианты и старые профили собраны в отдельных списках. В этом примере активен Max.</figcaption>
+      </figure>
+      <figure class="shot">
+        <a class="zoom" href="assets/img/files.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/files.webp?v=20261219" width="2880" height="2240" alt="Списки nfqws2 и редактор user.list"></a>
+        <figcaption><b>Файлы и списки.</b> Здесь можно открыть список доменов или Lua-скрипт, отредактировать его и сохранить черновик до применения.</figcaption>
+      </figure>
+    </div>
+
+    <div class="panel" id="probe" role="tabpanel" aria-labelledby="tab-probe">
+      <figure class="shot">
+        <a class="zoom" href="assets/img/probe.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/probe.webp?v=20261219" width="2880" height="2820" alt="Выбор туннеля, проверка IP и три адреса в списке «Найдено пробой»"></a>
+        <figcaption><b>Найдено пробой.</b> За последнюю проверку добавлен один домен, всего в списке три. Наблюдение за IP включено для примера: оно не добавляет IP в маршруты.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="youtube" role="tabpanel" aria-labelledby="tab-youtube">
       <figure class="shot">
-        <a class="zoom" href="assets/img/cdn.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/cdn.webp?v=20261206" width="2880" height="1800" alt="Видеосерверы YouTube и подбор"></a>
+        <a class="zoom" href="assets/img/cdn.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/cdn.webp?v=20261219" width="2880" height="1800" alt="Видеосерверы YouTube и подбор"></a>
         <figcaption><b>Видеосерверы YouTube и подбор.</b> В примере один сервер несколько раз прислал лишь короткие ответы. Для этого устройства и сервера можно запустить сравнение на пять минут. Первый кадр отмечает сам зритель.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="p12" role="tabpanel" aria-labelledby="tab-p12">
       <figure class="shot">
-        <a class="zoom" href="assets/img/check-tunnel.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/check-tunnel.webp?v=20261206" width="2880" height="1800" alt="Через группу VPN"></a>
+        <a class="zoom" href="assets/img/check-tunnel.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/check-tunnel.webp?v=20261219" width="2880" height="1800" alt="Через группу VPN"></a>
         <figcaption><b>Через группу VPN.</b> В примере правило для ChatGPT выбирает группу с резервом. Панель отдельно показывает результаты запроса с устройства и с роутера.</figcaption>
       </figure>
       <figure class="shot">
-        <a class="zoom" href="assets/img/check-nfqws.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/check-nfqws.webp?v=20261206" width="2880" height="1800" alt="Напрямую с nfqws2"></a>
+        <a class="zoom" href="assets/img/check-nfqws.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/check-nfqws.webp?v=20261219" width="2880" height="1800" alt="Напрямую с nfqws2"></a>
         <figcaption><b>Напрямую с nfqws2.</b> YouTube использует обычное подключение провайдера. Имя сайта найдено в списке обработки nfqws2.</figcaption>
       </figure>
       <figure class="shot">
-        <a class="zoom" href="assets/img/check-direct.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/check-direct.webp?v=20261206" width="2880" height="1800" alt="Напрямую без nfqws2"></a>
+        <a class="zoom" href="assets/img/check-direct.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/check-direct.webp?v=20261219" width="2880" height="1800" alt="Напрямую без nfqws2"></a>
         <figcaption><b>Напрямую без nfqws2.</b> Здесь сайт идёт через провайдера и входит в список исключений nfqws2. Проверка во внешнем реестре выключена.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="p8" role="tabpanel" aria-labelledby="tab-p8">
       <figure class="shot">
-        <a class="zoom" href="assets/img/settings.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/settings.webp?v=20261206" width="2880" height="1800" alt="Общие настройки"></a>
+        <a class="zoom" href="assets/img/settings.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/settings.webp?v=20261219" width="2880" height="1800" alt="Общие настройки"></a>
         <figcaption><b>Общие настройки.</b> Выберите, что делать с трафиком, когда назначенный VPN недоступен.</figcaption>
       </figure>
       <figure class="shot">
-        <a class="zoom" href="assets/img/settings-incoming.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/settings-incoming.webp?v=20261206" width="2880" height="2280" alt="Входящие соединения"></a>
+        <a class="zoom" href="assets/img/settings-incoming.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/settings-incoming.webp?v=20261219" width="2880" height="2280" alt="Входящие соединения"></a>
         <figcaption><b>Входящие соединения.</b> Здесь выбирают домашние сегменты и клиентов встроенных VPN-серверов Keenetic, для которых действуют правила панели.</figcaption>
       </figure>
       <figure class="shot">
-        <a class="zoom" href="assets/img/settings-advanced.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/settings-advanced.webp?v=20261206" width="2880" height="1800" alt="Дополнительные настройки"></a>
+        <a class="zoom" href="assets/img/settings-advanced.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/settings-advanced.webp?v=20261219" width="2880" height="1800" alt="Дополнительные настройки"></a>
         <figcaption><b>Дополнительные настройки.</b> Экспериментальные возможности, включая обучение по ответам DNS, включаются отдельно.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="login" role="tabpanel" aria-labelledby="tab-login">
       <figure class="shot">
-        <a class="zoom" href="assets/img/login.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/login.webp?v=20261206" width="2120" height="1520" alt="Внутренний пароль панели"></a>
+        <a class="zoom" href="assets/img/login.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/login.webp?v=20261219" width="2120" height="1520" alt="Внутренний пароль панели"></a>
         <figcaption><b>Внутренний пароль панели.</b> После команды <code>keen-pbr web-password set</code> рядом с Keenetic появляется вариант «Пароль keen-pbr». Имя пользователя для него не нужно.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="update-preview" role="tabpanel" aria-labelledby="tab-update-preview">
       <figure class="shot shot--dialog">
-        <a class="zoom" href="assets/img/update.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/update.webp?v=20261206" width="1280" height="1352" alt="С предыдущего Stable до 3.5.0"></a>
-        <figcaption><b>С предыдущего Stable до 3.5.0.</b> Пример перехода с 3.3.2-20261205140558 на 3.5.0-20261206100316. Перед подтверждением видны четыре изменения между этими выпусками.</figcaption>
+        <a class="zoom" href="assets/img/update.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/update.webp?v=20261219" width="1280" height="1312" alt="Обновление на канале Stable"></a>
+        <figcaption><b>Обновление на канале Stable.</b> Пример перехода с 3.5.0-20261213123545 на 3.5.0-20261219142554. Перед подтверждением видны четыре изменения между этими выпусками.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="phone" role="tabpanel" aria-labelledby="tab-phone">
       <figure class="shot shot--phone">
-        <a class="zoom" href="assets/img/mobile.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/mobile.webp?v=20261206" width="780" height="1688" alt="Редактор правила на телефоне"></a>
+        <a class="zoom" href="assets/img/mobile.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/mobile.webp?v=20261219" width="780" height="1688" alt="Редактор правила на телефоне"></a>
         <figcaption><b>Редактор правила на телефоне.</b> На ширине 390 пикселей маршрут выбирается в той же форме. Кнопки удаления, отмены и сохранения помещаются внизу.</figcaption>
       </figure>
     </div>
 
     <div class="panel" id="p9" role="tabpanel" aria-labelledby="tab-p9">
       <figure class="shot">
-        <a class="zoom" href="assets/img/dash-dark.webp?v=20261206"><img loading="lazy" decoding="async" src="assets/img/dash-dark.webp?v=20261206" width="2880" height="2480" alt="Главная страница в тёмной теме"></a>
+        <a class="zoom" href="assets/img/dash-dark.webp?v=20261219"><img loading="lazy" decoding="async" src="assets/img/dash-dark.webp?v=20261219" width="2880" height="2480" alt="Главная страница в тёмной теме"></a>
         <figcaption><b>Главная страница в тёмной теме.</b> Маршруты, службы и графики остаются на привычных местах.</figcaption>
       </figure>
     </div>
@@ -782,7 +795,7 @@
   <a id="lb-full" target="_blank" rel="noopener">Открыть в полном размере ↗</a>
 </dialog>
 
-<script src="assets/app.js?v=20261206" defer></script>
-<script src="assets/releases.js?v=20261206" defer></script>
+<script src="assets/app.js?v=20261219" defer></script>
+<script src="assets/releases.js?v=20261219" defer></script>
 </body>
 </html>
