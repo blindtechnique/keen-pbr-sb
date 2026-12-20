@@ -51,35 +51,20 @@ def pinned_in_installer():
 
 
 def installer_asset_architectures():
-    """Entware family -> official sing-box asset name, as install.sh maps it.
-
-    The installer does it in two hops: the Entware architecture reported by
-    opkg is matched to its own KEEN_ARCH, and KEEN_ARCH is matched to the asset
-    name. Composing them here gives the one mapping the daemon has to agree
-    with.
-    """
+    """Map KEEN_ARCH to the official asset, independently of IPK availability."""
     text = INSTALLER.read_text(encoding="utf-8")
-    family_to_keen = dict(
-        re.findall(
-            r'^\s*([a-z0-9_]+)-\*\)\s*KEEN_ARCH="([a-z0-9_]+)"', text, re.M
-        )
-    )
     keen_to_asset = dict(
         re.findall(
             r'^\s*([a-z0-9_]+)\)\s*sing_arch="([a-z0-9_-]+)"', text, re.M
         )
     )
-    if not family_to_keen or not keen_to_asset:
+    if not keen_to_asset:
         raise AssertionError(
             "install.sh no longer states its architecture tables in the "
             "shape this gate reads; the tables are still coupled, so update "
             "the gate deliberately rather than letting it pass vacuously"
         )
-    return {
-        family: keen_to_asset[keen]
-        for family, keen in family_to_keen.items()
-        if keen in keen_to_asset
-    }
+    return keen_to_asset
 
 
 def daemon_asset_architectures():
@@ -127,6 +112,23 @@ class TestPinnedVersions(unittest.TestCase):
 
 
 class TestArchitectureTables(unittest.TestCase):
+    def test_entware_targets_derive_their_asset_family_without_abi_aliases(self):
+        # The installer strips the ABI only after matching an exact IPK target.
+        # The separate sing-box table also covers armv7 and x64.
+        text = INSTALLER.read_text(encoding="utf-8")
+        detect = text.split("detect_target() {", 1)[1].split("\n}", 1)[0]
+        accepted = re.search(
+            r'case "\$architecture" in\s+([a-z0-9._|-]+)\)\s*;;', detect
+        )
+        self.assertIsNotNone(accepted)
+        targets = accepted.group(1).split("|")
+        self.assertCountEqual(targets, ["aarch64-3.10", "mips-3.4", "mipsel-3.4"])
+        self.assertIn("KEEN_ARCH=${architecture%-*}", detect)
+        self.assertIn("KEEN_ABI=${architecture#*-}", detect)
+        mapping = installer_asset_architectures()
+        for target in targets:
+            self.assertIn(target.split("-")[0], mapping)
+
     def test_official_assets_are_self_contained_for_entware(self):
         expected = {
             "aarch64": "arm64-musl", "armv7": "armv7",

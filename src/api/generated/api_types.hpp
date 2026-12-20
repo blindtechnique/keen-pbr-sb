@@ -101,6 +101,7 @@ namespace api {
     };
 
     struct AuthCredentials {
+        std::optional<std::string> entware_password;
         std::optional<std::string> internal_password;
         std::optional<std::string> password;
         std::optional<std::string> username;
@@ -130,6 +131,8 @@ namespace api {
     struct AuthStatus {
         bool authenticated = false;
         bool enabled = false;
+        std::optional<bool> entware_login_available;
+        std::optional<bool> entware_session;
         std::optional<std::string> error;
         std::optional<bool> internal_login_available;
         std::optional<bool> internal_session;
@@ -1494,6 +1497,7 @@ namespace api {
 
     struct NfqwsStatus {
         std::optional<std::map<std::string, nlohmann::json>> active_strategy;
+        std::optional<std::vector<std::string>> blob_files;
         std::optional<std::vector<std::map<std::string, nlohmann::json>>> files;
         bool installed = false;
         std::optional<bool> package_metadata_verified;
@@ -4156,6 +4160,7 @@ namespace api {
     }
 
     inline void from_json(const json & j, AuthCredentials& x) {
+        x.entware_password = get_stack_optional<std::string>(j, "entware_password");
         x.internal_password = get_stack_optional<std::string>(j, "internal_password");
         x.password = get_stack_optional<std::string>(j, "password");
         x.username = get_stack_optional<std::string>(j, "username");
@@ -4163,6 +4168,7 @@ namespace api {
 
     inline void to_json(json & j, const AuthCredentials & x) {
         j = json::object();
+        j["entware_password"] = x.entware_password;
         j["internal_password"] = x.internal_password;
         j["password"] = x.password;
         j["username"] = x.username;
@@ -4211,6 +4217,8 @@ namespace api {
     inline void from_json(const json & j, AuthStatus& x) {
         x.authenticated = j.at("authenticated").get<bool>();
         x.enabled = j.at("enabled").get<bool>();
+        x.entware_login_available = get_stack_optional<bool>(j, "entware_login_available");
+        x.entware_session = get_stack_optional<bool>(j, "entware_session");
         x.error = get_stack_optional<std::string>(j, "error");
         x.internal_login_available = get_stack_optional<bool>(j, "internal_login_available");
         x.internal_session = get_stack_optional<bool>(j, "internal_session");
@@ -4229,6 +4237,8 @@ namespace api {
         j = json::object();
         j["authenticated"] = x.authenticated;
         j["enabled"] = x.enabled;
+        j["entware_login_available"] = x.entware_login_available;
+        j["entware_session"] = x.entware_session;
         j["error"] = x.error;
         j["internal_login_available"] = x.internal_login_available;
         j["internal_session"] = x.internal_session;
@@ -6836,6 +6846,7 @@ namespace api {
 
     inline void from_json(const json & j, NfqwsStatus& x) {
         x.active_strategy = get_stack_optional<std::map<std::string, nlohmann::json>>(j, "active_strategy");
+        x.blob_files = get_stack_optional<std::vector<std::string>>(j, "blob_files");
         x.files = get_stack_optional<std::vector<std::map<std::string, nlohmann::json>>>(j, "files");
         x.installed = j.at("installed").get<bool>();
         x.package_metadata_verified = get_stack_optional<bool>(j, "package_metadata_verified");
@@ -6854,6 +6865,7 @@ namespace api {
     inline void to_json(json & j, const NfqwsStatus & x) {
         j = json::object();
         j["active_strategy"] = x.active_strategy;
+        j["blob_files"] = x.blob_files;
         j["files"] = x.files;
         j["installed"] = x.installed;
         j["package_metadata_verified"] = x.package_metadata_verified;
