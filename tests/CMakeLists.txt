@@ -2853,7 +2853,7 @@ if(WITH_API)
     set_property(SOURCE ../src/api/entware_auth.cpp test_api_auth.cpp APPEND PROPERTY COMPILE_DEFINITIONS KEEN_PBR_HAS_CRYPT_R)
   endif()
   target_link_libraries(keen-pbr-tests PRIVATE
-    ${KEEN_PBR_CRYPTO} ${KEEN_PBR_SODIUM} ${KEEN_PBR_CRYPT}
+    PkgConfig::KEEN_PBR_AUTH ${KEEN_PBR_CRYPT}
     httplib::httplib
     Threads::Threads
   )
