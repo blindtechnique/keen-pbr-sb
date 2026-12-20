@@ -4,6 +4,8 @@ export type AuthStatus = Readonly<{
   provider: "local" | "keenetic" | null
   internalLoginAvailable?: true
   internalSession?: true
+  entwareLoginAvailable?: true
+  entwareSession?: true
   /** Socket/NDMS-derived by the server; absent means fail closed. */
   trustedLocalConnection: boolean
   trustedLocalConnectionGeneration: string | null
@@ -67,16 +69,23 @@ export function authCredentialsMayBeCollected(
   status: AuthStatus | null,
   nowMs = Date.now(),
   secureHttpsContext = currentSecureHttpsContext(),
-  internal = status?.internalSession === true
+  internal = status?.internalSession === true,
+  entware = status?.entwareSession === true
 ): boolean {
   return (
     status !== null &&
+    !(entware && internal) &&
+    (!entware ||
+      (status.enabled &&
+        status.provider === "keenetic" &&
+        status.entwareLoginAvailable === true)) &&
     (!internal ||
       (status.enabled &&
         status.provider === "keenetic" &&
         status.internalLoginAvailable === true)) &&
     (status.error === undefined ||
-      (internal && status.error === "auth_endpoint_unavailable")) &&
+      ((internal || entware) &&
+        status.error === "auth_endpoint_unavailable")) &&
     (status.provider === "local" ||
       (status.provider === "keenetic" &&
         (secureHttpsContext ||
@@ -108,7 +117,8 @@ export async function refreshCredentialTransportStatus(
   fetchImpl: typeof fetch = fetch,
   clock: () => number = Date.now,
   secureHttpsContext = currentSecureHttpsContext(),
-  internal = false
+  internal = false,
+  entware = false
 ): Promise<AuthStatus | null> {
   try {
     // The proof lifetime starts no later than request dispatch. A slow
@@ -130,7 +140,8 @@ export async function refreshCredentialTransportStatus(
         status,
         validationNowMs,
         secureHttpsContext,
-        internal
+        internal,
+        entware
       )
       ? status
       : null
@@ -213,7 +224,20 @@ export function parseAuthStatus(
     value.provider === "keenetic" &&
     "internal_login_available" in value &&
     value.internal_login_available === true
+  const entwareAvailable =
+    value.enabled &&
+    "provider" in value &&
+    value.provider === "keenetic" &&
+    "entware_login_available" in value &&
+    value.entware_login_available === true
   return {
+    ...(entwareAvailable && { entwareLoginAvailable: true as const }),
+    ...(value.enabled &&
+      value.authenticated &&
+      "provider" in value &&
+      value.provider === "keenetic" &&
+      "entware_session" in value &&
+      value.entware_session === true && { entwareSession: true as const }),
     ...(internalAvailable && { internalLoginAvailable: true as const }),
     ...(internalAvailable &&
       value.authenticated &&

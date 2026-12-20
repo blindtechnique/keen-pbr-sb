@@ -28,6 +28,8 @@ inline constexpr std::chrono::seconds kNdmsDefaultLockoutObservation{180};
 
 // Sessions use monotonic time so an NTP correction cannot unexpectedly extend
 // or invalidate a web session.
+enum class LoginMethod { primary, internal, entware };
+
 class AuthSessionRegistry {
 public:
     using Clock = std::chrono::steady_clock;
@@ -38,9 +40,9 @@ public:
     bool insert(const std::string& token,
                 std::chrono::seconds ttl,
                 Clock::time_point now = Clock::now(),
-                bool internal = false);
+                LoginMethod method = LoginMethod::primary);
     // Missing/expired sessions have no login method, not the primary one.
-    std::optional<bool> internal_login(const std::string& token,
+    std::optional<LoginMethod> login_method(const std::string& token,
                                        Clock::time_point now = Clock::now());
     bool contains(const std::string& token,
                   Clock::time_point now = Clock::now());
@@ -55,7 +57,7 @@ private:
     std::mutex mutex_;
     struct Session {
         Clock::time_point expires;
-        bool internal;
+        LoginMethod method;
     };
     std::unordered_map<std::string, Session> sessions_;
 };

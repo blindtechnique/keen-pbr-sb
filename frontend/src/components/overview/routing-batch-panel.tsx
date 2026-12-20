@@ -68,7 +68,7 @@ export function RoutingBatchPanel({
       checked ? [...before, value] : before.filter((item) => item !== value)
     )
   return (
-    <details className="space-y-3 rounded-md border p-3">
+    <details className="space-y-3">
       <summary className="cursor-pointer font-medium">
         {t("overview.batch.title")}
         {running ? (

@@ -180,7 +180,7 @@ void print_usage(const char* argv0) {
               << "  service                            Start the routing service (foreground)\n"
               << "  status                             Show routing/firewall status and exit\n"
 #ifdef WITH_API
-              << "  web-password set|status|remove      Separate panel password alongside Keenetic login\n"
+              << "  web-password <action>              Manage optional panel sign-in methods\n"
               << "                                     Run web-password --help for setup and recovery\n"
 #endif
               << "  download                           Download all configured lists to cache and exit\n"
@@ -263,8 +263,10 @@ CliOptions parse_args(int argc, char* argv[]) {
             if (i != 1 || argc != 3 ||
                 (std::strcmp(argv[2], "set") != 0 &&
                  std::strcmp(argv[2], "remove") != 0 &&
+                 std::strcmp(argv[2], "entware-on") != 0 &&
+                 std::strcmp(argv[2], "entware-off") != 0 &&
                  std::strcmp(argv[2], "status") != 0)) {
-                throw std::invalid_argument("usage: keen-pbr web-password set|remove|status");
+                throw std::invalid_argument("usage: keen-pbr web-password set|status|remove|entware-on|entware-off");
             }
             opts.web_password_action = argv[++i];
 #endif
@@ -390,12 +392,14 @@ int main(int argc, char* argv[]) {
 #ifdef WITH_API
         if (opts.web_password_action == "help") {
             std::cout
-                << "Usage: keen-pbr web-password set|status|remove\n"
+                << "Usage: keen-pbr web-password set|status|remove|entware-on|entware-off\n"
+                << "  entware-on, entware-off: allow or revoke Entware root login.\n"
+                << "  Off by default. Use a private, trusted network and a non-default password.\n"
                 << "Run as root with the service running and Keenetic sign-in enabled.\n"
                 << "  set     Create or replace the panel password. Enter it twice at the\n"
                 << "          hidden prompt (at least 12 characters, at most 256 bytes).\n"
                 << "  status  Check whether the extra sign-in method is enabled.\n"
-                << "  remove  Disable the extra sign-in method.\n"
+                << "  remove  Disable only the internal password.\n"
                 << "Reload the login page, choose keen-pbr password and enter it without\n"
                 << "a username. It grants panel admin access and survives restarts.\n"
                 << "Changing it signs users out. Router and Entware passwords stay unchanged.\n";

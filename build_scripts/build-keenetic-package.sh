@@ -57,6 +57,7 @@ printf '\nsrc-link keenPbr %s/packages/keenetic\n' "$WORKSPACE" >> feeds.conf
 # package/feeds, and OpenWrt silently drops an unresolved dependency from the
 # resulting control file.
 ./scripts/feeds install conntrack
+./scripts/feeds install libsodium
 ./scripts/feeds install -p keenPbr keen-pbr
 FEED_PKG_DIR="package/feeds/keenPbr/keen-pbr"
 if [ ! -d "$FEED_PKG_DIR" ]; then
@@ -74,6 +75,12 @@ if ! grep -Eq '^CONFIG_PACKAGE_conntrack=(m|y)$' .config; then
     echo "[build-keenetic-package] Required runtime dependency is not selected after defconfig: conntrack" >&2
     exit 1
 fi
+for dependency in libopenssl libsodium; do
+    if ! grep -Eq "^CONFIG_PACKAGE_${dependency}=(m|y)$" .config; then
+        echo "[build-keenetic-package] Missing NDW4 dependency: $dependency" >&2
+        exit 1
+    fi
+done
 make package/keen-pbr/compile V=s "-j$KEEN_PBR_JOBS" \
     NINJA="$NINJA_WRAPPER" \
     KEEN_PBR_SRC="$WORKSPACE" \

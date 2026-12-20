@@ -47,6 +47,7 @@ import type {
 type SettingsAuthStatus = {
   enabled: boolean
   internal_login_available?: boolean
+  entware_login_available?: boolean
   provider?: "local" | "keenetic"
   keenetic_endpoint?: string
   keenetic_endpoint_mode?: KeeneticEndpointMode
@@ -356,6 +357,15 @@ function AuthSettingsCardInner(
           </Label>
         </div>
 
+        {statusQuery.data?.entware_login_available === true && (
+          <p className="max-w-[640px] text-sm text-muted-foreground">
+            {t(
+              enabled && provider === "keenetic"
+                ? "auth.entwareEnabled"
+                : "auth.entwareWillRemove"
+            )}
+          </p>
+        )}
         {statusQuery.data?.internal_login_available === true && (
           <p className="max-w-[640px] text-sm text-muted-foreground">
             {enabled && provider === "keenetic"

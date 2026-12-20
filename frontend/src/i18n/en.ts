@@ -1020,16 +1020,20 @@ export const enTranslation = {
       reset: "Clear selection",
       current: "Currently in use",
       copy: "Create copy",
-      paths: "Under /opt/etc/nfqws2/: Lua in lua/, data files in blobs/, lists in lists/. The keen-pbr detector is stored separately.",
+      paths:
+        "Under /opt/etc/nfqws2/: Lua in lua/, data files in blobs/, lists in lists/. The keen-pbr detector is stored separately.",
       advanced: "Advanced settings",
       import: "Import strategy",
       invalid: "Choose a UTF-8 nfqws2 .conf file up to 2 MB.",
-      nameError: "Use a new name of up to 80 characters: Latin letters, digits, spaces, dots, hyphens, parentheses or underscores.",
-      importHint: "Opens a draft. Check interfaces, ports and files before saving. The service will not restart.",
+      nameError:
+        "Use a new name of up to 80 characters: Latin letters, digits, spaces, dots, hyphens, parentheses or underscores.",
+      importHint:
+        "Opens a draft. Check interfaces, ports and files before saving. The service will not restart.",
       draft: "Open draft",
       changed: "Changed parameters",
       unknown: "Current file not loaded. Comparison unavailable.",
-      unparsed: "Only text or additional settings differ. Review the source file.",
+      unparsed:
+        "Only text or additional settings differ. Review the source file.",
       same: "File contents are identical.",
       replaced: "Paths to update in the draft",
       undo: "Discard edits",
@@ -1211,6 +1215,29 @@ export const enTranslation = {
       original: "Using the original nfqws2 repository",
     },
     settingsTitle: "nfqws2 settings",
+    blobs: {
+      title: "Active blobs",
+      hint: "Choose a file for each name. The change applies to all listed sections. The files are not overwritten. Saving backs up the configuration and restarts the service if running.",
+      empty:
+        "No active blob references with a unique file binding under /opt/etc/nfqws2/blobs/.",
+      noFiles: "No replacement files available. Check /opt/etc/nfqws2/blobs/.",
+    },
+    wanIpv6: {
+      check: "Check WAN IPv6",
+      hint: "Checks interface state and global IPv6 address assignment. Does not test internet connectivity or change settings.",
+      choose:
+        "Enter the WAN interface name above to check it. No need to save.",
+      global: "global IPv6 address present",
+      none: "no global IPv6 address detected",
+      down: "interface down or disconnected",
+      missing: "interface not found",
+      error: "Could not read the interface status. Try again.",
+    },
+    dnsPatch: "DoT/DoH patch for the current strategy",
+    dnsPatchHint:
+      "Process connections to public resolvers on TCP 443 and 853. Leaves router DNS and UDP unchanged. Each strategy has its own rules.",
+    dnsPatchConflict:
+      "DNS settings were customized or are incompatible with this patch. Review them in the editor.",
     logLimitLabel: "Maximum size of each nfqws log",
     logLimitHint:
       "Once a minute, old lines beyond the limit are removed while recent lines are retained. A file may temporarily exceed the limit between checks. No nfqws restart is needed.",
@@ -1325,6 +1352,17 @@ export const enTranslation = {
     routerLogin: "Keenetic",
     primaryLogin: "Return to the primary sign-in method",
     internalPassword: "keen-pbr password",
+    entwarePassword: "Entware root password",
+    entwareHint:
+      "Use the Entware root password, not the Keenetic web password. The factory default is not accepted. Use only a trusted connection.",
+    entwareEnabled:
+      "Entware root login is enabled. To turn it off, run keen-pbr web-password entware-off in Entware SSH.",
+    entwareWillRemove:
+      "Saving will disable Entware login without changing the root password.",
+    invalidEntwarePassword:
+      "Incorrect Entware password or root account unavailable.",
+    entwareRemoved:
+      "Entware login is no longer available. Choose another method.",
     invalidInternalPassword: "Incorrect keen-pbr password.",
     internalRemoved:
       "The additional keen-pbr password has been disabled. Return to the primary sign-in method.",
@@ -1347,9 +1385,9 @@ export const enTranslation = {
     routerRejected:
       "Keenetic rejected the service sign-in request (HTTP 401). Check whether this account can sign in to the router web interface.",
     routerNdw4Unavailable:
-      "The router offers NDW4 without NDW2. This version of keen-pbr does not support that sign-in method. The password was not checked.",
+      "Unable to negotiate NDW4 login with the router. Check version compatibility.",
     routerNdw2Rejected:
-      "Keenetic rejected NDW2 sign-in (HTTP 401). The router also offers NDW4, which this version of keen-pbr does not support. This alone does not mean the password is wrong.",
+      "Keenetic rejected NDW2 login (HTTP 401). Check that your installed panel supports NDW4.",
     routerNotConfirmed:
       "Keenetic did not confirm sign-in through the service. This does not necessarily mean the password is wrong.",
     routerForbidden:
@@ -4057,8 +4095,15 @@ export const enTranslation = {
           "Route hosts nfqws2 cannot fix through a tunnel",
         tunnelProbeEnabledHint:
           "Reads what nfqws2 recorded as failing, measures each host twice - once over your provider's own interface and once over the tunnel below - and adds only the ones that answered through the tunnel and not directly.",
+        probeMode: "Domain selection",
+        probeConfirmed: "Require Antifilter confirmation",
+        probeAll: "Skip registry lookup",
+        probeConfirmedHint:
+          "By default, only domains in the local Antifilter registry qualify. When unavailable the decision is deferred.",
+        probeAllHint:
+          "Add all domains that responded only over the tunnel. Transient failures may cause false positives. Exclusions and IP checks stay in effect.",
         tunnelProbeHelp:
-          "Confirmed hosts are added to the automatic list's own file. A host must respond through the tunnel, fail directly, and appear in the blocking registry. The service later checks direct access from the router: after several successful checks, it suggests removing the host from this list. It does not remove hosts by itself. Router checks do not guarantee that the site is accessible from every device.",
+          "The service adds domains that only respond through the selected path. By default it also checks Antifilter. After repeated direct successes, removal is suggested, never automatic. Results from the router and client devices may differ.",
         tunnelProbeOutboundLabel: "Tunnel to measure against",
         tunnelProbeOutboundAuto: "Choose automatically",
         tunnelProbeOutboundHint:
@@ -4073,14 +4118,17 @@ export const enTranslation = {
         probeIpsNoProof: "No separate IP confirmation, not routed",
         probeIpsProof: "IP confirmed independently",
         probeObserve: "Observation only",
-        probeStrictHint: "Strict mode: only repeated differences confirmed by an independent IP registry can change routing. A domain match is not IP confirmation.",
-        probeObserveHint: "Compare the same HTTPS destination over both paths. No IPs are added to lists or routes.",
+        probeStrictHint:
+          "Strict mode: only repeated differences confirmed by an independent IP registry can change routing. A domain match is not IP confirmation.",
+        probeObserveHint:
+          "Compare the same HTTPS destination over both paths. No IPs are added to lists or routes.",
         tunnelProbeHostsLabel: "Hosts that were moved",
         tunnelProbeHostsHint:
           "Remove takes a host out of the list; the automation may find it again. Never puts it on a separate list that is checked before the probe and before the registry: it is not measured and not moved again, whatever a later measurement says.",
         tunnelProbeHostsEmpty: "Nothing here yet.",
         tunnelProbeHostsRouted: "Domains in file: {{count}}",
-        tunnelProbeHostsMixed: "In file: {{domains}} domains, {{ips}} IP addresses.",
+        tunnelProbeHostsMixed:
+          "In file: {{domains}} domains, {{ips}} IP addresses.",
         tunnelProbeHostsExcluded: "Never route:",
         tunnelProbeHostRemove: "Remove",
         tunnelProbeHostRemoveHint: "Take out of the list; may be found again",
@@ -4114,9 +4162,11 @@ export const enTranslation = {
           "Checked: {{checked}}. Added: {{routed}}. Not in registry: {{held}}. Waiting for a retry: {{pending}}.",
         probeIndexReady: "Local registry ready.",
         probeDetails: "Check details",
-        probeIndexCached: "Update failed. Using the previous registry snapshot.",
+        probeIndexCached:
+          "Update failed. Using the previous registry snapshot.",
         probeIndexUpdating: "Downloading the local registry.",
-        probeIndexStale: "Registry snapshot expired. No new hosts will be added.",
+        probeIndexStale:
+          "Registry snapshot expired. No new hosts will be added.",
         probeIndexUnavailable:
           "Local registry unavailable. No new hosts will be added.",
         probeIndexDate: " Data from {{date}}.",

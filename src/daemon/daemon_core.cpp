@@ -1260,13 +1260,16 @@ void Daemon::handle_ipc_control_requests() {
                     durable = api_server_->set_internal_login(hash);
                 } else if (action == "remove") {
                     durable = api_server_->set_internal_login({});
+                } else if (action == "entware-on" || action == "entware-off") {
+                    durable = api_server_->set_entware_login(action == "entware-on");
                 } else if (action != "status") {
-                    throw ipc::ControlProtocolError("expected set, remove or status");
+                    throw ipc::ControlProtocolError("expected set, remove, status, entware-on or entware-off");
                 }
                 response = {{"protocol_version", ipc::kControlProtocolVersion},
                             {"request_id", request.at("request_id")},
                             {"ok", true},
                             {"result", {{"enabled", api_server_->internal_login_enabled()},
+                                        {"entware", api_server_->entware_login_enabled()},
                                         {"durable", durable}}}};
 #endif
             } else if (operation == "update-download-plan") {

@@ -504,20 +504,37 @@ github_asset_urls() {
         | sed -n 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 }
 
+# Only accept an exact Entware target. A Keenetic overlay can corroborate
+# a generic record, never silently change its ABI.
+opkg_target() {
+    awk '
+        $1=="arch" && $2!="all" && $2!="noarch" && $3~/^[0-9]+$/ {
+            name=$2
+            kind=sub(/_kn$/, "", name)
+            if (name !~ /^[A-Za-z0-9_]+-[0-9]+([.][0-9]+)*$/) next
+            if (!(kind in best) || $3+0 > priority[kind]) {
+                best[kind]=name; priority[kind]=$3+0; conflict[kind]=0
+            } else if ($3+0 == priority[kind] && name!=best[kind]) conflict[kind]=1
+        }
+        END {
+            if (conflict[0] || conflict[1] || (best[0] && best[1] && best[0]!=best[1])) print "ambiguous"
+            else print best[0] ? best[0] : best[1]
+        }
+    '
+}
+
 detect_target() {
     [ -x /opt/bin/opkg ] || die "Entware не подключён в /opt" "Entware is not mounted at /opt"
-    architecture=$(/opt/bin/opkg print-architecture | awk '
-        $2 != "all" && $2 !~ /_kn$/ && $3 >= priority { arch=$2; priority=$3 }
-        END { print arch }
-    ')
+    targets=$(/opt/bin/opkg print-architecture) ||
+        die "Ошибка opkg print-architecture" "opkg print-architecture failed"
+    architecture=$(printf '%s\n' "$targets" | opkg_target)
     case "$architecture" in
-        aarch64-*) KEEN_ARCH="aarch64" ;;
-        armv7-*) KEEN_ARCH="armv7" ;;
-        mipsel-*) KEEN_ARCH="mipsel" ;;
-        mips-*) KEEN_ARCH="mips" ;;
-        x64-*) KEEN_ARCH="x64" ;;
-        *) die "неподдерживаемая архитектура Entware: ${architecture:-неизвестно}" "unsupported Entware architecture: ${architecture:-unknown}" ;;
+        aarch64-3.10|mipsel-3.4|mips-3.4) ;;
+        ""|ambiguous)
+            die "Не удалось однозначно определить архитектуру Entware. Проверьте /opt/bin/opkg print-architecture" "Unknown or conflicting Entware targets. Check /opt/bin/opkg print-architecture" ;;
+        *) die "Entware: $architecture. Поддерживаются aarch64-3.10, mips-3.4 и mipsel-3.4. Подмена ABI недопустима." "Unsupported Entware target: $architecture. Supported: aarch64-3.10, mips-3.4 and mipsel-3.4. Do not substitute another ABI." ;;
     esac
+    KEEN_ARCH=${architecture%-*}
     KEEN_ABI=${architecture#*-}
 }
 
@@ -710,9 +727,22 @@ download_package() {
     if [ -n "$REQUESTED_RELEASE_TAG" ] && [ "$RELEASE_TAG" != "$REQUESTED_RELEASE_TAG" ]; then
         die "GitHub вернул другой выпуск. Пакет не загружен; повторите проверку обновлений." "GitHub returned a different release. The package was not downloaded; check for updates again."
     fi
-    pattern="/keen-pbr_[^/]*_keenetic_${KEEN_ARCH}-${KEEN_ABI}\\.ipk$"
-    package_url=$(github_asset_urls "$release_json" | grep -E "$pattern" | head -n 1 || true)
-    [ -n "$package_url" ] || die "в Release нет полного пакета Keenetic для ${KEEN_ARCH}-${KEEN_ABI}" "the release has no full Keenetic package for ${KEEN_ARCH}-${KEEN_ABI}"
+    target="$KEEN_ARCH-$KEEN_ABI"
+    release_base="https://github.com/$TRUSTED_RELEASE_REPOSITORY/releases/download/$RELEASE_TAG"
+    packages=$(github_asset_urls "$release_json" | awk -v prefix="$release_base/" '
+        index($0, prefix)==1 && /\/keen-pbr_[A-Za-z0-9._+-]+_keenetic_[A-Za-z0-9._-]+\.ipk$/ { print }
+    ')
+    [ -n "$packages" ] ||
+        die "GitHub: в ответе для $RELEASE_TAG нет ссылок на IPK Keenetic. Проверьте доступ к GitHub API и состав выпуска." "GitHub response for $RELEASE_TAG contains no Keenetic IPK links. Check GitHub API access and release assets."
+    package_url=$(printf '%s\n' "$packages" | awk -v suffix="_keenetic_$target.ipk" '
+        substr($0, length($0)-length(suffix)+1)==suffix { print }
+    ')
+    [ -n "$package_url" ] ||
+        die "В выпуске $RELEASE_TAG нет IPK для $target. Проверьте /opt/bin/opkg print-architecture и файлы выпуска." "Release $RELEASE_TAG has no IPK for $target. Check /opt/bin/opkg print-architecture and the release assets."
+    case "$package_url" in
+        *'
+'*) die "Для $target найдено несколько IPK в $RELEASE_TAG" "Multiple IPKs for $target in $RELEASE_TAG" ;;
+    esac
     PACKAGE_FILE="$TMP_DIR/$(basename "$package_url")"
     fetch "$package_url" "$PACKAGE_FILE"
 
@@ -727,7 +757,6 @@ download_package() {
         die "в Release нет SHA256SUMS; непроверенный пакет устанавливаться не будет" "the release has no SHA256SUMS; the unverified package will not be installed"
     fi
 
-    release_base="https://github.com/$TRUSTED_RELEASE_REPOSITORY/releases/download/$RELEASE_TAG"
     fetch "$release_base/release-manifest.tsv" "$TMP_DIR/release-manifest.tsv"
     fetch "$release_base/release-manifest.sig" "$TMP_DIR/release-manifest.sig"
     /bin/sh "$RELEASE_VERIFIER" "$TMP_DIR/release-manifest.tsv" \

@@ -33,6 +33,38 @@ test("IP observation changes only IP flags, even for an incomplete domain rule",
   expect(next.route).toBeUndefined()
   expect(next.lists).toBeUndefined()
 })
+test("registry is the default; opting out does not touch the applied group or IP policy", () => {
+  const saved = {
+    ...config,
+    tunnel_probe: {
+      ...config.tunnel_probe,
+      require_registry_confirmation: undefined,
+      ip_enabled: true,
+      ip_observe_only: true,
+    },
+    route: {
+      rules: [{ id: "probe", list: ["manual"], outbound: "awg_bound" }],
+    },
+  }
+  const draft = draftOf(saved)
+  expect(draft.requireRegistryConfirmation).toBe(true)
+  const next = updateNfqwsPanelConfig(
+    saved,
+    { ...draft, requireRegistryConfirmation: false },
+    "probe"
+  )
+  expect(next).toEqual({
+    ...saved,
+    tunnel_probe: {
+      ...saved.tunnel_probe,
+      require_registry_confirmation: false,
+    },
+  })
+  expect(draftOf(next).requireRegistryConfirmation).toBe(false)
+  const restored = updateNfqwsPanelConfig(next, draft, "probe")
+  expect(restored.tunnel_probe?.require_registry_confirmation).toBe(true)
+  expect(restored.route).toBe(saved.route)
+})
 
 test("TTL and probe drafts never submit each other or reset a group route", () => {
   const saved = {

@@ -197,6 +197,23 @@ export const dynamicTranslationUsages: readonly DynamicTranslationUsage[] = [
     reason: "The helper maps the auto/manual endpoint-mode union.",
   },
   {
+    file: "src/components/nfqws/strategy-tools.tsx",
+    argument: "`nfqws.fields.${*}.label`",
+    keys: ["nfqws.fields.*.label"],
+    reason: "The nfqws2.conf variables are a closed local tuple.",
+  },
+  {
+    file: "src/components/nfqws/strategy-tools.tsx",
+    argument: "`nfqws.wanIpv6.${*}`",
+    keys: [
+      "nfqws.wanIpv6.global",
+      "nfqws.wanIpv6.none",
+      "nfqws.wanIpv6.down",
+      "nfqws.wanIpv6.missing",
+    ],
+    reason: "wanIpv6 returns one of four read-only interface states.",
+  },
+  {
     file: "src/pages/nfqws-page.tsx",
     argument: "`nfqws.${*}`",
     keys: ["nfqws.progressStep*"],

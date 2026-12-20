@@ -3515,6 +3515,8 @@ void register_nfqws_handler_impl(
         append_files(files, kLuaDir, "lua", ".lua", true);
         append_files(files, kLuaDir, "lua", ".lua.gz", true);
         append_files(files, kLogDir, "log", ".log", false);
+        const auto blob_files = available_nfqws_blobs(
+            kBuiltinBlobs, fs::path(kConfigDir) / "blobs");
         auto strategies = list_strategies();
         std::string active_strategy;
         std::string active_content;
@@ -3550,6 +3552,7 @@ void register_nfqws_handler_impl(
                    {"version", version},
                    {"package_metadata_verified", package_metadata_verified},
                    {"files", files},
+                   {"blob_files", blob_files},
                    {"strategies", strategies},
                    {"active_strategy", active_strategy},
                    {"rotator_state", rotator_state},

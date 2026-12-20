@@ -41,6 +41,7 @@ const TUNNEL_PROBE_LIST_AUTO = "__auto__"
 const names = {
   ttlBypassEnabled: "ttlBypassEnabled",
   tunnelProbeEnabled: "tunnelProbeEnabled",
+  requireRegistryConfirmation: "requireRegistryConfirmation",
   tunnelProbeList: "tunnelProbeList",
   tunnelProbeOutbound: "tunnelProbeOutbound",
 } as const
@@ -92,6 +93,10 @@ function Editor({
   // Туннели, против которых можно измерять: только те, у кого есть интерфейс.
   // Каждая нога пробы привязывается к устройству, и исходящее с одной лишь
   // меткой измеряло бы то, что выберет маршрутизация, — то есть ничего.
+  const selectionModes = [
+    { value: "confirmed", label: t("pages.settings.general.probeConfirmed") },
+    { value: "all", label: t("pages.settings.general.probeAll") },
+  ]
   const tunnelProbeOutbounds = useMemo(
     () =>
       (loadedConfig.outbounds ?? []).filter(
@@ -207,6 +212,45 @@ function Editor({
               )}
             </form.Field>
 
+            <form.Field name={names.requireRegistryConfirmation}>
+              {(field) => (
+                <Field width="short">
+                  <FieldLabel htmlFor="tunnel-probe-mode">
+                    {t("pages.settings.general.probeMode")}
+                  </FieldLabel>
+                  <FieldContent>
+                    <Select
+                      items={selectionModes}
+                      value={field.state.value ? "confirmed" : "all"}
+                      onValueChange={(value) =>
+                        field.handleChange(value !== "all")
+                      }
+                    >
+                      <SelectTrigger id="tunnel-probe-mode">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {selectionModes.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <FieldHint
+                      description={t(
+                        field.state.value
+                          ? "pages.settings.general.probeConfirmedHint"
+                          : "pages.settings.general.probeAllHint"
+                      )}
+                      error={null}
+                    />
+                  </FieldContent>
+                </Field>
+              )}
+            </form.Field>
             <form.Field name={names.tunnelProbeOutbound}>
               {(field) => {
                 const error = getFirstFieldError(field.state.meta.errors)

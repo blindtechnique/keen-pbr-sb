@@ -127,6 +127,8 @@ int run_web_password_command(const std::string& socket_path,
     const auto& result = response.at("result");
     const bool enabled = result.at("enabled").get<bool>();
     std::cout << "Internal keen-pbr web login: " << (enabled ? "enabled" : "disabled") << '\n';
+    std::cout << "Entware root web login: "
+              << (result.value("entware", false) ? "enabled" : "disabled") << '\n';
     if (action == "set") {
         std::cout << "Reload the login page and choose the keen-pbr password. "
                      "Previous sessions have been closed.\n";

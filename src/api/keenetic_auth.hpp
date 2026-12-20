@@ -45,15 +45,12 @@ std::optional<KeeneticAuthEndpoint> parse_keenetic_auth_endpoint(
 
 // Validates a login against the router firmware instead of a local password.
 //
-// KeeneticOS answers an unauthenticated request to /auth with 401 plus the
-// headers X-NDM-Realm and X-NDM-Challenge. The client then replies with
-// sha256(challenge + md5(login:realm:password)); the firmware accepts it with
-// 200 and rejects it with 401. keen-pbr only forwards the check and never
-// stores the password.
+// Prefer NDW4 when offered. Legacy NDW2 remains available for older firmware.
+// An error after method selection never resubmits credentials using another method.
 struct KeeneticAuthResult {
     bool authenticated{false};
     bool reachable{true};
-    // Set only after /auth returned the Keenetic realm and challenge. A
+    // Set only after /auth returned a recognized challenge. A
     // reachable unrelated service on a stale port must still trigger NDMS
     // rediscovery, while a wrong password must not.
     bool endpoint_verified{false};
@@ -63,6 +60,7 @@ struct KeeneticAuthResult {
     int retry_after_seconds{0};
     bool ndw4_offered{false};
     bool method_unavailable{false};
+    bool protocol_error{false};
     std::string error;
 };
 

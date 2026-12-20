@@ -27,6 +27,8 @@ export interface NfqwsStatus {
   /** False means the panel cannot tell which version is installed - the state a file restore leaves behind, and what blocks updates until the package is repaired by hand.
    */
   package_metadata_verified?: boolean;
+  /** Safe local or packaged blob filenames usable in the active configuration. */
+  blob_files?: string[];
   files?: NfqwsStatusFilesItem[];
   strategies?: NfqwsStatusStrategiesItem[];
   active_strategy?: NfqwsStatusActiveStrategy;

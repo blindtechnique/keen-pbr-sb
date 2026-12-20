@@ -25,7 +25,7 @@ export function DnsPathGuidance({
               ? t("overview.dnsCheck.path.enforcementOn")
               : t("overview.dnsCheck.path.enforcementOff")}
       </p>
-      <details className="rounded-lg border border-border/60 p-3">
+      <details>
         <summary className="cursor-pointer rounded-sm text-primary focus-visible:outline-2 focus-visible:outline-ring">
           {t("overview.dnsCheck.path.helpTitle")}
         </summary>

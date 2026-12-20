@@ -125,7 +125,7 @@ jobs:
         run: |
           sh build_scripts/ci-install-ubuntu-deps.sh \
             ccache \
-            libcurl4-openssl-dev \
+            libcurl4-openssl-dev libssl-dev libsodium-dev libcrypt-dev \
             libnl-3-dev \
             libnl-route-3-dev \
             libunwind-dev \
@@ -256,7 +256,7 @@ jobs:
       - name: Install native build dependencies
         run: |
           sh build_scripts/ci-install-ubuntu-deps.sh \
-            libcurl4-openssl-dev \
+            libcurl4-openssl-dev libssl-dev libsodium-dev libcrypt-dev \
             libnl-3-dev \
             libnl-route-3-dev \
             libunwind-dev \
@@ -302,7 +302,7 @@ jobs:
           sh build_scripts/ci-install-ubuntu-deps.sh \
             clang \
             ccache \
-            libcurl4-openssl-dev \
+            libcurl4-openssl-dev libssl-dev libsodium-dev libcrypt-dev \
             libnl-3-dev \
             libnl-route-3-dev \
             libunwind-dev \

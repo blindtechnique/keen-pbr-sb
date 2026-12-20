@@ -12,6 +12,10 @@ export interface AuthStatus {
   enabled: boolean;
   /** Primary login method. Also determines the transport policy. */
   provider: string;
+  /** Entware root login was explicitly enabled and a supported password is configured. */
+  entware_login_available?: boolean;
+  /** True only when the current session used Entware authentication. */
+  entware_session?: boolean;
   /** The local administrator has explicitly enabled the additional panel password. */
   internal_login_available?: boolean;
   /** Present and true only for a session using the additional panel password. */

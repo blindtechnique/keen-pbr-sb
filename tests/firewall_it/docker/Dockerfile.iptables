@@ -10,6 +10,7 @@ RUN apt-get update && \
       pkg-config \
       python3 \
       libcurl4-openssl-dev \
+      libssl-dev libsodium-dev libcrypt-dev \
       libnl-3-dev \
       libnl-route-3-dev \
       libunwind-dev \

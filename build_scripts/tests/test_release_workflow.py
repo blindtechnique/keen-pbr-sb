@@ -154,7 +154,8 @@ class ReleaseWorkflowTest(unittest.TestCase):
             self.assertEqual(trigger_text.count(f'      - {branch}\n'), 2)
 
     def test_native_dependency_steps_use_only_ubuntu_without_changing_packages(self) -> None:
-        common = ['libcurl4-openssl-dev', 'libnl-3-dev', 'libnl-route-3-dev', 'libunwind-dev']
+        common = ['libcurl4-openssl-dev', 'libssl-dev', 'libsodium-dev', 'libcrypt-dev',
+                  'libnl-3-dev', 'libnl-route-3-dev', 'libunwind-dev']
         tail = ['pkg-config', 'zlib1g-dev']
         expected = {
             'backend': ['ccache'] + common + ['busybox-static', 'lua5.3', 'libxtables-dev'] + tail,

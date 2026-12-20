@@ -2793,6 +2793,8 @@ if(WITH_API)
     ../src/api/connection_query.cpp
     ../src/api/auth_runtime.cpp
     ../src/api/keenetic_auth.cpp
+    ../src/api/ndw4.cpp
+    ../src/api/entware_auth.cpp
     ../src/keenetic/ndms_web_endpoint.cpp
     ../src/keenetic/ndms_credential_generation.cpp
     ../src/api/sse_broadcaster.cpp
@@ -2847,7 +2849,11 @@ if(WITH_API)
     ../src/health/runtime_outbound_state.cpp
     ../src/log/file_sink.cpp
   )
+  if(KEEN_PBR_HAS_CRYPT_R)
+    set_property(SOURCE ../src/api/entware_auth.cpp test_api_auth.cpp APPEND PROPERTY COMPILE_DEFINITIONS KEEN_PBR_HAS_CRYPT_R)
+  endif()
   target_link_libraries(keen-pbr-tests PRIVATE
+    PkgConfig::KEEN_PBR_AUTH ${KEEN_PBR_CRYPT}
     httplib::httplib
     Threads::Threads
   )
