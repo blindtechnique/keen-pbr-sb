@@ -15,8 +15,8 @@
 <meta property="og:title" content="Установка keen-pbr-sb — шаг за шагом">
 <meta property="og:description" content="Подготовьте роутер, установите панель и выберите VPN для сайтов или устройства.">
 <link rel="preload" as="font" type="font/woff2" href="assets/fonts/roboto-cyrillic-400-normal.woff2" crossorigin>
-<link rel="stylesheet" href="assets/style.css?v=20261219">
-<link rel="stylesheet" href="assets/guide.css?v=20261219">
+<link rel="stylesheet" href="assets/style.css?v=20261220">
+<link rel="stylesheet" href="assets/guide.css?v=20261220">
 </head>
 <body class="guide-page">
 <a class="skip-link" href="#content">К инструкции</a>
@@ -106,7 +106,7 @@ df -h /opt /tmp</code></pre>
     <p>Установите загрузчик curl и сертификаты. Символы <code>&amp;&amp;</code> означают: следующая команда выполнится только после успешной предыдущей.</p>
     <div class="term">
       <div class="term__bar"><span class="term__ttl">На роутере · подготовка curl</span><button class="term__copy" type="button" data-copy-target="cmd-curl" aria-label="Скопировать установку curl и сертификатов">Скопировать</button></div>
-      <pre><code id="cmd-curl">opkg update &amp;&amp; opkg install curl ca-certificates</code></pre>
+      <pre><code id="cmd-curl">opkg update &amp;&amp; opkg install curl ca-certificates openssl-util</code></pre>
     </div>
     <p>Если пакетный менеджер завершился ошибкой, не переходите дальше: сохраните сообщение и проверьте доступ в интернет, время роутера и свободное место. Отключать проверку сертификатов не нужно.</p>
     <details class="guide-details">
@@ -123,11 +123,19 @@ df -h /opt /tmp</code></pre>
   <section class="guide__section" id="install" aria-labelledby="install-title">
     <span class="eyebrow">Шаг 4</span>
     <h2 id="install-title">Запустите установщик последней Stable</h2>
-    <p>Эта команда скачивает установщик из <a href="https://github.com/blindtechnique/keen-pbr-sb/releases/latest">Latest основного канала main</a> и запускает его только при успешной загрузке. Временные файлы размещаются в <code>/tmp</code>, а не в ограниченном разделе <code>/opt</code>.</p>
+    <p>Загрузчик с сайта получает установщик и подписанный манифест из <a href="https://github.com/blindtechnique/keen-pbr-sb/releases/latest">Latest</a>. Перед запуском он проверяет подпись и контрольную сумму установщика. Сам установщик проверяет выбранный IPK. Временные файлы находятся в <code>/tmp</code>.</p>
     <div class="term">
       <div class="term__bar"><span class="term__ttl">На роутере · первая установка через curl</span><button class="term__copy" type="button" data-copy-target="cmd-install" aria-label="Скопировать первую установку Stable через curl">Скопировать</button></div>
-      <pre><code id="cmd-install">curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o /tmp/keen-pbr-install.sh https://github.com/blindtechnique/keen-pbr-sb/releases/latest/download/install.sh &amp;&amp; TMPDIR=/tmp KEEN_PBR_UPDATE_RELEASE_TAG= sh /tmp/keen-pbr-install.sh</code></pre>
+      <pre><code id="cmd-install">curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh</code></pre>
     </div>
+    <details class="guide-details">
+      <summary>Первая установка тестового канала Alpha</summary>
+      <p>Параметр <code>--alpha</code> выбирает последнюю опубликованную Alpha для вашей архитектуры, без номера сборки в команде. Если Alpha недоступна, установка остановится. Этот вариант предназначен для установки с нуля. <a href="#update">Как обновить работающий сервис</a>.</p>
+      <div class="term">
+        <div class="term__bar"><span class="term__ttl">Alpha · первая установка</span><button class="term__copy" type="button" data-copy-target="cmd-install-alpha">Скопировать</button></div>
+        <pre><code id="cmd-install-alpha">curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh -s -- --alpha</code></pre>
+      </div>
+    </details>
     <details class="guide-details">
       <summary>Та же первая установка через wget</summary>
       <p>Подходит после подготовки wget с HTTPS на предыдущем шаге.</p>
@@ -159,6 +167,7 @@ df -h /opt /tmp</code></pre>
     <ol>
       <li>На устройстве в домашней сети введите в адресную строку <code>http://192.168.1.1:12121</code>. Замените IP на адрес своего Keenetic/Netcraze. Это отдельная панель, не обычный веб-конфигуратор роутера.</li>
       <li>Войдите способом, выбранным в установщике. Для входа через Keenetic нужен администратор роутера, не <code>root</code> Entware; для отдельной учётной записи — заданные вами логин и пароль.</li>
+      <li>Кнопка «Keenetic» использует NDW4, если роутер его предлагает. Для старых прошивок поддерживается NDW2. Вручную выбирать протокол не нужно.</li>
       <li>Откройте мастер на дашборде. Вставьте ссылку VPN, загрузите файл WireGuard/AmneziaWG или выберите уже настроенный маршрут. Подписку можно импортировать в разделе <b>«VPN, прокси, группы»</b>, затем выбрать нужное подключение. Импорт WG/AWG добавит туннель и в панель самого Keenetic/Netcraze.</li>
       <li>Для <b>отдельных сайтов</b> выберите сервисы в мастере и завершите применение. Мастер создаст списки, правила и необходимые DNS-настройки. Остальные сервисы можно добавить позже из каталога.</li>
     </ol>
@@ -176,6 +185,7 @@ df -h /opt /tmp</code></pre>
       <p>Дважды введите новый пароль длиной от 12 символов. При вводе символы не отображаются. Обновите страницу входа, выберите <b>«Пароль keen-pbr»</b> и введите его без имени пользователя. Для подтверждения важных действий используйте этот же пароль. <a href="./#login">Посмотреть форму входа</a>.</p>
       <p>Пароль сохраняется после перезагрузки. Чтобы сменить забытый пароль, повторите команду. Проверить состояние: <code>keen-pbr web-password status</code>. Отключить дополнительный вход: <code>keen-pbr web-password remove</code>. Изменение пароля или отключение этого способа завершает текущие сеансы панели.</p>
     </details>
+    <p>Вход по паролю <code>root</code> Entware отключён по умолчанию. Он не требуется для использования внутреннего пароля. Команда <code>keen-pbr web-password status</code> показывает состояние каждого из этих способов отдельно. <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/main/docs/content/docs/cli.ru.md#отдельный-пароль-веб-панели">Справка CLI</a>.</p>
   </section>
 
   <section class="guide__section" id="device-vpn" aria-labelledby="device-vpn-title">
@@ -243,8 +253,8 @@ df -h /opt /tmp</code></pre>
       <p>Запущен wget без поддержки HTTPS. Вернитесь к шагу 3: установите wget-ssl и сертификаты либо используйте curl. Если команда всё ещё вызывает системный wget, используйте установленный вариант из /opt/bin. Не заменяйте HTTPS на HTTP.</p>
     </details>
     <details class="guide-details" id="giga">
-      <summary>Не найден пакет для архитектуры, в том числе на Giga KN-1011</summary>
-      <p>В SSH Entware выполните <code>/opt/bin/opkg print-architecture</code>. Для Giga KN-1011 ожидается <code>mipsel-3.4</code>, а не <code>mips-3.4</code>. Ориентируйтесь на вывод opkg, а не только на название модели. Если команды нет, проверьте, что Entware запущен.</p>
+      <summary>Не найден пакет для архитектуры</summary>
+      <p>В SSH Entware выполните <code>/opt/bin/opkg print-architecture</code>. Должны совпасть архитектура и ABI: <code>mipsel-3.4</code>, <code>mips-3.4</code> или <code>aarch64-3.10</code>. Если ссылок на IPK нет вообще, проверьте доступ к API GitHub. Ориентируйтесь на вывод opkg, а не только на название модели. Если команды нет, проверьте, что Entware запущен.</p>
       <p>В <a href="https://github.com/blindtechnique/keen-pbr-sb/releases/latest">файлах Stable</a> должен быть IPK с соответствующим окончанием, например <code>_keenetic_mipsel-3.4.ipk</code>. Пакет лежит в релизе проекта, а не в стандартном списке пакетов Entware. Не подменяйте архитектуру вручную. Если не найден архив sing-box, это уже отдельный компонент для прокси.</p>
     </details>
     <details class="guide-details">
@@ -258,7 +268,7 @@ df -h /opt /tmp</code></pre>
     <details class="guide-details">
       <summary>После установки панель не открывается или пароль не подходит</summary>
       <p>Дождитесь завершения установщика и откройте именно <code>http://адрес-роутера:12121</code>, не HTTPS и не адрес другого шлюза. Если порт меняли, используйте свой. Проверьте выбранный способ входа: пароль администратора роутера и пароль root Entware — разные. При неудаче сохраните последние строки установщика; не сбрасывайте Keenetic и не удаляйте Entware.</p>
-    <p>Если Keenetic принимает пароль, а панель нет, причина может быть в несовместимости способа входа (например, NDW4). Сбрасывать пароль роутера не нужно. Войдите по SSH в Entware и <a href="#web-password">задайте внутренний пароль панели</a>. Затем на странице входа выберите «Пароль keen-pbr».</p>
+    <p>Если Keenetic принимает пароль, а панель нет, проверьте выбранный способ входа. На новых версиях при наличии NDW4 он выбирается автоматически, для остальных остаётся NDW2. Сбрасывать пароль роутера не нужно. Войдите по SSH в Entware и <a href="#web-password">задайте внутренний пароль панели</a>. Затем на странице входа выберите «Пароль keen-pbr».</p>
     </details>
     <details class="guide-details">
       <summary>Сайт открывается, но нужный VPN не используется</summary>
@@ -273,6 +283,6 @@ df -h /opt /tmp</code></pre>
     <p>keen-pbr-sb — независимый проект для Keenetic и Netcraze. Автор — <a href="https://github.com/blindtechnique">blindtechnique</a>. Открытый код, GPL-3.0.</p>
   </div>
 </footer>
-<script src="assets/app.js?v=20261219"></script>
+<script src="assets/app.js?v=20261220"></script>
 </body>
 </html>
