@@ -1,4 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { BlobSelector, WanIpv6Check } from "@/components/nfqws/strategy-tools"
+import { blobBindingsChanged } from "@/lib/nfqws-blobs"
+import { dnsPatchStatus, toggleDnsPatch } from "@/lib/nfqws-dns-patch"
 import { NfqwsPanelSettings } from "@/components/nfqws/panel-settings"
 import { newStrategyNameAllowed, prepareNfqwsImport } from "@/lib/nfqws-import"
 import { CdnLab } from "@/components/nfqws/cdn-lab"
@@ -191,6 +194,7 @@ type Status = {
   process_running: boolean
   queue_active: boolean
   version: string
+  blob_files?: string[]
   files: NfqwsFile[]
   strategies: Strategy[]
   active_strategy: string
@@ -1624,10 +1628,17 @@ function SettingsEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileName, loadRevision])
   const configDirty = nfqwsConfigChanged(form, baselineForm)
+  const dnsDirty =
+    form !== null &&
+    baselineForm !== null &&
+    dnsPatchStatus(form) !== dnsPatchStatus(baselineForm) &&
+    dnsPatchStatus(form) !== "conflict"
+  const strategyDirty = dnsDirty || blobBindingsChanged(form, baselineForm)
   const connectivityDirty = connectivityEnabled !== baselineConnectivity
   const dirty = configDirty || connectivityDirty
   const restartOnSave =
-    (connectivityDirty && status.process_running) || connectivityApplyPending
+    ((connectivityDirty || strategyDirty) && status.process_running) ||
+    connectivityApplyPending
   useEffect(() => {
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
@@ -1680,7 +1691,8 @@ function SettingsEditor({
           restart: restartOnSave,
         })
         setBaselineConnectivity(connectivityEnabled)
-      } else if (connectivityApplyPending) {
+      } else if (connectivityApplyPending || (strategyDirty && restartOnSave)) {
+        setConnectivityApplyPending(true)
         // The list was saved but the previous restart failed: retry only
         // the existing service action, without sending the file again.
         await nfqwsAction({ action: "service", command: "restart" })
@@ -1728,6 +1740,7 @@ function SettingsEditor({
     )
 
   const settingsForm: NfqwsConfigForm = form as NfqwsConfigForm
+  const dnsPatch = dnsPatchStatus(settingsForm)
   const field = (key: keyof NfqwsConfigForm) => (
     <NfqwsField
       key={key}
@@ -1763,6 +1776,42 @@ function SettingsEditor({
         description={t("nfqws.settingsDescription")}
         title={t("nfqws.settingsTitle")}
       />
+      <label className="flex min-h-10 max-w-[480px] items-start gap-3 py-1">
+        <Checkbox
+          aria-label={t("nfqws.dnsPatch")}
+          aria-describedby="nfqws-dns-patch-hint"
+          checked={dnsPatch === "on"}
+          className="mt-0.5"
+          disabled={dnsPatch === "conflict"}
+          onCheckedChange={(value) =>
+            setForm(toggleDnsPatch(settingsForm, value === true, baselineForm))
+          }
+        />
+        <span className="min-w-0">
+          <span className="block text-sm">{t("nfqws.dnsPatch")}</span>
+          <span
+            id="nfqws-dns-patch-hint"
+            className="block text-xs text-muted-foreground"
+          >
+            {t(
+              dnsPatch === "conflict"
+                ? "nfqws.dnsPatchConflict"
+                : "nfqws.dnsPatchHint"
+            )}
+          </span>
+          {dnsDirty && restartOnSave && (
+            <span className="block text-xs text-muted-foreground">
+              {t("nfqws.connectivity.applyRunning")}
+            </span>
+          )}
+        </span>
+      </label>
+      <BlobSelector
+        form={settingsForm}
+        base={baselineForm}
+        files={status.blob_files}
+        change={setForm}
+      />
       <Studio
         form={settingsForm}
         source={source}
@@ -1786,6 +1835,10 @@ function SettingsEditor({
             title={t("nfqws.groups.scope")}
           />
           {field("ISP_INTERFACE")}
+          <WanIpv6Check
+            key={settingsForm.ISP_INTERFACE}
+            wan={settingsForm.ISP_INTERFACE}
+          />
           {field("TCP_PORTS")}
           {field("UDP_PORTS")}
           {field("POLICY_NAME")}

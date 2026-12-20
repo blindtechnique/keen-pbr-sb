@@ -53,7 +53,11 @@ export function DeviceVpnPage() {
           </Button>
         }
       >
-        <Button variant="outline" onClick={() => navigate("/routing-rules")}>
+        <Button
+          variant="outline"
+          className="max-sm:col-span-2 max-sm:h-auto max-sm:min-h-8 max-sm:whitespace-normal"
+          onClick={() => navigate("/routing-rules")}
+        >
           {t("deviceVpn.allRules")}
         </Button>
       </PageActionBar>

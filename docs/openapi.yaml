@@ -3980,6 +3980,11 @@ components:
             False means the panel cannot tell which version is installed -
             the state a file restore leaves behind, and what blocks updates
             until the package is repaired by hand.
+        blob_files:
+          type: array
+          description: Safe local or packaged blob filenames usable in the active configuration.
+          items:
+            type: string
         files:
           type: array
           items:
@@ -4910,13 +4915,17 @@ components:
     AuthCredentials:
       type: object
       description: >
-        Send either the primary username and password or the explicitly
-        provisioned internal password alone. No automatic fallback. Step-up
+        Send username and password or a single explicitly enabled local credential
+        (internal panel password or Entware root password). No automatic fallback. Step-up
         must use the method of the current session. Body only; never echoed.
       oneOf:
         - required: [username, password]
           not:
-            required: [internal_password]
+            anyOf:
+              - required: [internal_password]
+              - required: [entware_password]
+        - required: [entware_password]
+          maxProperties: 1
         - required: [internal_password]
           maxProperties: 1
       properties:
@@ -4925,6 +4934,10 @@ components:
         password:
           type: string
           format: password
+        entware_password:
+          type: string
+          format: password
+          writeOnly: true
         internal_password:
           type: string
           format: password
@@ -4940,6 +4953,12 @@ components:
         provider:
           type: string
           description: Primary login method. Also determines the transport policy.
+        entware_login_available:
+          type: boolean
+          description: Entware root login was explicitly enabled and a supported password is configured.
+        entware_session:
+          type: boolean
+          description: True only when the current session used Entware authentication.
         internal_login_available:
           type: boolean
           description: The local administrator has explicitly enabled the additional panel password.

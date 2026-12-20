@@ -7,11 +7,12 @@
  */
 
 /**
- * Send either the primary username and password or the explicitly provisioned internal password alone. No automatic fallback. Step-up must use the method of the current session. Body only; never echoed.
+ * Send username and password or a single explicitly enabled local credential (internal panel password or Entware root password). No automatic fallback. Step-up must use the method of the current session. Body only; never echoed.
 
  */
 export type AuthCredentials = (unknown & {
   username?: string;
   password?: string;
+  entware_password?: string;
   internal_password?: string;
 });

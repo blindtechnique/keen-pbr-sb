@@ -61,6 +61,7 @@ install_required_feed_packages() {
         dnsmasq-full
         libatomic
         libcurl
+        libsodium
         libnl-core
         libnl-route
         libstdcpp

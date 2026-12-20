@@ -20,6 +20,11 @@ struct NfqwsStrategyAssetVerificationPath {
     std::filesystem::path verification_path;
 };
 
+// Filenames only. Packaged defaults can be provisioned on save; a live
+// entry of the same name always takes precedence, even if it is unusable.
+std::vector<std::string> available_nfqws_blobs(
+    const std::filesystem::path& packaged, const std::filesystem::path& live);
+
 // Resolves the exact files a strategy sync would use without creating or
 // changing anything.  This lets candidate validation finish before the first
 // live write.

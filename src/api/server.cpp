@@ -3,6 +3,7 @@
 #include "server.hpp"
 
 #include "auth_runtime.hpp"
+#include "entware_auth.hpp"
 #include "handler_remote_access.hpp"
 #include "keenetic_auth.hpp"
 #include "local_password_hash.hpp"
@@ -590,6 +591,7 @@ struct WebAuthConfig {
     // Only provisioned explicitly by root. Never infer a second login
     // from leftover primary credentials or try it after a router rejection.
     std::string internal_password_hash;
+    bool entware_enabled = false;
     std::chrono::seconds session_ttl{std::chrono::hours(24 * 7)};
     // The firmware's brute-force policy, read once alongside endpoint
     // discovery. Empty means the read failed, which keeps the conservative
@@ -704,6 +706,8 @@ WebAuthConfig parse_web_auth_config(const nlohmann::json& document) {
             config.local_password_derived = true;
         }
         if (config.uses_router_account()) {
+            config.entware_enabled = config.enabled && document.contains("entware_login_enabled") &&
+                                     document.at("entware_login_enabled") == true;
             if (config.enabled && document.contains("internal_password_hash")) {
                 const auto& value = document.at("internal_password_hash");
                 if (value.is_string() &&
@@ -1165,6 +1169,7 @@ struct ApiServer::Impl {
         if (stage_disable && !result.misconfigured) {
             replacement = auth_snapshot();
             replacement.internal_password_hash.clear();
+            replacement.entware_enabled = false;
         }
         replace_auth(std::move(replacement));
 #ifdef KEEN_PBR3_TESTING
@@ -1456,7 +1461,10 @@ struct ApiServer::Impl {
             const char* message = "router authentication is unavailable";
             if (router.method_unavailable) {
                 code = "keenetic_auth_ndw4_unavailable";
-                message = "router offers NDW4 without NDW2; this service does not support NDW4";
+                message = "NDW4 sign-in temporarily unavailable";
+            } else if (router.protocol_error) {
+                code = "keenetic_auth_protocol";
+                message = "unexpected router authentication response";
             } else if (router.router_status == 429) {
                 outcome.status = 429;
                 outcome.retry_after_seconds = router.retry_after_seconds;
@@ -1468,11 +1476,8 @@ struct ApiServer::Impl {
                 message = "router denied access";
             } else if (router.endpoint_verified && router.router_status == 401) {
                 outcome.status = 401;
-                code = router.ndw4_offered ? "keenetic_auth_ndw2_rejected"
-                                           : "keenetic_auth_rejected";
-                message = router.ndw4_offered
-                              ? "router rejected NDW2 and also offers unsupported NDW4"
-                              : "router rejected the sign-in request";
+                code = "keenetic_auth_rejected";
+                message = "router rejected the sign-in request";
             } else if (router.router_status != 0 && router.router_status < 500) {
                 code = "keenetic_auth_protocol";
                 message = "unexpected router authentication response";
@@ -1495,22 +1500,26 @@ struct ApiServer::Impl {
         WebAuthConfig& auth,
         std::uint64_t& auth_generation_snapshot,
         const nlohmann::json& body,
-        std::optional<bool> required_internal,
+        std::optional<LoginMethod> required_method,
         AuthLoginRateLimiter::Permit& login_attempt) {
         CredentialOutcome outcome;
         // Separate wire shapes prevent a stale client, method switch or
         // firmware error from forwarding a panel password to the router.
         const bool internal = body.contains("internal_password");
-        if ((required_internal && internal != *required_internal) ||
+        const bool entware = body.contains("entware_password");
+        const auto method = entware ? LoginMethod::entware :
+                            internal ? LoginMethod::internal : LoginMethod::primary;
+        if ((required_method && method != *required_method) ||
+            (entware && (!auth.uses_router_account() || !auth.entware_enabled || body.size() != 1)) ||
             (internal && (!auth.uses_router_account() ||
                           auth.internal_password_hash.empty() || body.size() != 1))) {
             login_attempt.record_failure();
             return outcome;
         }
         const auto username = body.value("username", std::string{});
-        const auto& password = body.at(internal ? "internal_password" : "password")
+        const auto& password = body.at(entware ? "entware_password" : internal ? "internal_password" : "password")
                                    .get_ref<const std::string&>();
-        if (!internal && auth.uses_router_account()) {
+        if (!internal && !entware && auth.uses_router_account()) {
             if (auth.endpoint_unavailable &&
                 auth.keenetic_endpoint_mode == "auto") {
                 const auto refreshed =
@@ -1573,6 +1582,16 @@ struct ApiServer::Impl {
                 outcome.retry_after_seconds = 2;
                 outcome.body =
                     R"({"error":"authentication is busy"})";
+                return outcome;
+            }
+            if (entware) {
+                if (!verify_entware_password(password)) {
+                    login_attempt.record_failure();
+                    outcome.status = 401;
+                    return outcome;
+                }
+                login_attempt.record_success();
+                outcome.ok = true;
                 return outcome;
             }
             // auth.json, not the password bytes, selects the representation.
@@ -1958,11 +1977,11 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
         const bool loopback_request =
             is_loopback_address(req.remote_addr);
         bool authenticated = !auth.enabled && loopback_request;
-        std::optional<bool> internal_session;
+        std::optional<LoginMethod> session_method;
         if (auth.enabled) {
             const auto token = cookie_value(req, "keen_pbr_session");
-            internal_session = state->sessions.internal_login(token);
-            authenticated = internal_session.has_value();
+            session_method = state->sessions.login_method(token);
+            authenticated = session_method.has_value();
         }
         const bool credential_transport_preflight =
             req.has_param("credential_transport") &&
@@ -1981,9 +2000,13 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
             {"authenticated", authenticated},
             {"trusted_local_connection", local_decision.trusted},
         };
+        if (auth.entware_enabled) {
+            if (entware_login_available()) response["entware_login_available"] = true;
+            if (session_method == LoginMethod::entware) response["entware_session"] = true;
+        }
         if (!auth.internal_password_hash.empty()) {
             response["internal_login_available"] = true;
-            if (internal_session.value_or(false)) response["internal_session"] = true;
+            if (session_method == LoginMethod::internal) response["internal_session"] = true;
         }
         if (local_decision.trusted) {
             // String encoding avoids JavaScript integer truncation. The
@@ -2084,8 +2107,8 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
             return;
         }
         const auto session = cookie_value(req, "keen_pbr_session");
-        const auto internal_session = state->sessions.internal_login(session);
-        if (!internal_session.has_value()) {
+        const auto session_method = state->sessions.login_method(session);
+        if (!session_method.has_value()) {
             res.status = 401;
             res.set_content(
                 R"({"error":"authentication required"})", "application/json");
@@ -2106,7 +2129,7 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
         try {
             const auto body = nlohmann::json::parse(req.body);
             const auto outcome = state->verify_credentials(
-                auth, auth_generation, body, internal_session, *login_attempt);
+                auth, auth_generation, body, session_method, *login_attempt);
             if (!outcome.ok) {
                 res.status = outcome.status;
                 if (outcome.retry_after_seconds > 0) {
@@ -2283,7 +2306,9 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
                 session_ttl = state->auth.session_ttl;
                 if (!state->sessions.insert(*token, session_ttl,
                                             AuthSessionRegistry::Clock::now(),
-                                            body.contains("internal_password"))) {
+                                            body.contains("internal_password") ? LoginMethod::internal :
+                                            body.contains("entware_password") ? LoginMethod::entware :
+                                                                                LoginMethod::primary)) {
                     res.status = 503;
                     res.set_content(
                         R"({"error":"session limit reached"})",
@@ -2412,6 +2437,9 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
                     current_auth.session_ttl.count());
 
             if (provider == "keenetic") {
+                if (requested_enabled && current_auth.entware_enabled) {
+                    document["entware_login_enabled"] = true;
+                }
                 if (requested_enabled && !current_auth.internal_password_hash.empty()) {
                     document["internal_password_hash"] = current_auth.internal_password_hash;
                 }
@@ -2974,7 +3002,23 @@ bool ApiServer::internal_login_enabled() const {
     return !impl_->auth_snapshot().internal_password_hash.empty();
 }
 
+bool ApiServer::entware_login_enabled() const {
+    return impl_->auth_snapshot().entware_enabled;
+}
+
+bool ApiServer::set_entware_login(bool enabled) {
+    if (enabled && !entware_login_available()) {
+        throw std::runtime_error("Entware root login unavailable: check /opt/etc/shadow and SHA-crypt support");
+    }
+    return update_secondary_login({}, enabled);
+}
+
 bool ApiServer::set_internal_login(const std::string& encoded_or_empty) {
+    return update_secondary_login(encoded_or_empty, std::nullopt);
+}
+
+bool ApiServer::update_secondary_login(const std::string& encoded_or_empty,
+                                       std::optional<bool> entware) {
     if (!encoded_or_empty.empty() && !local_password_hash_encoded(encoded_or_empty)) {
         throw std::invalid_argument("invalid internal password encoding");
     }
@@ -3000,10 +3044,15 @@ bool ApiServer::set_internal_login(const std::string& encoded_or_empty) {
         (disk.keenetic_endpoint_mode == "manual" &&
          disk.keenetic_endpoint != active.keenetic_endpoint) ||
         disk.session_ttl != active.session_ttl ||
+        disk.entware_enabled != active.entware_enabled ||
         disk.internal_password_hash != active.internal_password_hash) {
         throw std::runtime_error("auth.json changed or is invalid; check the service");
     }
-    if (encoded_or_empty.empty()) {
+    if (entware) {
+        if (*entware == active.entware_enabled) return true;
+        if (*entware) document["entware_login_enabled"] = true;
+        else document.erase("entware_login_enabled");
+    } else if (encoded_or_empty.empty()) {
         if (!document.erase("internal_password_hash") &&
             active.internal_password_hash.empty()) return true;
     } else {
@@ -3011,11 +3060,13 @@ bool ApiServer::set_internal_login(const std::string& encoded_or_empty) {
     }
     const auto result = impl_->publish_auth(document);
     if (result.misconfigured ||
-        impl_->auth_snapshot().internal_password_hash != encoded_or_empty) {
+        entware_login_enabled() != entware.value_or(active.entware_enabled) ||
+        impl_->auth_snapshot().internal_password_hash != (entware ? active.internal_password_hash : encoded_or_empty)) {
         throw std::runtime_error("cannot activate updated web login");
     }
-    Logger::instance().info("Internal web login {} by local administrator; sessions revoked",
-                            encoded_or_empty.empty() ? "removed" : "configured");
+    Logger::instance().info("{} web login {} by local administrator; sessions revoked",
+                            entware ? "Entware" : "Internal",
+                            entware.value_or(!encoded_or_empty.empty()) ? "configured" : "removed");
     return result.durable;
 }
 

@@ -67,11 +67,12 @@ class UpdateReleasePinTest(unittest.TestCase):
             root = Path(directory)
             (root / "payload").write_bytes(PAYLOAD)
             packages = [f"keen-pbr_3.3.0-test_keenetic_{profile}.ipk" for profile in profiles]
+            base = f"https://github.com/blindtechnique/keen-pbr-sb/releases/download/{returned}"
             release = {
                 "tag_name": returned,
-                "assets": [{"browser_download_url": f"https://example.invalid/{package}"}
+                "assets": [{"browser_download_url": f"{base}/{package}"}
                            for package in packages] + [
-                    {"browser_download_url": "https://example.invalid/SHA256SUMS"},
+                    {"browser_download_url": f"{base}/SHA256SUMS"},
                 ],
             }
             (root / "metadata").write_text(
@@ -151,6 +152,45 @@ fetch_url "$INSTALLER" "$INSTALLER_URL"
             requests = root / "requests"
             return result, requests.read_text().splitlines() if requests.exists() else []
 
+    def test_architecture_selection(self):
+        source = INSTALLER.read_text()
+        parser = "opkg_target() {" + function(source, "opkg_target", "detect_target")
+        detect = "detect_target() {" + source.split("detect_target() {", 1)[1].split("\n}", 1)[0] + "\n}"
+        shell = ["busybox", "sh"] if shutil.which("busybox") else ["sh"]
+        with tempfile.TemporaryDirectory() as tmp:
+            opkg = Path(tmp) / "opkg"
+            opkg.write_text('#!/bin/sh\nprintf "%s\\n" "$ARCHS"\n')
+            opkg.chmod(0o700)
+            program = parser + "\n" + detect.replace("/opt/bin/opkg", str(opkg))
+            program += '\ndie() { echo "$2" >&2; exit 1; }\ndetect_target\necho "$KEEN_ARCH-$KEEN_ABI"'
+            for records, expected in [
+                ("arch all 1\narch mipsel-3.4 160\narch mipsel-3.4_kn 200", "mipsel-3.4"),
+                ("arch aarch64-3.10_kn 125", "aarch64-3.10"),
+                ("arch mips-3.4 100\narch mipsel-3.4 20", "mips-3.4"),
+                ("arch mipsel-3.10 160", "Unsupported Entware target: mipsel-3.10"),
+                ("arch mipsel-3.4 100\narch mips-3.4_kn 50", "conflicting"),
+                ("arch mipsel-3.4 100\narch mips-3.4 100", "conflicting"),
+                ("arch all 1", "conflicting"),
+            ]:
+                with self.subTest(records=records):
+                    result = subprocess.run([*shell, "-c", program], text=True, capture_output=True,
+                                            env={**os.environ, "ARCHS": records}, timeout=5)
+                    if expected.startswith(("mips", "aarch")):
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout.strip(), expected)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(expected, result.stderr)
+
+    def test_incomplete_ambiguous_or_mismatched_metadata(self):
+        for profiles, diagnostic in [((), "no Keenetic IPK links"),
+                (("mips-3.4",), "no IPK for aarch64-3.10"),
+                (("aarch64-3.10", "aarch64-3.10"), "Multiple IPKs")]:
+            result, requests = self.run_download("", "v3.5.0", profiles=profiles)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(diagnostic, result.stderr)
+            self.assertEqual(len(requests), 1)
+
     def test_unpinned_first_install_keeps_latest_selection(self):
         result, requests = self.run_download("", "v3.3.0")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -188,7 +228,7 @@ fetch_url "$INSTALLER" "$INSTALLER_URL"
                             target=tuple(profile.split('-', 1)), profiles=profiles)
                         self.assertEqual(result.returncode, 0, result.stderr)
                         self.assertEqual([url for url in requests if url.endswith('.ipk')],
-                            [f'https://example.invalid/keen-pbr_3.3.0-test_keenetic_{profile}.ipk'])
+                            [f'https://github.com/blindtechnique/keen-pbr-sb/releases/download/alpha-100-1/keen-pbr_3.3.0-test_keenetic_{profile}.ipk'])
                         self.assertFalse(any(url.endswith('/latest') for url in requests))
 
     def test_alpha_missing_profile_never_downloads_another_architecture_or_stable(self):

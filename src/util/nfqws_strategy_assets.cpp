@@ -257,6 +257,34 @@ NfqwsStrategyAssetSync sync_nfqws_strategy_assets(
     return sync_names(read_manifest(manifest), source, dest);
 }
 
+std::vector<std::string> available_nfqws_blobs(
+    const fs::path& packaged, const fs::path& live) {
+    std::error_code ec;
+    const auto live_status = fs::symlink_status(live, ec);
+    if ((ec && ec != std::errc::no_such_file_or_directory) ||
+        (fs::exists(live_status) && !fs::is_directory(live_status))) return {};
+
+    std::set<std::string> names;
+    for (const auto& directory : {live, packaged}) {
+        if (!fs::is_directory(fs::symlink_status(directory, ec))) continue;
+        for (fs::directory_iterator it(directory, ec), end; !ec && it != end; it.increment(ec)) {
+            const auto name = it->path().filename().string();
+            if (!valid_asset_name(name) || name.front() == '.') continue;
+            std::error_code error;
+            if (directory != live) {
+                const auto override_status = fs::symlink_status(live / name, error);
+                if (fs::exists(override_status) ||
+                    (error && error != std::errc::no_such_file_or_directory)) continue;
+            }
+            if (!fs::is_regular_file(it->symlink_status(error))) continue;
+            const auto size = it->file_size(error);
+            if (!error && size > 0 && size <= kMaxAssetBytes) names.insert(name);
+            if (names.size() >= 512) break;
+        }
+    }
+    return {names.begin(), names.end()};
+}
+
 static std::vector<std::string> referenced_blobs(const std::string& text,
                                                 const fs::path& source,
                                                 const fs::path& dest) {

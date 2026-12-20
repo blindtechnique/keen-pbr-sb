@@ -42,6 +42,9 @@ COMMON_PACKAGES=(
 
 DEV_PACKAGES=(
     libcurl4-openssl-dev
+    libssl-dev
+    libsodium-dev
+    libcrypt-dev
     libfmt-dev
     libnl-3-dev
     libnl-route-3-dev

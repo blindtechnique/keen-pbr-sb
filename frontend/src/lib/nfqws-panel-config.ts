@@ -4,6 +4,8 @@ import { provisionTunnelProbe } from "@/lib/tunnel-probe-provisioning"
 export function draftOf(config: ConfigObject) {
   return {
     ttlBypassEnabled: config.daemon?.ttl_bypass_enabled ?? true,
+    requireRegistryConfirmation:
+      config.tunnel_probe?.require_registry_confirmation ?? true,
     tunnelProbeEnabled: config.tunnel_probe?.enabled ?? false,
     tunnelProbeOutbound: config.tunnel_probe?.outbound ?? "",
     tunnelProbeList: config.tunnel_probe?.list ?? "",
@@ -23,8 +25,12 @@ export function updateNfqwsPanelConfig(
       daemon: { ...config.daemon, ttl_bypass_enabled: draft.ttlBypassEnabled },
     }
   const before = draftOf(config)
-  // Changing IP observation alone must not provision or repair a rule, even
-  // when its operator has deliberately left the current setup incomplete.
+  const selection =
+    before.requireRegistryConfirmation === draft.requireRegistryConfirmation
+      ? {}
+      : { require_registry_confirmation: draft.requireRegistryConfirmation }
+  // Selection and IP-only changes must not provision or repair a rule
+  // or materialize unrelated IP defaults in an existing configuration.
   if (
     before.tunnelProbeEnabled === draft.tunnelProbeEnabled &&
     before.tunnelProbeOutbound === draft.tunnelProbeOutbound &&
@@ -34,8 +40,14 @@ export function updateNfqwsPanelConfig(
       ...config,
       tunnel_probe: {
         ...config.tunnel_probe,
-        ip_enabled: draft.ipEnabled,
-        ip_observe_only: draft.observeOnly,
+        ...selection,
+        ...(before.ipEnabled === draft.ipEnabled &&
+        before.observeOnly === draft.observeOnly
+          ? {}
+          : {
+              ip_enabled: draft.ipEnabled,
+              ip_observe_only: draft.observeOnly,
+            }),
       },
     }
   const provisioned = provisionTunnelProbe(config, {
@@ -48,6 +60,7 @@ export function updateNfqwsPanelConfig(
     ...provisioned.config,
     tunnel_probe: {
       ...config.tunnel_probe,
+      ...selection,
       ip_enabled: draft.ipEnabled,
       ip_observe_only: draft.observeOnly,
       enabled: draft.tunnelProbeEnabled,

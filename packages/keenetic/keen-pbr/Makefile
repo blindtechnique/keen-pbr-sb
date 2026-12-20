@@ -90,7 +90,7 @@ define Package/keen-pbr
   CATEGORY:=Network
   TITLE:=Keen Policy-Based Routing (full)
   VERSION:=$(PKG_VERSION)-$(PKG_RELEASE)
-  DEPENDS:=+conntrack +dnsmasq +flock +ipset +iptables +libatomic +libcurl +libnl-core +libnl-route +libstdcpp +zlib +libzstd +openssl-util
+  DEPENDS:=+conntrack +dnsmasq +flock +ipset +iptables +libatomic +libcurl +libopenssl +libsodium +libnl-core +libnl-route +libstdcpp +zlib +libzstd +openssl-util
   VARIANT:=full
 endef
 

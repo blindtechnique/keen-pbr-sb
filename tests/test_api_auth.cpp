@@ -1,7 +1,12 @@
 #ifdef WITH_API
 
+#ifdef KEEN_PBR_HAS_CRYPT_R
+#include <crypt.h>
+#endif
 #include <doctest/doctest.h>
 #include <httplib.h>
+#include <openssl/hmac.h>
+#include "../src/util/base64.hpp"
 #include <nlohmann/json.hpp>
 
 #include "../src/api/auth_runtime.hpp"
@@ -1885,21 +1890,15 @@ TEST_CASE("Keenetic login keeps firmware errors distinct without exposing its re
     std::string expected_code = "keenetic_auth_rejected";
     std::string retry_after;
     std::vector<std::string> schemes;
-    bool no_supported_method = false;
     SUBCASE("firmware did not confirm login") {}
-    SUBCASE("NDW4 alone does not cause an unsolicited legacy submission") {
+    SUBCASE("NDW4 rejects an unknown user") {
         schemes = {"x-ndw4-interactive"};
-        no_supported_method = true;
-        expected_status = 503;
-        expected_code = "keenetic_auth_ndw4_unavailable";
     }
-    SUBCASE("5.2 advertises two methods and rejects the service's NDW2 login") {
+    SUBCASE("dual offer rejects a sign-in without a legacy retry") {
         schemes = {"x-ndw2-interactive", "x-ndw4-interactive endpoint=\"/private-fixture\""};
-        expected_code = "keenetic_auth_ndw2_rejected";
     }
     SUBCASE("combined challenges are case insensitive") {
         schemes = {"x-ndw2-interactive, X-NDW4-Interactive"};
-        expected_code = "keenetic_auth_ndw2_rejected";
     }
     SUBCASE("a quoted parameter and a longer token are not an NDW4 offer") {
         schemes = {"Other realm=\"private-fixture, x-ndw4-interactive foo\", x-ndw4-interactive-other"};
@@ -1980,16 +1979,98 @@ TEST_CASE("Keenetic login keeps firmware errors distinct without exposing its re
     CHECK(response->body.find("private-fixture") == std::string::npos);
     CHECK_FALSE(response->has_header("Set-Cookie"));
     CHECK(response->get_header_value("Retry-After") == (retry_after == "75" ? "75" : ""));
-    CHECK(submissions.load() == (challenge_status == 401 && !no_supported_method ? 1U : 0U));
+    CHECK(submissions.load() == (challenge_status == 401 ? 1U : 0U));
+}
+
+TEST_CASE("NDW4 requires both proofs, honors resource bounds and never retries NDW2") {
+    bool dual = false, reject = false, too_costly = false, wrong = false;
+    bool premature = false, malformed = false;
+    SUBCASE("NDW4 only") {}
+    SUBCASE("prefer NDW4 when both are offered") { dual = true; }
+    SUBCASE("wrong password never reaches the final POST") { dual = wrong = true; }
+    SUBCASE("final 401") { reject = true; }
+    SUBCASE("untrusted memory cost") { too_costly = true; }
+    SUBCASE("200 before proof") { premature = true; }
+    SUBCASE("malformed exchange") { malformed = true; }
+    using Json = nlohmann::json;
+    httplib::Server router;
+    router.Get("/auth", [&](const auto&, auto& response) {
+        response.status = 401;
+        response.set_header("Set-Cookie", "sid=fixture; Path=/");
+        response.set_header("WWW-Authenticate", "x-ndw4-interactive");
+        if (dual) {
+            response.set_header("WWW-Authenticate", "x-ndw2-interactive");
+            response.set_header("X-NDM-Realm", "old");
+            response.set_header("X-NDM-Challenge", "old");
+        }
+    });
+    // Independent Node crypto.argon2Sync + SHA3 fixture: one lane, 8 KiB, two passes.
+    const auto client_key = base64_decode("CinyGghrU1HL07s/25XByw/1dPzJw6hBKTunLF11yvvZtyZvUX0f8hOkXOBsVnSgscMvMwLlvpIeycfUPaG+mA==");
+    const auto stored = base64_decode("JvB1TUWqYfAlO8vn6rnbJ3qqm2i/b8JwuFKWSem4ZsI5o7V+ft+7UTSq0K/6QaSAhhBo/Ub/iO8tDHzbtcuFQQ==");
+    const auto server_key = base64_decode("4orPlWgQNjTBQjt+pgiB27ejhMjjNnfl0dslm2/hqnqmnYHtxul/BuJC2JA1J1krO7lJunqdw/72TJEFbV1sqA==");
+    const auto sign = [](const std::string& key, const std::string& msg) {
+        std::string digest(64, '\0');
+        unsigned size = 0;
+        HMAC(EVP_sha3_512(), key.data(), static_cast<int>(key.size()),
+             reinterpret_cast<const unsigned char*>(msg.data()), msg.size(),
+             reinterpret_cast<unsigned char*>(digest.data()), &size);
+        return digest;
+    };
+    std::atomic<int> posts{0};
+    std::string transcript;
+    router.Post("/auth", [&](const auto& req, auto& rsp) {
+        ++posts;
+        const auto body = Json::parse(req.body);
+        rsp.status = 400;
+        if (req.get_header_value("Cookie") != "sid=fixture" ||
+            body.at("login") != "fixture" || body.contains("password")) return;
+        const auto send = [&](const Json& data) {
+            rsp.status = 401;
+            rsp.set_header("X-NDM-Data", base64_encode(data.dump()));
+        };
+        if (posts == 1) {
+            const auto nonce = body.at("nonce").template get<std::string>();
+            if (base64_decode(nonce).size() != 16) return;
+            if (premature) { rsp.status = 200; return; }
+            const auto salt = base64_encode("0123456789abcdef");
+            transcript = "login1=fixture,nonce1=" + nonce +
+                         ";iter2=2,memcost2=8,nonce2=peer@nonce,salt2=" + salt +
+                         ";login3=fixture,nonce3=peer@nonce";
+            send({{"nonce","peer@nonce"},{"salt",salt},{"iter",2},
+                  {"memcost",too_costly ? 2147483648U : 8U}});
+            return;
+        }
+        if (body.at("nonce") != "peer@nonce") return;
+        const auto signature = base64_encode(sign(server_key, transcript));
+        const auto expected = [&](const std::string& msg) {
+            auto masked = sign(stored, msg);
+            for (std::size_t i = 0; i < masked.size(); ++i) masked[i] ^= client_key[i];
+            return base64_encode(masked);
+        };
+        if (posts == 2 && (wrong || body.at("proof") == expected(transcript))) {
+            if (malformed) { rsp.status = 401; return; }
+            send({{"signature", signature}});
+        } else if (posts == 3 && body.at("signature-proof") ==
+                                 expected(transcript + ";signature4=" + signature)) {
+            rsp.status = reject ? 401 : 200;
+        }
+    });
+    BoundHttpServer running(router);
+    const auto endpoint = "127.0.0.1:" + std::to_string(running.port());
+    CHECK(probe_keenetic_auth_challenge(endpoint));
+    const auto result = verify_keenetic_credentials(
+        endpoint, "fixture", wrong ? "incorrect" : "fixture-secret");
+    CHECK(result.ndw4_offered);
+    CHECK(result.endpoint_verified);
+    CHECK(result.protocol_error == (too_costly || premature || malformed));
+    CHECK(result.authenticated == !(wrong || reject || too_costly || premature || malformed));
+    CHECK(posts.load() == ((too_costly || premature) ? 1 : (wrong || malformed) ? 2 : 3));
 }
 
 TEST_CASE("legacy sign-in remains available when the router accepts NDW2") {
     std::vector<std::string> schemes;
     SUBCASE("older firmware sends no scheme list") {}
     SUBCASE("explicit NDW2") { schemes = {"x-ndw2-interactive"}; }
-    SUBCASE("dual firmware still accepts NDW2") {
-        schemes = {"x-ndw4-interactive", "x-ndw2-interactive"};
-    }
     std::atomic<unsigned> submissions{0};
     httplib::Server router;
     router.Get("/auth", [&](const auto&, auto& response) {
@@ -2750,6 +2831,61 @@ TEST_CASE("unavailable router does not disable an explicitly configured internal
     REQUIRE(login != nullptr);
     CHECK(login->status == 200);
 }
+
+#ifdef KEEN_PBR_HAS_CRYPT_R
+TEST_CASE("Entware fallback is local, opt-in and separate from the internal password") {
+    AuthTempDir directory;
+    const auto path = directory.path / "auth.json";
+    const auto shadow = directory.path / "shadow";
+    NdmsWebDiscoveryFixture ndms(8080);
+    ndms.interfaces_available = false;
+    write_text(path, R"({"enabled":true,"provider":"keenetic"})");
+    EnvironmentVariableGuard file("KEEN_PBR_AUTH_FILE", path.string());
+    EnvironmentVariableGuard fixture("KEEN_PBR_TEST_ENTWARE_SHADOW", shadow.string());
+    TrustedLocalConnectionEvaluatorGuard transport([](auto, auto, bool) { return true; });
+    const auto config = auth_api_config();
+    ApiServer server(config);
+    server.start();
+    httplib::Client client("127.0.0.1", configured_port(config));
+    const auto hash = encode_local_password_hash("fixture-panel", std::string(32, 'f'), 1000U);
+    REQUIRE(server.set_internal_login(hash));
+    CHECK_THROWS(server.set_entware_login(true));
+    crypt_data state{};
+    const auto* encoded = ::crypt_r("fixture-router-OS", "$6$fixture$", &state);
+    REQUIRE(encoded != nullptr);
+    write_text(shadow, std::string("root:") + encoded + ":0:0:99999:7:::\n");
+    REQUIRE(::chmod(shadow.c_str(), 0600) == 0);
+    CHECK_FALSE(get_auth_status(client).contains("entware_login_available"));
+    const auto* body = R"({"entware_password":"fixture-router-OS"})";
+    const auto* type = "application/json";
+    const auto disabled = client.Post("/api/auth/login", body, type);
+    REQUIRE(disabled != nullptr);
+    CHECK(disabled->status == 401);
+    REQUIRE(server.set_entware_login(true));
+    CHECK(get_auth_status(client).at("entware_login_available") == true);
+    const auto login = client.Post("/api/auth/login", body, type);
+    REQUIRE(login != nullptr);
+    REQUIRE(login->status == 200);
+    const httplib::Headers headers{{"Cookie", session_cookie(*login)}};
+    const auto status = client.Get("/api/auth/status", headers);
+    REQUIRE(status != nullptr);
+    CHECK(nlohmann::json::parse(status->body).at("entware_session") == true);
+    const auto mismatch = client.Post("/api/auth/step-up", headers,
+        R"({"internal_password":"fixture-panel"})", type);
+    REQUIRE(mismatch != nullptr);
+    CHECK(mismatch->status == 401);
+    const auto grant = client.Post("/api/auth/step-up", headers, body, type);
+    REQUIRE(grant != nullptr);
+    CHECK(grant->status == 200);
+    write_text(shadow, "root:!:0:0:99999:7:::\n");
+    CHECK_FALSE(get_auth_status(client).contains("entware_login_available"));
+    REQUIRE(server.set_entware_login(false));
+    CHECK(nlohmann::json::parse(std::ifstream(path)).at("internal_password_hash") == hash);
+    const auto after = client.Get("/api/auth/status", headers);
+    REQUIRE(after != nullptr);
+    CHECK(nlohmann::json::parse(after->body).at("authenticated") == false);
+}
+#endif
 
 TEST_CASE("internal provisioning does not replace a standalone local account") {
     AuthTempDir directory;

@@ -25,6 +25,48 @@ describe("optional internal panel login", () => {
     internal_login_available: true,
   }
 
+  test("Entware is separately opted in and bound to the session and trusted transport", () => {
+    const status = parseAuthStatus(
+      {
+        ...wire,
+        entware_login_available: true,
+        error: "auth_endpoint_unavailable",
+      },
+      1000
+    )
+    expect(
+      authCredentialsMayBeCollected(
+        parseAuthStatus(wire, 1000),
+        1100,
+        true,
+        false,
+        true
+      )
+    ).toBe(false)
+    expect(
+      authCredentialsMayBeCollected(status, 1100, false, false, true)
+    ).toBe(true)
+    expect(
+      authCredentialsMayBeCollected(status, 7000, false, false, true)
+    ).toBe(false)
+    expect(authCredentialsMayBeCollected(status, 1100, true, true, true)).toBe(
+      false
+    )
+    expect(webCredentials(false, "ignored", "sample", true)).toEqual({
+      entware_password: "sample",
+    })
+    const session = {
+      ...wire,
+      authenticated: true,
+      entware_login_available: true,
+    }
+    const os = parseAuthStatus({ ...session, entware_session: true }, 1000)
+    expect(os?.entwareSession).toBe(true)
+    expect(stepUpAuthorityKey(os, 1100)).not.toEqual(
+      stepUpAuthorityKey(parseAuthStatus(session, 1000), 1100)
+    )
+  })
+
   test("only an explicit server capability enables the additional form", () => {
     for (const change of [
       { internal_login_available: undefined },

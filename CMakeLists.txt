@@ -660,6 +660,8 @@ if(WITH_API)
     src/api/trusted_local_connection.cpp
     src/api/auth_runtime.cpp
     src/api/keenetic_auth.cpp
+    src/api/ndw4.cpp
+    src/api/entware_auth.cpp
     src/api/connection_query.cpp
     src/api/handlers.cpp
     src/api/health_response.cpp
@@ -765,7 +767,22 @@ target_link_libraries(keen-pbr PRIVATE ${LIBRESOLV})
 
 if(WITH_API)
   target_compile_definitions(keen-pbr PRIVATE WITH_API)
-  target_link_libraries(keen-pbr PRIVATE httplib::httplib)
+  find_library(KEEN_PBR_CRYPTO crypto REQUIRED)
+  find_library(KEEN_PBR_SODIUM sodium REQUIRED)
+  include(CheckCXXSymbolExists)
+  find_library(KEEN_PBR_CRYPT crypt)
+  if(KEEN_PBR_CRYPT)
+    set(CMAKE_REQUIRED_LIBRARIES ${KEEN_PBR_CRYPT})
+  else()
+    set(KEEN_PBR_CRYPT "")
+  endif()
+  check_cxx_symbol_exists(crypt_r "crypt.h" KEEN_PBR_HAS_CRYPT_R)
+  unset(CMAKE_REQUIRED_LIBRARIES)
+  if(KEEN_PBR_HAS_CRYPT_R)
+    set_property(SOURCE src/api/entware_auth.cpp APPEND PROPERTY COMPILE_DEFINITIONS KEEN_PBR_HAS_CRYPT_R)
+    target_link_libraries(keen-pbr PRIVATE ${KEEN_PBR_CRYPT})
+  endif()
+  target_link_libraries(keen-pbr PRIVATE httplib::httplib ${KEEN_PBR_CRYPTO} ${KEEN_PBR_SODIUM})
   if(HTTPLIB_ANL_LIB)
     target_link_libraries(keen-pbr PRIVATE ${HTTPLIB_ANL_LIB})
   endif()

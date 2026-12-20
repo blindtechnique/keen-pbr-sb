@@ -42,6 +42,7 @@ type PendingPrompt = {
 export function StepUpDialog() {
   const { t } = useTranslation()
   const authStatus = useTrustedAuthStatus()
+  const entware = authStatus?.entwareSession === true
   const internal = authStatus?.internalSession === true
   const authorityKey = stepUpAuthorityKey(authStatus)
   const revokeTrustedLocalConnection = useRevokeTrustedLocalConnection()
@@ -129,23 +130,26 @@ export function StepUpDialog() {
           fetch,
           Date.now,
           undefined,
-          internal
+          internal,
+          entware
         )
         if (
           !fresh?.authenticated ||
           fresh.provider !== "keenetic" ||
-          (fresh.internalSession === true) !== internal
+          (fresh.internalSession === true) !== internal ||
+          (fresh.entwareSession === true) !== entware
         ) {
           revokeTrustedLocalConnection()
           settle(null)
           return
         }
       }
-      settle(webCredentials(internal, username, password))
+      settle(webCredentials(internal, username, password, entware))
     },
     [
       authStatus?.provider,
       internal,
+      entware,
       password,
       revokeTrustedLocalConnection,
       settle,
@@ -175,7 +179,7 @@ export function StepUpDialog() {
           </DialogHeader>
 
           <div className="grid gap-4 py-4">
-            {!internal && (
+            {!internal && !entware && (
               <div className="grid gap-2">
                 <Label htmlFor="step-up-username">{t("auth.username")}</Label>
                 <Input
@@ -189,13 +193,21 @@ export function StepUpDialog() {
             )}
             <div className="grid gap-2">
               <Label htmlFor="step-up-password">
-                {t(internal ? "auth.internalPassword" : "auth.password")}
+                {t(
+                  entware
+                    ? "auth.entwarePassword"
+                    : internal
+                      ? "auth.internalPassword"
+                      : "auth.password"
+                )}
               </Label>
               <Input
                 autoComplete={
-                  internal
-                    ? "section-kpbr current-password"
-                    : "current-password"
+                  entware
+                    ? "section-entware current-password"
+                    : internal
+                      ? "section-kpbr current-password"
+                      : "current-password"
                 }
                 autoFocus
                 id="step-up-password"

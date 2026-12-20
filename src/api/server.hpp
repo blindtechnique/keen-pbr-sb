@@ -106,6 +106,8 @@ public:
     // Only the root-authorized Unix control channel can provision this
     // secondary verifier. No HTTP settings field accepts it.
     bool internal_login_enabled() const;
+    bool entware_login_enabled() const;
+    bool set_entware_login(bool enabled);
     bool set_internal_login(const std::string& encoded_or_empty);
 
     // Non-copyable, non-movable
@@ -222,6 +224,7 @@ public:
 #endif
 
 private:
+    bool update_secondary_login(const std::string& encoded_or_empty, std::optional<bool> entware);
     void start_listener(bool already_bound);
     struct Impl;
     std::unique_ptr<Impl> impl_;

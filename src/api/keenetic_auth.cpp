@@ -1,4 +1,5 @@
 #include "keenetic_auth.hpp"
+#include "ndw4.hpp"
 
 #include "../crypto/md5.hpp"
 #include "../crypto/sha256.hpp"
@@ -50,13 +51,7 @@ bool offers_scheme(const httplib::Response& response, std::string_view scheme) {
     return false;
 }
 
-enum class Methods { legacy, both, ndw4_only };
-
-Methods advertised_methods(const httplib::Response& response) {
-    if (!offers_scheme(response, "x-ndw4-interactive")) return Methods::legacy;
-    return offers_scheme(response, "x-ndw2-interactive") ? Methods::both
-                                                         : Methods::ndw4_only;
-}
+} // namespace
 
 int retry_after_seconds(const httplib::Response& response) {
     if (response.status != 429) return 0;
@@ -69,6 +64,7 @@ int retry_after_seconds(const httplib::Response& response) {
                ? seconds : 0;
 }
 
+namespace {
 bool address_belongs_to_local_interface(int family, const void* address) {
     ifaddrs* interfaces = nullptr;
     if (getifaddrs(&interfaces) != 0) return false;
@@ -247,8 +243,8 @@ bool probe_keenetic_auth_challenge(const std::string& endpoint) {
     client.set_keep_alive(false);
     const auto response = client.Get("/auth");
     if (!response || response->status != 401) return false;
-    return advertised_methods(*response) != Methods::ndw4_only &&
-           !response->get_header_value("X-NDM-Realm").empty() &&
+    if (offers_scheme(*response, "x-ndw4-interactive")) return true;
+    return !response->get_header_value("X-NDM-Realm").empty() &&
            !response->get_header_value("X-NDM-Challenge").empty();
 }
 
@@ -283,17 +279,10 @@ KeeneticAuthResult verify_keenetic_credentials(const std::string& endpoint,
     }
     result.router_status = challenge_response->status;
     result.retry_after_seconds = retry_after_seconds(*challenge_response);
-    const auto methods = challenge_response->status == 401
-                             ? advertised_methods(*challenge_response)
-                             : Methods::legacy;
-    result.ndw4_offered = methods != Methods::legacy;
-    // Do not submit legacy credentials when the router only advertises NDW4.
-    // Older firmware with no explicit scheme still uses the NDW2 challenge.
-    if (methods == Methods::ndw4_only) {
-        result.method_unavailable = true;
-        result.error = "router requires an unsupported sign-in method";
-        return result;
-    }
+    result.ndw4_offered = challenge_response->status == 401 &&
+                          offers_scheme(*challenge_response, "x-ndw4-interactive");
+    if (result.ndw4_offered)
+        return verify_ndw4(client, *challenge_response, username, password);
 
     // A 200 response means the router did not issue a challenge. There is no
     // credential proof in that response, so accepting it would turn a router

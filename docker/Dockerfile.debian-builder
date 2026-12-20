@@ -15,7 +15,7 @@ RUN apt-get update && \
       g++ \
       git \
       gnupg \
-      libcurl4-openssl-dev \
+      libcurl4-openssl-dev libssl-dev libsodium-dev libcrypt-dev \
       libfmt-dev \
       libnl-3-dev \
       libnl-route-3-dev \

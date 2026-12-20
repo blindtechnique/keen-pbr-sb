@@ -147,6 +147,222 @@ async function fixture(
   return { page, writes, errors }
 }
 
+test("login methods clear secrets and post only the chosen local credential", async (t) => {
+  const { page, errors } = await fixture(t, { mobile: true, loggedIn: false })
+  await page.route("**/api/auth/status*", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        authenticated: false,
+        provider: "keenetic",
+        trusted_local_connection: true,
+        trusted_local_connection_generation: "12",
+        trusted_local_connection_valid_for_seconds: 5,
+        entware_login_available: true,
+        internal_login_available: true,
+      },
+    })
+  )
+  const posts = []
+  await page.route("**/api/auth/login", (route) => {
+    posts.push(route.request().postDataJSON())
+    return route.fulfill({ status: 401, json: { error: "rejected" } })
+  })
+  await page.setViewportSize({ width: 320, height: 780 })
+  await page.goto(origin)
+  const login = page.getByRole("form")
+  const password = login.locator('input[type="password"]')
+  await password.fill("unused")
+  for (const [name, key] of [
+    ["Пароль root Entware", "entware_password"],
+    ["Пароль keen-pbr", "internal_password"],
+  ]) {
+    const method = login.getByRole("button", { name, exact: true })
+    await method.click()
+    assert.equal(await password.inputValue(), "")
+    await password.fill("fixture-only")
+    const sent = page.waitForResponse((resp) =>
+      resp.url().endsWith("/api/auth/login")
+    )
+    await login.getByRole("button", { name: "Войти", exact: true }).click()
+    await sent
+    assert.deepEqual(posts.at(-1), { [key]: "fixture-only" })
+  }
+  assert.equal(posts.length, 2)
+  assert.deepEqual(errors, [])
+})
+
+test("dashboard: comparison and DNS help expand without an inner border", async (t) => {
+  const { page, errors } = await fixture(t)
+  await page.goto(origin)
+  for (const name of [
+    "Сравнить несколько адресов и путей",
+    "Если правила по доменам работают не везде",
+  ]) {
+    const summary = page.locator("summary").filter({ hasText: name }).first()
+    await summary.waitFor()
+    for (const width of [1280, 360]) {
+      await page.setViewportSize({ width, height: 800 })
+      const border = await summary.evaluate((s) => {
+        const d = getComputedStyle(s.closest("details"))
+        return [d.borderLeftWidth, d.borderRightWidth, d.borderBottomWidth]
+      })
+      assert.deepEqual(border, ["0px", "0px", "0px"])
+      await summary.click()
+    }
+  }
+  assert.deepEqual(errors, [])
+})
+
+async function nfqwsSettingsFixture(t, mobile = false) {
+  const { page, errors, writes } = await fixture(t, { mobile })
+  const source = require("node:fs")
+    .readFileSync(
+      path.resolve(
+        __dirname,
+        "../../../packages/keenetic/keen-pbr/files/opt/usr/share/keen-pbr/nfqws-strategies/1.5.2 ver8 max aggressive/nfqws2.conf"
+      ),
+      "utf8"
+    )
+    .replaceAll("\r\n", "\n")
+  const actions = []
+  await page.route("**/api/nfqws", (route) => {
+    const req = route.request()
+    const json = (data) => route.fulfill({ json: data })
+    if (req.method() === "GET")
+      return json({
+        installed: true,
+        running: true,
+        process_running: true,
+        queue_active: true,
+        version: "1.5.2",
+        active_strategy: "",
+        blob_files: ["tls_clienthello.bin", "tls_google.bin"],
+        strategies: [],
+        rotator_state: { events: [] },
+        files: [
+          { category: "config", name: "nfqws2.conf", size: source.length },
+        ],
+      })
+    const data = req.postDataJSON()
+    if (data.action === "read_file") return json({ content: source })
+    if (data.action === "check_update") return json({})
+    actions.push(data)
+    return json({ success: true, output: "" })
+  })
+  await page.goto(origin + "/nfqws")
+  const tabs = page.locator(".nfqws-tabs")
+  return { page, tabs, source, actions, errors, writes }
+}
+
+test("nfqws settings: WAN check is read-only, undo and save just one blob on mobile", async (t) => {
+  const { page, tabs, source, actions, errors, writes } =
+    await nfqwsSettingsFixture(t, true)
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.route("**/api/runtime/interfaces", (route) =>
+    route.fulfill({
+      json: {
+        interfaces: [
+          { name: "eth2", status: "up", ipv6_addresses: ["fe80::1/64"] },
+          { name: "eth3", status: "up", ipv6_addresses: ["2a01:1234::2/64"] },
+        ],
+      },
+    })
+  )
+  await tabs.getByText("Настройки", { exact: true }).first().click()
+  await page
+    .locator("summary")
+    .filter({ hasText: "Расширенные параметры" })
+    .first()
+    .click()
+  await page.getByRole("button", { name: "Проверить IPv6 на WAN" }).click()
+  await page
+    .getByText("eth3: есть глобальный IPv6-адрес", { exact: true })
+    .waitFor()
+  await page.locator("summary").filter({ hasText: "Активные blob" }).click()
+  const file = page.locator("#blob-tls_clienthello")
+  assert.equal(await file.innerText(), "tls_clienthello.bin")
+  for (const name of [
+    "tls_google.bin",
+    "tls_clienthello.bin",
+    "tls_google.bin",
+  ]) {
+    await file.click()
+    await page.getByRole("option", { name, exact: true }).click()
+    assert.equal(await file.innerText(), name)
+    if (name === "tls_clienthello.bin")
+      assert.equal(
+        await page
+          .getByRole("button", { name: "Сохранить и применить", exact: true })
+          .count(),
+        0
+      )
+  }
+  assert.equal(actions.length, 0)
+  const bounds = await file.boundingBox()
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 360)
+  const restarted = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/nfqws") &&
+      r.request().method() === "POST" &&
+      r.request().postDataJSON().command === "restart"
+  )
+  await page
+    .getByRole("button", { name: "Сохранить и применить", exact: true })
+    .click()
+  await restarted
+  assert.deepEqual(
+    actions.map((a) => a.action),
+    ["save_file", "service"]
+  )
+  assert.equal(actions[0].expected, source)
+  assert.equal(
+    actions[0].content,
+    source.replace("/blobs/tls_clienthello.bin", "/blobs/tls_google.bin")
+  )
+  assert.deepEqual(writes, [])
+  assert.deepEqual(errors, [])
+})
+
+test("nfqws settings: registry is the default and the DNS switch only edits the DNS pair", async (t) => {
+  const { page, tabs, source, actions, errors, writes } =
+    await nfqwsSettingsFixture(t)
+  await tabs.getByText("Найдено пробой", { exact: true }).first().click()
+  const mode = page.locator("#tunnel-probe-mode")
+  await mode.waitFor()
+  assert.match(await mode.innerText(), /Antifilter/)
+  await mode.click()
+  await page.getByRole("option", { name: "Без сверки с реестром" }).click()
+  assert.match(await mode.innerText(), /Без сверки/)
+  await tabs.getByText("Настройки", { exact: true }).first().click()
+  const check = page.getByRole("checkbox", { name: /Патч DoT/ })
+  await check.waitFor()
+  assert.equal(await check.isChecked(), true)
+  await check.click()
+  assert.equal(actions.length, 0)
+  const restart = page.waitForResponse((resp) => {
+    const r = resp.request()
+    return (
+      r.method() === "POST" &&
+      r.url().endsWith("/api/nfqws") &&
+      r.postDataJSON().command === "restart"
+    )
+  })
+  await page
+    .getByRole("button", { name: "Сохранить и применить", exact: true })
+    .click()
+  await restart
+  assert.deepEqual(
+    actions.map((a) => a.action),
+    ["save_file", "service"]
+  )
+  assert.equal(actions[0].expected, source)
+  assert.equal(actions[0].content.match(/ --skip/g)?.length, 2)
+  assert.equal(actions[0].content.replaceAll(" --skip", ""), source)
+  assert.deepEqual(writes, [])
+  assert.deepEqual(errors, [])
+})
+
 test("the authenticated app mounts with seven legacy DNS rules from GET /api/config", async (t) => {
   const { page, writes, errors } = await fixture(t, {
     legacy: true,
@@ -252,6 +468,51 @@ test("Interfaces reconciles a saved VPN after reload without an import or false 
   await cleared()
   await retry.waitFor({ state: "hidden" })
   assert.equal(await warning.count(), 0)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(writes, [])
+})
+
+test("device VPN: routing action fills the spare phone row and stays inline on desktop", async (t) => {
+  const { page, errors, writes } = await fixture(t, { mobile: true })
+  await page.addInitScript(() => localStorage.setItem("theme", "dark"))
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.goto(origin + "/device-vpn")
+  const bar = page.locator("[data-page-action-bar]")
+  const rules = bar.getByRole("button", { name: "Все правила маршрутизации" })
+  await rules.waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  for (const width of [320, 360, 390, 412, 639, 640, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    const [add, all] = await bar.getByRole("button").evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { left, right, top, bottom } = button.getBoundingClientRect()
+        return {
+          left,
+          right,
+          top,
+          bottom,
+          overflow: button.scrollWidth - button.clientWidth,
+        }
+      })
+    )
+    const label = width + "px: " + JSON.stringify({ add, all })
+    assert.ok(
+      all.left >= 0 && all.right <= width + 1 && all.overflow <= 1,
+      label
+    )
+    if (width < 640) {
+      assert.ok(all.top >= add.bottom, label)
+      assert.ok(Math.abs(all.left - add.left) <= 1, label)
+      assert.ok(Math.abs(all.right - add.right) <= 1, label)
+    } else {
+      assert.ok(add.right < all.left && Math.abs(add.top - all.top) <= 1, label)
+    }
+  }
+  await page.setViewportSize({ width: 360, height: 800 })
+  if (process.env.DEVICE_VPN_SCREENSHOT)
+    await page.screenshot({ path: process.env.DEVICE_VPN_SCREENSHOT })
+  await rules.tap()
+  await page.waitForURL(origin + "/routing-rules")
   assert.deepEqual(errors, [])
   assert.deepEqual(writes, [])
 })

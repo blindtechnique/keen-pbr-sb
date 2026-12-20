@@ -14,6 +14,7 @@ export function stepUpAuthorityKey(
     status!.authenticated,
     status!.provider,
     status!.internalSession === true,
+    status!.entwareSession === true,
     status!.trustedLocalConnectionGeneration,
   ])
 }
@@ -30,12 +31,15 @@ export class StepUpNotAdmittedError extends Error {
 export type StepUpCredentials =
   | { username: string; password: string }
   | { internal_password: string }
+  | { entware_password: string }
 
 export function webCredentials(
   internal: boolean,
   username: string,
-  password: string
+  password: string,
+  entware = false
 ): StepUpCredentials {
+  if (entware) return { entware_password: password }
   return internal ? { internal_password: password } : { username, password }
 }
 

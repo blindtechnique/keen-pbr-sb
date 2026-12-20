@@ -42,6 +42,30 @@ std::string read_file(const fs::path& path) {
 
 } // namespace
 
+TEST_CASE("nfqws blob choices are safe, unique and read-only") {
+    TemporaryDirectory temporary;
+    const auto packaged = temporary.path / "pkg";
+    const auto live = temporary.path / "blobs";
+    write_file(packaged / "tls.bin", "tls");
+    write_file(packaged / "old.bin", "fallback");
+    CHECK(keen_pbr3::available_nfqws_blobs(packaged, live).size() == 2);
+    CHECK_FALSE(fs::exists(live));
+    write_file(live / "tls.bin", "user");
+    write_file(live / "custom.bin", "quic");
+    write_file(live / "bad name.bin", "bad");
+    write_file(live / "empty.bin", "");
+    write_file(live / "large.bin", "big");
+    fs::resize_file(live / "large.bin", 2 * 1024 * 1024 + 1);
+    write_file(live / "extra.lua", "lua");
+    fs::create_directories(live / "folder.bin");
+    fs::create_symlink(live / "tls.bin", live / "old.bin");
+    fs::create_directory_symlink(live, temporary.path / "link");
+    const std::vector<std::string> expected{"custom.bin", "tls.bin"};
+    CHECK(keen_pbr3::available_nfqws_blobs(packaged, live) == expected);
+    CHECK(keen_pbr3::available_nfqws_blobs(packaged, temporary.path / "link").empty());
+    CHECK(read_file(live / "tls.bin") == "user");
+}
+
 TEST_CASE("nfqws strategy assets install missing files and preserve existing files") {
     TemporaryDirectory temporary;
     const auto manifest = temporary.path / "required-blobs.txt";
