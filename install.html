@@ -56,8 +56,8 @@
     <ol>
       <li><a href="#prepare">Подготовить Keenetic и Entware</a></li>
       <li><a href="#ssh">Войти по SSH именно в Entware</a></li>
-      <li><a href="#https">Подготовить загрузку по HTTPS</a></li>
-      <li><a href="#install">Скачать и запустить установщик</a></li>
+      <li><a href="#https">Установить необходимые зависимости</a></li>
+      <li><a href="#install">Установить keen-pbr-sb: Stable или Alpha</a></li>
       <li><a href="#choices">Ответить на вопросы</a></li>
       <li><a href="#first-login">Открыть панель и добавить VPN</a></li>
       <li><a href="#device-vpn">Назначить VPN устройству — по желанию</a></li>
@@ -102,11 +102,12 @@ df -h /opt /tmp</code></pre>
 
   <section class="guide__section" id="https" aria-labelledby="https-title">
     <span class="eyebrow">Шаг 3</span>
-    <h2 id="https-title">Подготовьте HTTPS</h2>
-    <p>Установите загрузчик curl и сертификаты. Символы <code>&amp;&amp;</code> означают: следующая команда выполнится только после успешной предыдущей.</p>
+    <h2 id="https-title">Установите необходимые зависимости</h2>
+    <p>Скопируйте обе строки в SSH Entware и нажмите Enter. Благодаря <code>&amp;&amp;</code> установка пакетов начнётся только после успешного обновления их списка.</p>
     <div class="term">
-      <div class="term__bar"><span class="term__ttl">На роутере · подготовка curl</span><button class="term__copy" type="button" data-copy-target="cmd-curl" aria-label="Скопировать установку curl и сертификатов">Скопировать</button></div>
-      <pre><code id="cmd-curl">opkg update &amp;&amp; opkg install curl ca-certificates openssl-util</code></pre>
+      <div class="term__bar"><span class="term__ttl">Зависимости для curl</span><button class="term__copy" type="button" data-copy-target="cmd-curl" aria-label="Скопировать команды установки зависимостей">Скопировать</button></div>
+      <pre><code id="cmd-curl">opkg update &amp;&amp;
+opkg install curl ca-certificates openssl-util</code></pre>
     </div>
     <p>Если пакетный менеджер завершился ошибкой, не переходите дальше: сохраните сообщение и проверьте доступ в интернет, время роутера и свободное место. Отключать проверку сертификатов не нужно.</p>
     <details class="guide-details">
@@ -114,7 +115,8 @@ df -h /opt /tmp</code></pre>
       <p>Выберите один загрузчик; оба устанавливать не требуется. Для wget нужна версия с HTTPS. Сначала выполните:</p>
       <div class="term">
         <div class="term__bar"><span class="term__ttl">На роутере · подготовка wget</span><button class="term__copy" type="button" data-copy-target="cmd-wget" aria-label="Скопировать установку wget с HTTPS">Скопировать</button></div>
-        <pre><code id="cmd-wget">opkg update &amp;&amp; opkg install ca-certificates wget-ssl</code></pre>
+        <pre><code id="cmd-wget">opkg update &amp;&amp;
+opkg install ca-certificates wget-ssl</code></pre>
       </div>
       <p>Только после успешной установки <code>wget-ssl</code> удалите старый вариант командой <code>opkg remove wget-nossl</code>. Если его нет, удалять нечего. Если всё ещё запускается системный wget без HTTPS, проверьте <code>command -v wget</code> и используйте установленный загрузчик из <code>/opt/bin</code>. <a href="https://github.com/Entware/Entware/wiki/Using-HTTPS-with-opkg">Пояснение Entware</a>.</p>
     </details>
@@ -122,29 +124,26 @@ df -h /opt /tmp</code></pre>
 
   <section class="guide__section" id="install" aria-labelledby="install-title">
     <span class="eyebrow">Шаг 4</span>
-    <h2 id="install-title">Запустите установщик последней Stable</h2>
-    <p>Загрузчик с сайта получает установщик и подписанный манифест из <a href="https://github.com/blindtechnique/keen-pbr-sb/releases/latest">Latest</a>. Перед запуском он проверяет подпись и контрольную сумму установщика. Сам установщик проверяет выбранный IPK. Временные файлы находятся в <code>/tmp</code>.</p>
+    <h2 id="install-title">Установите keen-pbr-sb</h2>
+    <p>Для первой установки выполните <strong>только одну</strong> команду. Для обычной работы выберите Stable. Если панель уже установлена, перейдите к <a href="#update">обновлению</a>.</p>
     <div class="term">
-      <div class="term__bar"><span class="term__ttl">На роутере · первая установка через curl</span><button class="term__copy" type="button" data-copy-target="cmd-install" aria-label="Скопировать первую установку Stable через curl">Скопировать</button></div>
+      <div class="term__bar"><span class="term__ttl">Stable · стабильная версия</span><button class="term__copy" type="button" data-copy-target="cmd-install" aria-label="Скопировать первую установку Stable через curl">Скопировать</button></div>
       <pre><code id="cmd-install">curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh</code></pre>
     </div>
+    <div class="term">
+      <div class="term__bar"><span class="term__ttl">Alpha · тестовая версия</span><button class="term__copy" type="button" data-copy-target="cmd-install-alpha" aria-label="Скопировать первую установку Alpha через curl">Скопировать</button></div>
+      <pre><code id="cmd-install-alpha">curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh -s -- --alpha</code></pre>
+    </div>
+    <p>Параметр <code>--alpha</code> выбирает последнюю опубликованную Alpha для вашей архитектуры. Если подходящей Alpha нет, установка остановится без перехода на Stable. <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#установка-alpha">Подробнее об Alpha</a>.</p>
     <details class="guide-details">
-      <summary>Первая установка тестового канала Alpha</summary>
-      <p>Параметр <code>--alpha</code> выбирает последнюю опубликованную Alpha для вашей архитектуры, без номера сборки в команде. Если Alpha недоступна, установка остановится. Этот вариант предназначен для установки с нуля. <a href="#update">Как обновить работающий сервис</a>.</p>
-      <div class="term">
-        <div class="term__bar"><span class="term__ttl">Alpha · первая установка</span><button class="term__copy" type="button" data-copy-target="cmd-install-alpha">Скопировать</button></div>
-        <pre><code id="cmd-install-alpha">curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh -s -- --alpha</code></pre>
-      </div>
-    </details>
-    <details class="guide-details">
-      <summary>Та же первая установка через wget</summary>
+      <summary>Установка Stable через wget</summary>
       <p>Подходит после подготовки wget с HTTPS на предыдущем шаге.</p>
       <div class="term">
         <div class="term__bar"><span class="term__ttl">На роутере · вариант с wget</span><button class="term__copy" type="button" data-copy-target="cmd-install-wget" aria-label="Скопировать первую установку Stable через wget">Скопировать</button></div>
         <pre><code id="cmd-install-wget">wget -O /tmp/keen-pbr-install.sh -T 30 -t 2 https://github.com/blindtechnique/keen-pbr-sb/releases/latest/download/install.sh &amp;&amp; TMPDIR=/tmp KEEN_PBR_UPDATE_RELEASE_TAG= sh /tmp/keen-pbr-install.sh</code></pre>
       </div>
     </details>
-    <p>Установщик определит архитектуру, проверит подпись и контрольную сумму пакета. При ошибке проверки не устанавливайте IPK напрямую через opkg. Для тестового канала используйте <a href="https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#установка-alpha">отдельную инструкцию Alpha</a>: Latest относится только к main.</p>
+    <p>При установке через curl загрузчик проверяет подпись и контрольную сумму установщика из <a href="https://github.com/blindtechnique/keen-pbr-sb/releases/latest">Latest</a>. Установщик определяет архитектуру и проверяет подпись и контрольную сумму IPK выбранного канала. При ошибке проверки не устанавливайте пакет вручную через opkg.</p>
   </section>
 
   <section class="guide__section" id="choices" aria-labelledby="choices-title">
