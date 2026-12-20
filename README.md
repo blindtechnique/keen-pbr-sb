@@ -16,11 +16,18 @@
 
 **Последняя опубликованная Alpha:** [обновить уже установленный keen-pbr-sb](#обновление) · [установить с нуля](#первая-установка). Номер сборки подставлять не нужно. Кнопка GitHub **Latest** ведёт на Stable, а не на Alpha.
 
-**Первая установка на подготовленный роутер** (SSH Entware, нужны `curl`, сертификаты и `openssl-util`):
+1. Установите необходимые зависимости в SSH Entware:
 
-```sh
-curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh -s -- --alpha
-```
+   ```sh
+   opkg update &&
+   opkg install curl ca-certificates openssl-util
+   ```
+
+2. Установите последнюю **Alpha**:
+
+   ```sh
+   curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh -s -- --alpha
+   ```
 
 [Подготовка Entware](https://blindtechnique.github.io/keen-pbr-sb/install.html#prepare) · [Как добавить внутренний пароль панели через SSH](#внутренний-пароль-панели)
 
