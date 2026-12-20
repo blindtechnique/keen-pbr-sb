@@ -38,21 +38,30 @@
 
 ### Команда установки
 
-Для первой установки Stable нужны `curl`, `openssl-util` и сертификаты. Если их нет, выполните `opkg update`, затем `opkg install curl ca-certificates openssl-util`. После успешной подготовки:
+1. Установите необходимые зависимости в SSH Entware:
 
-```sh
-curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh
-```
+   ```sh
+   opkg update &&
+   opkg install curl ca-certificates openssl-util
+   ```
 
-Для тестового канала **Alpha** вместо команды выше:
+2. Установите keen-pbr-sb. Выполните **только одну** из команд:
 
-```sh
-curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh -s -- --alpha
-```
+   **Stable** — последняя стабильная версия:
+
+   ```sh
+   curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh
+   ```
+
+   **Alpha** — последняя тестовая версия:
+
+   ```sh
+   curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh -s -- --alpha
+   ```
+
+3. Выберите способ входа и дождитесь сообщения «Установка завершена». В домашней сети откройте `http://<адрес-роутера>:12121`. Не публикуйте панель в интернете.
 
 [Установка без GitHub Pages и проверка архитектуры](docs/advanced-use.ru.md). Загрузчик проверяет подпись установщика, сам установщик — подпись и контрольную сумму IPK.
-
-Выберите способ входа и дождитесь сообщения «Установка завершена». В домашней сети откройте `http://<адрес-роутера>:12121`. Не публикуйте панель в интернете.
 
 ### Вход по учётной записи роутера
 
