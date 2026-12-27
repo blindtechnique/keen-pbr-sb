@@ -1096,8 +1096,9 @@ export function NfqwsPage() {
             )}
             {tab === "diagnostics" ? (
               <div className="min-w-0 divide-y [&>*]:py-2">
-                <CdnLab />
-                <ActivityPanel events={status.rotator_state?.events} />
+                <CdnLab>
+                  <ActivityPanel events={status.rotator_state?.events} />
+                </CdnLab>
                 <details
                   open={logsOpen}
                   onToggle={(e) => setLogsOpen(e.currentTarget.open)}

@@ -48,6 +48,16 @@ export function Fixture() {
       <ActivityPanel
         events={[
           {
+            time: 1800000001,
+            pool: "yt_quic",
+            server: "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",
+            protocol: "udp",
+            slot: 2,
+            next: 2,
+            bytes: 190000,
+            reason: "auto_recovered",
+          },
+          {
             time: 1800000000,
             pool: "yt_quic",
             server: "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { ChevronRightIcon } from "lucide-react"
@@ -78,7 +78,7 @@ const canTestWindow = (e: Target) =>
   e.protocol === "tcp" && !e.server.includes(":")
 const bytes = (n: number) => n.toLocaleString() + " B"
 
-export function CdnLab() {
+export function CdnLab({ children }: { children?: ReactNode }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [observing, setObserving] = useState(false)
@@ -176,6 +176,7 @@ export function CdnLab() {
           <VideoDiagnostics report={report} failed={status.isError} />
         )}
       </details>
+      {children}
       <details
         className="min-w-0 space-y-3 text-sm"
         onToggle={(event) => setOpen(event.currentTarget.open)}

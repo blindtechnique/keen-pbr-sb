@@ -827,12 +827,16 @@ export const enTranslation = {
       failure: "Detector reported failure",
       success: "Detector reported success",
       activity: "Strategy switching history",
+      autoSwitched: "Failure. Switching variants:",
+      autoRecovered: "Transfer resumed on a new connection",
+      autoPause: "All variants failed. Retrying in one minute or later",
+      autoRecheck: "Automatic recheck on a new connection",
       video: {
         both: "Both TCP and QUIC showed failures on this IP.",
         parallel:
           "On the same device, another IP transferred data over the same protocol in an overlapping window: {{server}}.",
         title: "YouTube and Shorts: IP diagnostics",
-        hint: "Observes googlevideo.com connections automatically. Does not change routes or strategies.",
+        hint: "On supported profiles nfqws2 automatically selects a variant per video server IP, separately for TCP and QUIC. After a failure it checks the next variant on a new connection. You can close the panel.",
         limit:
           "15-minute history: up to 64 completed attempts and current connections. Results appear as data arrives. Each connection is observed for up to 90 seconds. Traffic cannot distinguish Shorts, identify a first frame or prove IP blocking.",
         unavailable:
@@ -876,14 +880,14 @@ export const enTranslation = {
         explain:
           "Time starts at ClientHello or QUIC Initial. Gains use the first counter sample as baseline. Two 32 KiB advances confirm transfer, not playback, and end observation of that connection.",
       },
-      cdnTitle: "YouTube servers and trials",
+      cdnTitle: "Advanced tools: manual YouTube test",
       cdnStalled:
         "Requests continued after startup but the transfer nearly stopped",
       cdnObserved: "A new connection to this server used the candidate.",
       cdnNotObserved:
         "No matching new connection yet. The player may be using another server, protocol or an existing connection.",
       cdnHint:
-        "Servers with repeated failures appear first. Flags expire after 15 minutes and do not change traffic. Observations stay in memory. Traffic growth alone does not prove playback.",
+        "Optional. Automatic selection works without this test. Compare time to the first frame manually on one device. The result lasts only until the trial ends and does not affect learning.",
       cdnWaiting: "Waiting for connection counters",
       cdnSampling: "Measuring transfer",
       cdnTls: "Repeated ClientHello without a confirmed reply",
@@ -918,7 +922,7 @@ export const enTranslation = {
         "Open a new video for each attempt. The trial compares time to first frame for candidates with two confirmed starts and no failures. It ends after five minutes without changing the shared strategy.",
       cdnWindowWarning:
         "The TCP trial also tests window changes. Before the domain is known this can affect other HTTPS connections from this device to the same IP.",
-      cdnAuto: "Compare for 5 minutes",
+      cdnAuto: "Compare manually for 5 minutes",
       cdnWindow: "Test wssize + multidisorder only",
       cdnProblem: "Repeated failures · {{minutes}} min left",
       cdnElapsed: "observed for {{seconds}} s",

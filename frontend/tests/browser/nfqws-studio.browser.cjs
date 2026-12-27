@@ -78,7 +78,10 @@ async function run() {
         tcp_context: { time: cdn.time, partial: false, pending: [endpoint] },
       }
       const commands = []
-      page.on("pageerror", (e) => errors.push(e.message))
+      page.on("pageerror", (e) => {
+        errors.push(e.message)
+        console.error(e.message)
+      })
       await page.route("**/*", (route) => {
         const req = route.request(),
           url = new URL(req.url())
@@ -245,7 +248,10 @@ async function run() {
       }
       await page.getByText("Выбрать для установки").click()
       assert.equal(await page.locator("#choice").textContent(), "1.5.1")
-      assert.match(await page.locator("ol").first().innerText(), /#1 → #2/)
+      const history = await page.locator("ol").first().innerText()
+      assert.match(history, /Сбой. Смена варианта: #1 → #2/)
+      assert.match(history, /Загрузка восстановилась на новом соединении/)
+      assert.deepEqual(commands, [])
       const tcp = page
         .locator("label")
         .filter({ hasText: /^TCP/ })
@@ -383,7 +389,7 @@ async function run() {
       const lab = page
         .locator("details")
         .filter({
-          has: page.locator("summary").filter({ hasText: "YouTube:" }),
+          has: page.locator("summary").filter({ hasText: "ручная проверка YouTube" }),
         })
         .last()
       await lab.locator("summary").click()
@@ -395,7 +401,7 @@ async function run() {
           animations: "disabled",
         })
       }
-      await lab.getByText("Начать подбор на 5 минут").click()
+      await lab.getByText("Сравнить вручную за 5 минут").click()
       await lab.getByText("Запускаю", { exact: true }).click()
       await lab.getByText("Вижу первый кадр").click()
       await lab.getByText(/До кадра: 1.3 с/).waitFor()

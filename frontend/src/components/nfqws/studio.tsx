@@ -133,6 +133,10 @@ export function ActivityPanel({ events = [] }: { events?: Activity[] }) {
     unknown: t("nfqws.studio.unknown"),
     failure: t("nfqws.studio.failure"),
     detector_success: t("nfqws.studio.success"),
+    tls_timeout: t("nfqws.studio.cdnTls"),
+    auto_recovered: t("nfqws.studio.autoRecovered"),
+    auto_recheck: t("nfqws.studio.autoRecheck"),
+    auto_pause: t("nfqws.studio.autoPause"),
   }
   return (
     <details className={disclosure}>
@@ -141,11 +145,14 @@ export function ActivityPanel({ events = [] }: { events?: Activity[] }) {
       {!events.length && <p>{t("nfqws.studio.noEvents")}</p>}
       <ol className="divide-y">
         {events.map((e, i) => (
-          <li className="py-2 break-all" key={e.time + "-" + i}>
+          <li className="py-2 [overflow-wrap:anywhere]" key={e.time + "-" + i}>
             <time>{new Date(e.time * 1000).toLocaleString()}</time> · {e.pool} ·{" "}
             {e.protocol.toUpperCase()} · {e.server}
             <div>
-              <strong>
+              <strong className={e.reason === "auto_recovered" ? "text-success" : undefined}>
+                {e.slot !== e.next && e.reason !== "auto_pause"
+                  ? t("nfqws.studio.autoSwitched") + " "
+                  : ""}
                 #{e.slot}
                 {e.slot !== e.next ? " → #" + e.next : ""}
               </strong>{" "}

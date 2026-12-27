@@ -103,6 +103,12 @@ WRITABLE="$work/cdn" KEEN_PBR_NFQWS_ROTATOR_LEARNED_PREFIX="$work/cdn/learned" \
         "$repo_root/tests/fixtures/zapret2-v1.0.8/zapret-auto.lua" \
         "$repo_root/packages/keenetic/keen-pbr/files/opt/usr/share/keen-pbr/nfqws-lua/rotator-telemetry.lua"
 
+mkdir "$work/video-auto"
+WRITABLE="$work/video-auto" KEEN_PBR_NFQWS_ROTATOR_LEARNED_PREFIX="$work/video-auto/learned" \
+    "$lua_bin" "$repo_root/tests/nfqws_video_auto.lua" \
+        "$repo_root/tests/fixtures/zapret2-v1.0.8/zapret-auto.lua" \
+        "$repo_root/packages/keenetic/keen-pbr/files/opt/usr/share/keen-pbr/nfqws-lua/rotator-telemetry.lua"
+
 mkdir "$work/quic-stall"
 WRITABLE="$work/quic-stall" KEEN_PBR_NFQWS_ROTATOR_LEARNED_PREFIX="$work/quic-stall/learned" \
     "$lua_bin" "$repo_root/tests/nfqws_quic_stall.lua" \
