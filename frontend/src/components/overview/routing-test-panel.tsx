@@ -6,6 +6,10 @@ import { toast } from "sonner"
 import { Link } from "wouter"
 
 import type { ApiError } from "@/api/client"
+import { useGetSystemDevices } from "@/api/generated/keen-api"
+import { Input } from "@/components/ui/input"
+import { deviceIpv4 } from "@/lib/device-vpn"
+import { matchesRoutingSource } from "./routing-journey-model"
 import type {
   NfqwsActionResult,
   RuntimeOutboundState,
@@ -34,6 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { getApiErrorMessage } from "@/lib/api-errors"
 import { useInterfaceDisplayNames } from "@/hooks/use-interface-display-names"
 
+import { RoutingJourney } from "./routing-journey"
 import { RoutingDiagnosticsResult } from "./routing-diagnostics-result"
 import { RoutingBatchPanel } from "./routing-batch-panel"
 import {
@@ -63,6 +68,12 @@ export function RoutingTestPanel({
   const { t } = useTranslation()
   const { labelFor: interfaceLabelFor } = useInterfaceDisplayNames()
   const [testTarget, setTestTarget] = useState("")
+  const [source, setSource] = useState("")
+  const [chooseDevice, setChooseDevice] = useState(false)
+  const devices = useGetSystemDevices({
+    query: { enabled: chooseDevice, retry: false, staleTime: 60_000, refetchOnWindowFocus: false },
+  })
+  const inventory = devices.data?.status === 200 ? devices.data.data : null
   const [routingInputError, setRoutingInputError] = useState<string | null>(
     null
   )
@@ -117,12 +128,13 @@ export function RoutingTestPanel({
       return { target, result }
     },
   })
-  const routingDiagnostics =
-    routingTestMutation.data?.status === 200
-      ? routingTestMutation.data.data.target === activeTarget
-        ? routingTestMutation.data.data
-        : undefined
+  const reply = routingTestMutation.data
+  const current =
+    reply?.status === 200 && reply.data.target === activeTarget
+      ? reply.data
       : undefined
+  const wrongSource = !!current && !matchesRoutingSource(source, current)
+  const routingDiagnostics = wrongSource ? undefined : current
   const browserProbe: SiteProbeState = browserProbeMutation.isPending
     ? { status: "checking" }
     : browserProbeMutation.data?.target === activeTarget
@@ -164,6 +176,16 @@ export function RoutingTestPanel({
             setRoutingInputError(t("overview.routingTest.invalidTarget"))
             return
           }
+          let client = source.trim()
+          if (client && !deviceIpv4(client)) {
+            try {
+              if (!/^[\da-f:.]+$/i.test(client) || !client.includes(":")) throw Error()
+              client = new URL("http://[" + client + "]/").hostname.slice(1, -1)
+            } catch {
+              setRoutingInputError(t("overview.routingTest.badSource"))
+              return
+            }
+          }
           setRoutingInputError(null)
           if (sanitized !== testTarget) {
             setTestTarget(sanitized)
@@ -171,7 +193,14 @@ export function RoutingTestPanel({
           setActiveTarget(sanitized)
           httpProbeMutation.reset()
           setHttpProbeBase(null)
-          routingTestMutation.mutate({ data: { target: sanitized } })
+          routingTestMutation.mutate({
+            data: { target: sanitized, ...(client ? { source_ip: client } : {}) },
+          })
+          if (client) {
+            browserProbeMutation.reset()
+            routerProbeMutation.reset()
+            return
+          }
           const probe = {
             target: sanitized,
             url: siteCheckUrl(testTarget, sanitized),
@@ -219,6 +248,28 @@ export function RoutingTestPanel({
           </InputGroupAddon>
         </InputGroup>
 
+        <div className="flex flex-wrap items-center gap-2">
+          <Label htmlFor="routing-device">{t("overview.routingTest.device")}</Label>
+          <Input
+            className="min-w-0 flex-auto sm:max-w-sm"
+            id="routing-device"
+            list="routing-device-list"
+            autoComplete="off"
+            value={source}
+            placeholder={t("overview.routingTest.deviceHint")}
+            onFocus={() => setChooseDevice(true)}
+            onChange={(e) => {
+              setSource(e.target.value)
+              setActiveTarget(null)
+              setRoutingInputError(null)
+            }}
+          />
+          <datalist id="routing-device-list">
+            {inventory?.available && inventory.devices?.filter((item) => !item.conflict).map(
+              (item) => <option key={item.ipv4} value={item.ipv4}>{item.name}</option>
+            )}
+          </datalist>
+        </div>
         {/* This is a stored consent for the external registry lookup, so it
             belongs with the address that will be disclosed rather than below
             a previous result. */}
@@ -265,7 +316,16 @@ export function RoutingTestPanel({
         }
       />
 
-      {activeTarget ? (
+      {routingDiagnostics ? (
+        <RoutingJourney
+          key={routingDiagnostics.target}
+          diagnostics={routingDiagnostics}
+          lists={lists}
+          outbounds={outbounds}
+          interfaceLabelFor={interfaceLabelFor}
+        />
+      ) : null}
+      {activeTarget && !source.trim() ? (
         <TargetFacts
           nfqws={routingDiagnostics?.nfqws}
           nfqwsPending={routingTestMutation.isPending}
@@ -276,7 +336,7 @@ export function RoutingTestPanel({
         />
       ) : null}
 
-      {guidance ? (
+      {guidance && !source.trim() ? (
         <div className="space-y-2 text-sm" role="status">
           <p className="text-muted-foreground">
             {guidance === "service"
@@ -315,7 +375,7 @@ export function RoutingTestPanel({
         </Alert>
       ) : null}
 
-      {routingTestMutation.isError ? (
+      {wrongSource || routingTestMutation.isError ? (
         <Alert variant="destructive">
           <AlertDescription>
             {t("overview.routingTest.requestFailed")}
@@ -342,7 +402,7 @@ export function RoutingTestPanel({
           interfaceLabelFor={interfaceLabelFor}
           {...httpControls}
           onHttpProbe={
-            batchRunning
+            batchRunning || !!routingDiagnostics.source_ip
               ? undefined
               : (ip) => {
                   if (

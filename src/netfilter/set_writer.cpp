@@ -536,7 +536,7 @@ void build_ipset_add(MsgBuilder& b, uint32_t seq, const SetAdd& a, bool exclusiv
         b.put(IPSET_ATTR_IPADDR_IPV4 | NLA_F_NET_BYTEORDER, a.addr.data(), 4);
     }
     b.nest_end(ip);
-    b.put_u32_be(IPSET_ATTR_TIMEOUT | NLA_F_NET_BYTEORDER, a.timeout_s);
+    if (!a.untimed_set) b.put_u32_be(IPSET_ATTR_TIMEOUT | NLA_F_NET_BYTEORDER, a.timeout_s);
     b.nest_end(data);
     b.end();
 }

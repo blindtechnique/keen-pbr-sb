@@ -1208,8 +1208,16 @@ nlohmann::json NftablesFirewall::build_dns_redirect_rules_json(
         }}};
     }
 
-    for (const char* proto : {"udp", "tcp"}) {
+    const auto redirect = [&](const char* proto, const std::string* host) {
         nlohmann::json expr = nlohmann::json::array();
+        if (host) {
+            const char* family = dns_clients::family(*host) == AF_INET ? "ip" : "ip6";
+            expr.push_back({{"match", {
+                {"op", "=="},
+                {"left", {{"payload", {{"protocol", family}, {"field", "saddr"}}}}},
+                {"right", *host}
+            }}});
+        }
         if (!iface_match.is_null()) {
             expr.push_back(iface_match);
         }
@@ -1224,13 +1232,30 @@ nlohmann::json NftablesFirewall::build_dns_redirect_rules_json(
             {"right", 53}
         }}});
         expr.push_back({{"counter", nullptr}});
-        expr.push_back({{"redirect", {{"port", 53}}}});
+        const auto relay = host ? prefilter.device_dns_relays.find(*host)
+                                : prefilter.device_dns_relays.end();
+        if (relay != prefilter.device_dns_relays.end()) {
+            expr.push_back({{"dnat", {{"family", dns_clients::family(*host) == AF_INET ? "ip" : "ip6"},
+                                      {"addr", relay->second.address}, {"port", relay->second.port}}}});
+        } else {
+            expr.push_back({{"redirect", {{"port", 53}}}});
+        }
         commands.push_back({{"add", {{"rule", {
             {"family", "inet"},
             {"table", TABLE_NAME},
             {"chain", DNS_NAT_CHAIN_NAME},
             {"expr", expr}
         }}}}});
+    };
+    if (!dns_clients::valid(prefilter.dns_only_clients) ||
+        !dns_clients::valid_relays(prefilter.dns_only_clients, prefilter.device_dns_relays))
+        throw std::invalid_argument("Invalid DNS client selection");
+    for (const char* proto : {"udp", "tcp"}) {
+        if (!prefilter.dns_only_clients) {
+            redirect(proto, nullptr);
+        } else {
+            for (const auto& host : *prefilter.dns_only_clients) redirect(proto, &host);
+        }
     }
 
     return commands;

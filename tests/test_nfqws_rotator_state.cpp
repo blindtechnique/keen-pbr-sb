@@ -315,6 +315,37 @@ TEST_CASE("video counters keep the same UDP and TCP tuple separate") {
     CHECK(sample_video_counters(watch, table, 100) == "42-123 100\n2 11 1700000\n1 11 9874\n");
 }
 
+TEST_CASE("passive Googlevideo history keeps independent attempts and cannot authorize a trial") {
+    const std::string header = "42-123 1700\n";
+    const std::string flow = "1 192.168.1.44 84.47.178.12 udp yt_quic 2 r1.googlevideo.com ";
+    const std::string counts = "1640 1654 1654 450 9874 4 0 -1 small_replies\n";
+    const auto text = header + flow + counts +
+        "2 192.168.1.44 84.47.178.12 udp yt_quic 1 r1.googlevideo.com 1641 1648 1648 0 76000 10 0 3 growth\n"
+        "3 fd00::4 2001:4860::12 tcp gv_tcp 1 rr1---sn-aj5go5-53.googlevideo.com 1699 1700 0 0 0 0 1 -1 waiting\n";
+    const auto result = parse_video_history(text,"42-123",1700);
+    REQUIRE(result.is_array());
+    REQUIRE(result.size()==3);
+    CHECK(result[0]["bytes"]==9874);
+    CHECK(result[1]["first32"]==3);
+    CHECK(result[2]["retries"]==1);
+    CHECK(parse_video_history(header,"42-123",1700).empty());
+    CHECK(parse_video_history(text,"42-321",1700).is_null());
+    CHECK(parse_video_history(text,"42-123",1701).is_null());
+    CHECK(parse_video_history(text + flow + counts,"42-123",1700).is_null());
+    CHECK(parse_video_history(text.substr(0,text.size()-1),"42-123",1700).is_null());
+    CHECK(parse_video_history(header+flow+"700 712 712 1 4 4 0 -1 small_replies\n","42-123",1700).is_null());
+    CHECK(parse_video_history(header+flow+"1695 1699 1699 81000 1 4 0 3 growth\n","42-123",1700).is_null());
+    for (const auto* name : {"notgooglevideo.com","a.googlevideo.com.evil","a..googlevideo.com","a/b.googlevideo.com"}) {
+        CHECK(parse_video_history(header+"1 192.168.1.44 84.47.178.12 udp yt_quic 2 "+name+" "+counts,
+                                  "42-123",1700).is_null());
+    }
+    auto report = parse_cdn_report("42-123 1700 0\n","42-123",1700);
+    report["observations"]=result;
+    auto request=result[0];
+    request.update(nlohmann::json{{"generation","42-123"},{"ack",0},{"op","start"},{"mode","auto"}});
+    CHECK(cdn_command(report,request,1000).empty());
+}
+
 TEST_CASE("CDN mailbox accepts only observed tuples, one generation and one round") {
     const std::string report = "42-123 100 0\nE 192.168.1.44 84.47.178.12 tcp gv_tcp 2 5 9874 12 small_replies 2 900 100\n";
     CHECK(parse_cdn_report(report, "42-124", 100).is_null());

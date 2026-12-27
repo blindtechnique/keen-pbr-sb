@@ -30,7 +30,26 @@ export function applyNotificationStatusEvent(
       !Array.isArray(state.log_ids) ||
       !state.log_ids.every((id: unknown) => typeof id === "string") ||
       !Array.isArray(state.update_ids) ||
-      !state.update_ids.every((id: unknown) => typeof id === "string")
+      !state.update_ids.every((id: unknown) => typeof id === "string") ||
+      (state.probe_notices !== undefined &&
+        (!Array.isArray(state.probe_notices) ||
+          state.probe_notices.length > 65 ||
+          !state.probe_notices.every(
+            (
+              row: NonNullable<
+                NotificationDismissalState["probe_notices"]
+              >[number]
+            ) =>
+              row &&
+              typeof row.id === "string" &&
+              row.id.startsWith("probe-batch:") &&
+              typeof row.outbound === "string" &&
+              Number.isSafeInteger(row.domains) &&
+              row.domains >= 0 &&
+              Number.isSafeInteger(row.ips) &&
+              row.ips >= 0 &&
+              (row.domains > 0 || row.ips > 0)
+          )))
     ) {
       return false
     }

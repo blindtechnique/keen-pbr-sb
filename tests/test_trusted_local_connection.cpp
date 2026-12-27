@@ -26,6 +26,25 @@ std::optional<TrustedLocalRouteProof> ipv4_route(
 
 } // namespace
 
+TEST_CASE("only the verified LAN segment qualifies for local panel privileges") {
+    auto snapshot = ipv4_snapshot();
+    snapshot.interface_addresses.push_back(
+        {"br-guest", "192.168.90.1", "255.255.255.0", true, false});
+    snapshot.interface_addresses.push_back(
+        {"wan0", "203.0.113.1", "255.255.255.0", true, false});
+    const auto trusted = [&](const char* peer, const char* local, const char* device) {
+        return trusted_local_connection_is_proven(
+            peer, local, false, snapshot,
+            TrustedLocalRouteProof{local, peer, device, true, true});
+    };
+    CHECK(trusted("192.168.50.24", "192.168.50.1", "br0"));
+    CHECK_FALSE(trusted("192.168.90.24", "192.168.90.1", "br-guest"));
+    CHECK_FALSE(trusted("192.168.90.24", "192.168.50.1", "br-guest"));
+    CHECK_FALSE(trusted("203.0.113.24", "203.0.113.1", "wan0"));
+    CHECK_FALSE(trusted("203.0.113.24", "192.168.50.1", "wan0"));
+    CHECK_FALSE(trusted("192.168.50.24", "192.168.50.1", "wan0"));
+}
+
 TEST_CASE("trusted local connection requires exact NDMS and same-link proof") {
     const auto snapshot = ipv4_snapshot();
     CHECK(trusted_local_connection_is_proven(

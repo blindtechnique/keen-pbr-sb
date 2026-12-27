@@ -121,6 +121,45 @@ nlohmann::json notification_state(std::uint64_t revision,
 
 } // namespace
 
+TEST_CASE("probe notices share an atomic snapshot with acknowledgements") {
+    NotificationApiDirectory directory;
+    directory.write_log("");
+    const auto store = std::make_shared<NotificationStateStore>(
+        (directory.path / "notifications.json").string());
+    StatusStream stream([] { return notification_snapshot(); });
+    auto api = make_notification_handlers(&stream, directory.config_path(), {}, store);
+    auto connected = stream.subscribe();
+    (void)notification_pop(connected);
+    (void)notification_pop(connected);
+    std::string error;
+    REQUIRE(store->record_probe("AWG bound", {"private.test", "2001:db8::4"}, error));
+    publish_notification_snapshot(stream, *store);
+    const auto event = notification_pop(connected);
+    CHECK(event.find("probe_notices") != std::string::npos);
+    CHECK(event.find("private.test") == std::string::npos);
+    CHECK(event.find("2001:db8") == std::string::npos);
+    const auto state = nlohmann::json::parse(api.get()).at("state");
+    const auto& notice = state.at("probe_notices").at(0);
+    CHECK(notice.at("outbound") == "AWG bound");
+    CHECK(notice.at("domains") == 1);
+    CHECK(notice.at("ips") == 1);
+    CHECK(state.dump().find("private.test") == std::string::npos);
+    REQUIRE(store->record_probe("AWG bound", {"192.0.2.4"}, error));
+    const auto ack = nlohmann::json{{"update_ids", {notice.at("id")}}};
+    const auto reply = nlohmann::json::parse(api.dismiss(ack.dump()));
+    const auto& delta = reply.at("probe_notices").at(0);
+    CHECK(delta.at("domains") == 0);
+    CHECK(delta.at("ips") == 1);
+    CHECK(delta.at("id") != notice.at("id"));
+    CHECK(nlohmann::json::parse(api.get()).at("state") == reply);
+    CHECK(notification_pop(connected).find(delta.at("id").get<std::string>()) != std::string::npos);
+    const auto clear = nlohmann::json{{"update_ids", {delta.at("id")}}};
+    CHECK_FALSE(nlohmann::json::parse(api.dismiss(clear.dump())).contains("probe_notices"));
+    CHECK(notification_pop(connected).find("probe_notices") == std::string::npos);
+    NotificationApiHarness restarted(directory.config_path());
+    CHECK_FALSE(restarted.get().at("state").contains("probe_notices"));
+}
+
 TEST_CASE("notifications returns bounded stable IDs as the tail window advances") {
     NotificationApiDirectory directory;
     std::string log;

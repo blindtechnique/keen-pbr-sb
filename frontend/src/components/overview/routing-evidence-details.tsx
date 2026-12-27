@@ -49,7 +49,7 @@ export function RoutingEvidenceDetails({
         : t("overview.routingDiagnostics.evidence.dnsUnknown")
 
   return (
-    <details className="rounded-md border p-3 text-sm">
+    <details className="border-t pt-3 text-sm">
       <summary className="cursor-pointer font-medium">
         {t("overview.routingDiagnostics.evidence.title")}
       </summary>

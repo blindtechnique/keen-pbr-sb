@@ -124,11 +124,12 @@ export function useGetRuntimeOutbounds() {
 // Опрашивается, а не кэшируется навсегда: проход автоматики случается сам по
 // себе, раз в минуту, и смысл этих данных в том, что они свежие. Минута — тот
 // же такт, с которым работает сама автоматика.
-export function useGetTunnelProbeState() {
+export function useGetTunnelProbeState(enabled = true) {
   return useGeneratedTunnelProbeState<
     Awaited<ReturnType<typeof getTunnelProbeState>>
   >({
     query: {
+      enabled,
       refetchOnReconnect: false,
       refetchOnWindowFocus: false,
       refetchInterval: 60_000,

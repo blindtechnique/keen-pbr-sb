@@ -28,6 +28,55 @@ const catalog: CatalogPreset[] = JSON.parse(
 )
 const templates: ListTemplate[] = listTemplates
 
+describe("KinoWatch catalogue", () => {
+  const full = catalog.find((preset) => preset.id === "kinopub")!
+  const core = catalog.find((preset) => preset.id === "kinopub-core")!
+  const template = templates.find((item) => item.id === "kino_pub")!
+
+  test("both names find the same presets and the original template", () => {
+    expect(getCatalogPresetName(full, "ru")).toBe("KinoWatch")
+    expect(getCatalogPresetName(core, "ru")).toBe("KinoWatch (без CDN)")
+    expect(getListTemplateName(template, "ru")).toBe("KinoWatch")
+    for (const language of ["ru", "en"]) {
+      for (const query of ["KinoWatch", "kino.watch", "Kino.pub", "kinopub"]) {
+        expect(matchesCatalogSearch(full, query, language)).toBe(true)
+        expect(matchesCatalogSearch(core, query, language)).toBe(true)
+        expect(matchesListTemplateSearch(template, query, language)).toBe(true)
+      }
+    }
+    expect(template.catalogPresetId).toBe(full.id)
+    expect(full.covers).toContain(core.id)
+  })
+
+  test("poster hosts are shared, video delivery stays in the full list", () => {
+    const domains = core.engines!.dns!.domains!
+    const supplements = (
+      full as CatalogPreset & { domainSupplements: string[] }
+    ).domainSupplements
+    expect(new Set(domains).size).toBe(domains.length)
+    expect(supplements).toEqual(domains)
+    for (const host of [
+      "kino.watch",
+      "kino.pub",
+      "api.srvkp.com",
+      "m.staticpop.net",
+      "m.teleos.club",
+      "media.srvkp.com",
+      "media.service-kp.com",
+      "pushbr.com",
+    ]) {
+      expect(domains).toContain(host)
+    }
+    expect(core.engines?.singbox).toBeUndefined()
+    expect(core.engines?.dns?.subscriptionUrl).toBeUndefined()
+    expect(full.engines?.singbox?.ruleSets?.[0]?.url).toBe(template.url)
+    for (const video of ["cdn2cdn.com", "cdn2site.com", "smarttvcdn.online"]) {
+      expect(full.engines?.dns?.domains).toContain(video)
+      expect(domains).not.toContain(video)
+    }
+  })
+})
+
 describe("catalog description localization", () => {
   test("catalog titles switch language without changing names or identities", () => {
     const before = JSON.stringify(catalog)

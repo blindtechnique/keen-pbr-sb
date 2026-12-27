@@ -14,7 +14,9 @@ export const configKnownFields = {
   ],
   "ClientDnsEnforcement": [
     "block_dot",
-    "enabled"
+    "device_servers",
+    "enabled",
+    "only_clients"
   ],
   "ConfigObject": [
     "api",
@@ -174,6 +176,7 @@ export const configKnownFields = {
     "rules"
   ],
   "RouteRule": [
+    "active_window",
     "dest_addr",
     "dest_port",
     "display_name",

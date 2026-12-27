@@ -28,6 +28,7 @@ struct ResolverGenerationSnapshot {
     std::uint64_t stream_epoch{0};
     // All consumers of this generation use the same physical proxy endpoints.
     std::shared_ptr<const DnsServerRegistry> dns_registry;
+    std::shared_ptr<const DeviceDnsPolicy> device_policy{};
 };
 
 // Selection for one generate-resolver-config IPC request.  The caller must
@@ -120,11 +121,18 @@ std::optional<ResolverGenerationSnapshot> reuse_rule_edit_generation(
     const RuntimeResolverGenerationInput& candidate,
     bool has_staged_draft = true);
 
+// For transaction-private inputs: consume only on success. A miss leaves
+// input intact for the full generator, including the pinned cache and DNS.
+std::optional<ResolverGenerationSnapshot> try_take_rule_edit_generation(
+    const ResolverGenerationSnapshot& committed,
+    RuntimeResolverGenerationInput& input,
+    bool has_staged_draft);
+
 // Builds the complete resolver snapshot and its canonical hash solely from
 // the explicit input. A pinned list generation is mandatory; there is no live
 // CacheManager fallback at this worker-safe boundary.
 ResolverGenerationSnapshot build_runtime_resolver_generation_snapshot(
-    const RuntimeResolverGenerationInput& input,
+    RuntimeResolverGenerationInput input,
     std::shared_ptr<const DnsServerRegistry> dns_registry = nullptr);
 
 } // namespace keen_pbr3

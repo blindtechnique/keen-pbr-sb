@@ -33,12 +33,12 @@ export function routerMetadataQueryOptions() {
   })
 }
 
-export function routerMetricsQueryOptions() {
+export function routerMetricsQueryOptions(lightweight = false) {
   return queryOptions({
     queryKey: ["system-metrics"],
     queryFn: ({ signal }) =>
       readRouterResponse<RouterMetrics>("/api/system/metrics", signal),
-    refetchInterval: 15_000,
+    refetchInterval: lightweight ? 60_000 : 15_000,
     refetchIntervalInBackground: false,
   })
 }

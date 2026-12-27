@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>Демонстрация маршрутизации · keen-pbr-sb</title>
+  <link rel="stylesheet" href="demo.css">
+  <script defer src="demo.js"></script>
+</head>
+<body>
+  <header>
+    <strong>KEEN-PBR<span>-SB</span></strong>
+    <span>Демо</span>
+    <button id="theme" type="button" aria-pressed="false">Тёмная тема</button>
+  </header>
+  <main>
+    <h1>Правила маршрутизации</h1>
+    <p>Учебная панель с вымышленными данными. Изменения действуют только на этой странице.</p>
+    <div class="columns">
+      <section>
+        <h2>Порядок правил</h2>
+        <p>Срабатывает первое совпадение. Измените маршрут и нажмите «Применить».</p>
+        <label for="tv">1. Телевизор · все сайты</label>
+        <select id="tv">
+          <option value="skip">Правило выключено</option>
+          <option value="wan">Напрямую</option>
+          <option value="group">Группа VPN</option>
+        </select>
+        <label for="video">2. Список «Видео» · все устройства</label>
+        <select id="video">
+          <option value="group">Группа VPN</option>
+          <option value="wan">Напрямую</option>
+          <option value="skip">Правило выключено</option>
+        </select>
+        <p>Остальные соединения идут напрямую.</p>
+        <div class="actions">
+          <button type="button" id="reset">Сбросить демо</button>
+          <button type="button" id="apply" disabled>Применить</button>
+        </div>
+      </section>
+      <section>
+        <h2>Куда пойдёт этот трафик?</h2>
+        <label for="device">Устройство</label>
+        <select id="device">
+          <option value="tv">Телевизор</option>
+          <option value="mobile">Телефон</option>
+        </select>
+        <label for="domain">Адрес</label>
+        <select id="domain">
+          <option value="video">video.example · список «Видео»</option>
+          <option value="news">news.example</option>
+        </select>
+        <label class="toggle"><input id="down" type="checkbox"> Имитировать отказ основного VPN</label>
+        <output aria-live="polite">
+          <b id="route"></b>
+          <span id="reason"></span>
+          <span id="draft"></span>
+        </output>
+      </section>
+    </div>
+    <details>
+      <summary>Как проверить приоритет правил?</summary>
+      <p>Для телевизора выберите «Напрямую» и примените. Сайт video.example пойдёт через обычное подключение. Переключите проверку на телефон: для него сработает правило списка. Теперь имитируйте отказ VPN — в группе будет выбран резервный туннель.</p>
+    </details>
+  </main>
+</body>
+</html>

@@ -29,6 +29,7 @@ api::RuleCountersResponse build_rule_counters_response(
         }
     }
     std::vector<FirewallClassifierQuery> queries;
+    const auto now = static_cast<std::time_t>(response.captured_at);
     for (std::size_t index = 0; index < std::min(configured.size(), limit); ++index) {
         const auto& rule = configured[index];
         decltype(response.rules)::value_type entry;
@@ -37,7 +38,9 @@ api::RuleCountersResponse build_rule_counters_response(
         entry.outbound = rule.outbound;
         const auto name = names.find(rule.outbound);
         entry.outbound_name = name == names.end() ? rule.outbound : name->second;
-        entry.enabled = route_rule_enabled(rule);
+        entry.enabled = route_rule_active(rule, now);
+        entry.source_match = rule.src_addr;
+        entry.list_names = route_rule_lists(rule);
         FirewallClassifierEvidence initial;
         initial.status = entry.enabled ? FirewallCounterStatus::Unavailable
                                        : FirewallCounterStatus::NotApplicable;

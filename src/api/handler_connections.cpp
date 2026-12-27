@@ -2,6 +2,7 @@
 
 #include "handler_connections.hpp"
 #include "connection_query.hpp"
+#include "traffic_day.hpp"
 #include "dhcp_bindings.hpp"
 #include "../dns/dns_query_log_maintenance.hpp"
 #include "../util/base64.hpp"
@@ -251,7 +252,9 @@ void update_connection_history(connection_detail::History& entries,
         } else {
             current.state = current.protocol == "udp" ? "ACTIVE" : "UNKNOWN";
         }
+        connection_detail::ByteParser bytes;
         do {
+            bytes.token(token);
             if (current.source.empty()) current.source = value_after(token, "src=");
             else if (current.destination.empty()) current.destination = value_after(token, "dst=");
             else if (current.source_port == 0) current.source_port = static_cast<uint16_t>(number(value_after(token, "sport=")));
@@ -259,7 +262,17 @@ void update_connection_history(connection_detail::History& entries,
             if (const auto mark = value_after(token, "mark="); !mark.empty()) current.mark = number(mark);
         } while (stream >> token);
         if (current.source.empty() || current.destination.empty()) continue;
+        // procfs expands IPv6 while ctnetlink reports binary addresses.
+        if (current.source.find(':') != std::string::npos) {
+            for (auto* address : {&current.source, &current.destination}) {
+                in6_addr binary{};
+                char text[INET6_ADDRSTRLEN]{};
+                if (inet_pton(AF_INET6, address->c_str(), &binary) == 1 &&
+                    inet_ntop(AF_INET6, &binary, text, sizeof(text))) *address = text;
+            }
+        }
         current.observed_in_snapshot = true;
+        current.bytes = bytes.finish();
         current.route = "direct";
         const auto masked_mark = current.mark & mark_mask;
         if (const auto found = route_names.find(masked_mark); found != route_names.end()) current.route = found->second;
@@ -530,9 +543,14 @@ void connection_detail::update_history(
     update_connection_history(entries, input, route_names, mark_mask, timestamp, observation);
 }
 
+bool connection_detail::same_routing_address(const std::string& left, const std::string& right) {
+    const auto address = routing_address(left);
+    return address && address == routing_address(right);
+}
+
 RoutingConnectionsSnapshot connection_detail::select_routing_connections(
     const History& entries, const SnapshotObservation& observation,
-    const std::vector<std::string>& destination_ips) {
+    const std::vector<std::string>& destination_ips, const std::string& source_ip) {
     RoutingConnectionsSnapshot result;
     result.snapshot_available = observation.available;
     result.snapshot_at = observation.snapshot_at;
@@ -551,6 +569,7 @@ RoutingConnectionsSnapshot connection_detail::select_routing_connections(
     constexpr std::size_t maximum_routing_rows = 64;
     for (const auto& [_, entry] : entries) {
         if (!entry.observed_in_snapshot) continue;
+        if (!source_ip.empty() && !same_routing_address(source_ip, entry.source)) continue;
         const auto address = routing_address(entry.destination);
         if (!address || !std::binary_search(destinations.begin(), destinations.end(), *address)) continue;
         ++result.total;
@@ -568,7 +587,8 @@ RoutingConnectionsSnapshot connection_detail::select_routing_connections(
 }
 
 RoutingConnectionsSnapshot get_routing_connections(
-    const Config& config, const std::vector<std::string>& destination_ips) {
+    const Config& config, const std::vector<std::string>& destination_ips,
+    const std::string& source_ip) {
     // Connections-page enrichment can hold this mutex during an NDMS read.
     // Optional evidence must not delay an already completed DNS/FIB check.
     std::unique_lock lock(connections_mutex, std::try_to_lock);
@@ -578,7 +598,7 @@ RoutingConnectionsSnapshot get_routing_connections(
         return unavailable;
     }
     refresh_conntrack_snapshot(config);
-    return connection_detail::select_routing_connections(history, latest_observation, destination_ips);
+    return connection_detail::select_routing_connections(history, latest_observation, destination_ips, source_ip);
 }
 
 void invalidate_connections_snapshot() {
@@ -588,6 +608,23 @@ void invalidate_connections_snapshot() {
 }
 
 void register_connections_handler(ApiServer& server, ApiContext& ctx) {
+    server.get("/api/connections/traffic/day", [&ctx]() -> std::string {
+        if (!ctx.traffic_day) throw ApiError("Traffic sampler unavailable", 503);
+        return ctx.traffic_day->read(now_seconds()).dump();
+    });
+    server.get("/api/connections/traffic", [&ctx]() -> std::string {
+        const auto config = ctx.get_active_config_fn ? ctx.get_active_config_fn() : ctx.get_visible_config();
+        std::unique_lock lock(connections_mutex, std::try_to_lock);
+        if (!lock.owns_lock()) throw ApiError("Connection snapshot busy", 503);
+        refresh_conntrack_snapshot(config);
+        if (!latest_observation.available) throw ApiError("Connection accounting unavailable", 503);
+        const auto snapshot = latest_observation;
+        auto sources = connection_detail::traffic_sources(history);
+        lock.unlock();
+        return nlohmann::json{{"snapshot_at", snapshot.snapshot_at},
+                              {"truncated", snapshot.truncated},
+                              {"sources", std::move(sources)}}.dump();
+    });
     server.get("/api/connections", [&ctx]() -> std::string {
         return serialize_connections(ctx, false);
     });

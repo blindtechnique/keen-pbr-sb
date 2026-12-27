@@ -1,4 +1,5 @@
 #include "daemon.hpp"
+#include <utility>
 #include "../routing/retired_rule_conntrack.hpp"
 #include "../update/download_transport.hpp"
 #include "../intercept/intercept_runtime.hpp"
@@ -44,6 +45,8 @@
 
 #include "../cache/cache_manager.hpp"
 #include "../cmd/test_routing.hpp"
+#include "../cmd/routing_request.hpp"
+#include "routing_probe_evidence.hpp"
 #include "../dns/dns_query_log_maintenance.hpp"
 #include "../log/apply_timings.hpp"
 #include "../log/file_sink.hpp"
@@ -52,6 +55,7 @@
 #ifdef WITH_API
 #include "../config/subscription_refresh.hpp"
 #include "../api/handler_transports.hpp"
+#include "../api/handler_test_routing.hpp"
 #endif
 #include "../dns/dns_router.hpp"
 #include "../dns/dnsmasq_access_policy.hpp"
@@ -71,6 +75,7 @@
 #include "../keenetic/ndms_vpn_server_service_cache.hpp"
 #include "../lists/list_streamer.hpp"
 #include "../log/logger.hpp"
+#include "../log/notification_state.hpp"
 #include "../routing/urltest_manager.hpp"
 #include "../routing/urltest_selection_seed.hpp"
 #include "../runtime/meta_udp_443_policy.hpp"
@@ -91,6 +96,8 @@
 #include "runtime_resolver_publication.hpp"
 #include "runtime_cold_boot_publication.hpp"
 #include "runtime_cold_boot_terminal_policy.hpp"
+#include "runtime_rule_edit_plan.hpp"
+#include "runtime_transition_cleanup.hpp"
 #include "runtime_route_health_plan.hpp"
 #include "runtime_urltest_terminal_orchestrator.hpp"
 #include "scheduler.hpp"
@@ -542,175 +549,6 @@ static_assert(
         std::is_nothrow_swappable_v<KeeneticDnsCacheView>,
     "config generation publication requires no-throw derived-state swaps");
 
-bool config_forwarded_scope_restricted(
-    const Config& config,
-    const std::vector<InternalVpnServer>& internal_vpn_servers,
-    const std::vector<InternalVpnRuntimeTarget>& internal_vpn_targets) {
-    const auto route_config = config.route.value_or(RouteConfig{});
-    const bool explicit_inbound_scope =
-        route_config.inbound_interfaces.has_value() &&
-        !route_config.inbound_interfaces->empty();
-    const bool native_vpn_bypass = std::any_of(
-        internal_vpn_servers.begin(),
-        internal_vpn_servers.end(),
-        [](const InternalVpnServer& server) {
-            return !server.process_clients;
-        }) || std::any_of(
-        internal_vpn_targets.begin(),
-        internal_vpn_targets.end(),
-        [](const InternalVpnRuntimeTarget& target) {
-            return internal_vpn_target_bypasses_routing(target);
-        });
-    return explicit_inbound_scope || native_vpn_bypass;
-}
-
-struct ConfigTransitionCleanupPlan final {
-    bool forwarded_scope_exact{false};
-    std::vector<std::string> native_source_cleanup_cidrs;
-    ConntrackDestinationRetirementCoverage normal_retirement;
-    ConntrackDestinationRetirementCoverage aggressive_retirement;
-};
-
-ConfigTransitionCleanupPlan prepare_config_transition_cleanup_plan(
-    bool previous_runtime_active,
-    const Config& previous_config,
-    const std::vector<RuleState>& previous_rules,
-    const AppliedListContentState& previous_list_content,
-    const std::vector<FirewallSourceEgressSnatSelector>&
-        previous_native_snat_selectors,
-    const std::vector<InternalVpnServer>& previous_internal_vpn_servers,
-    const std::vector<InternalVpnRuntimeTarget>&
-        previous_internal_vpn_targets,
-    const Config& next_config,
-    const DaemonRuntimeFirewallOperationState::CorePublication&
-        next_publication) {
-    ConfigTransitionCleanupPlan result;
-    const bool previous_forwarded_scope_restricted =
-        config_forwarded_scope_restricted(
-            previous_config,
-            previous_internal_vpn_servers,
-            previous_internal_vpn_targets);
-    const bool next_forwarded_scope_restricted =
-        config_forwarded_scope_restricted(
-            next_config,
-            next_publication.internal_vpn_servers,
-            next_publication.internal_vpn_service_targets);
-    result.forwarded_scope_exact = !next_forwarded_scope_restricted;
-    result.native_source_cleanup_cidrs =
-        changed_native_vpn_direct_egress_source_cidrs(
-            previous_native_snat_selectors,
-            next_publication.native_vpn_direct_egress_snat_selectors);
-
-    if (!previous_runtime_active ||
-        !reconnect_unmarked_flows_on_routing_change_enabled(next_config)) {
-        return result;
-    }
-
-    const auto previous_owned_lists =
-        reconnect_owned_flows_on_routing_change_list_names(previous_config);
-    const auto next_owned_lists =
-        reconnect_owned_flows_on_routing_change_list_names(next_config);
-    std::set<std::string> newly_enabled_owned_lists;
-    std::set_difference(
-        next_owned_lists.begin(),
-        next_owned_lists.end(),
-        previous_owned_lists.begin(),
-        previous_owned_lists.end(),
-        std::inserter(
-            newly_enabled_owned_lists,
-            newly_enabled_owned_lists.end()));
-
-    std::set<std::string> changed_list_names;
-    for (const auto& [list_name, next_destinations] :
-         next_publication.list_content_state.static_destinations) {
-        const auto previous =
-            previous_list_content.static_destinations.find(list_name);
-        if (previous == previous_list_content.static_destinations.end() ||
-            previous->second != next_destinations) {
-            changed_list_names.insert(list_name);
-        }
-    }
-    for (const auto& [list_name, previous_destinations] :
-         previous_list_content.static_destinations) {
-        const auto next =
-            next_publication.list_content_state.static_destinations.find(
-                list_name);
-        if (next ==
-                next_publication.list_content_state.static_destinations.end() ||
-            next->second != previous_destinations) {
-            changed_list_names.insert(list_name);
-        }
-    }
-    for (const auto& list_name :
-         next_publication.list_content_state.domain_entry_lists) {
-        if (previous_list_content.domain_entry_lists.count(list_name) == 0U) {
-            changed_list_names.insert(list_name);
-        }
-    }
-    for (const auto& list_name : previous_list_content.domain_entry_lists) {
-        if (next_publication.list_content_state.domain_entry_lists.count(
-                list_name) == 0U) {
-            changed_list_names.insert(list_name);
-        }
-    }
-    for (const auto& list_name :
-         next_publication.list_content_state
-             .truncated_static_destination_lists) {
-        if (previous_list_content.truncated_static_destination_lists.count(
-                list_name) == 0U) {
-            changed_list_names.insert(list_name);
-        }
-    }
-    for (const auto& list_name :
-         previous_list_content.truncated_static_destination_lists) {
-        if (next_publication.list_content_state
-                .truncated_static_destination_lists.count(list_name) == 0U) {
-            changed_list_names.insert(list_name);
-        }
-    }
-
-    const std::vector<RuleState> no_previous_rules;
-    const auto& comparison_rules =
-        previous_forwarded_scope_restricted &&
-            !next_forwarded_scope_restricted
-        ? no_previous_rules
-        : previous_rules;
-    const auto normal_plan =
-        plan_conntrack_destination_retirement(
-            comparison_rules,
-            next_publication.rules,
-            changed_list_names);
-    result.normal_retirement =
-        merge_conntrack_destination_retirement_coverage(
-            collect_conntrack_destination_retirement_coverage(
-                normal_plan,
-                next_publication.list_content_state),
-            collect_conntrack_destination_retirement_coverage(
-                normal_plan,
-                previous_list_content));
-
-    const auto owned_reconnect_lists =
-        plan_conntrack_owned_destination_reconnect(
-            previous_rules,
-            next_publication.rules,
-            next_owned_lists,
-            changed_list_names,
-            newly_enabled_owned_lists);
-    if (!owned_reconnect_lists.empty()) {
-        const auto owned_plan =
-            destination_retirement_plan_for_lists(
-                owned_reconnect_lists);
-        result.aggressive_retirement =
-            merge_conntrack_destination_retirement_coverage(
-                collect_conntrack_destination_retirement_coverage(
-                    owned_plan,
-                    next_publication.list_content_state),
-                collect_conntrack_destination_retirement_coverage(
-                    owned_plan,
-                    previous_list_content));
-    }
-    return result;
-}
 
 struct RuntimeFirewallStartRollbackResult final {
     std::atomic<bool> ready{false};
@@ -858,6 +696,12 @@ Daemon::Daemon(Config config,
     if (!hook_command_executor_) {
         hook_command_executor_ = default_hook_command_executor;
     }
+
+    std::string notice_error;
+    notification_store_ = std::make_shared<NotificationStateStore>(
+        (std::filesystem::path(config_path_).parent_path() / "notifications.json").string(),
+        &notice_error);
+    if (!notice_error.empty()) Logger::instance().warn("{}", notice_error);
 
     epoll_fd_ = epoll_create1(EPOLL_CLOEXEC);
     if (epoll_fd_ < 0) {
@@ -1296,6 +1140,19 @@ void Daemon::handle_ipc_control_requests() {
                     throw ipc::ControlProtocolError(
                         "test-routing requires a target");
                 }
+                std::string source_ip;
+                std::optional<RoutingProbeOptions> probe;
+                try {
+                    if (request.contains("source_ip")) {
+                        if (request.contains("http_probe"))
+                            throw std::invalid_argument("A device lookup cannot probe from the router");
+                        source_ip = routing_source(target, request.at("source_ip").get<std::string>());
+                    } else if (request.contains("http_probe")) {
+                        probe = routing_probe_options(target, request.at("http_probe"));
+                    }
+                } catch (const std::exception& error) {
+                    throw ipc::ControlProtocolError(error.what());
+                }
                 const RoutingTestDeadline operation_deadline =
                     std::chrono::steady_clock::now() +
                     kRoutingTestOperationTimeout;
@@ -1316,6 +1173,7 @@ void Daemon::handle_ipc_control_requests() {
                              client,
                              request_snapshot,
                              target,
+                             source_ip, probe,
                              operation_deadline,
                              snapshot = std::move(snapshot),
                              lease = std::move(*admitted)]() mutable {
@@ -1330,7 +1188,13 @@ void Daemon::handle_ipc_control_requests() {
                                         &snapshot.realized_rules,
                                         operation_deadline,
                                         snapshot.firewall_backend,
-                                        system_fib_lookup);
+                                        system_fib_lookup, &snapshot.outbound_marks, source_ip);
+                                    if (probe) {
+                                        result.http_probe = probe_routing_http_path(
+                                            result, snapshot.realized_rules, snapshot.config,
+                                            snapshot.outbound_marks, *probe, operation_deadline,
+                                            *default_http_transport(), system_fib_lookup);
+                                    }
                                     result.unapplied_draft =
                                         snapshot.unapplied_draft;
                                     if (result.unapplied_draft) {
@@ -1338,72 +1202,16 @@ void Daemon::handle_ipc_control_requests() {
                                             "An unapplied draft exists; diagnostics use the active applied configuration.");
                                     }
 
-                                    nlohmann::json entries =
-                                        nlohmann::json::array();
-                                    for (const auto& entry :
-                                         result.entries) {
-                                        nlohmann::json entry_json = {
-                                            {"ip", entry.ip},
-                                            {"expected_outbound",
-                                             entry.expected_outbound},
-                                            {"actual_outbound",
-                                             entry.actual_outbound},
-                                            {"ok", entry.ok},
-                                            {"evaluation",
-                                             routing_match_evaluation_code(
-                                                 entry.evaluation)},
-                                            {"unknown_conditions",
-                                             entry.unknown_conditions},
-                                        };
-                                        nlohmann::json kernel_route = {
-                                            {"route_status",
-                                             routing_fib_verdict_code(
-                                                 entry.fib.verdict)},
-                                            {"interface",
-                                             entry.fib.interface},
-                                            {"detail", entry.fib.detail},
-                                        };
-                                        kernel_route["fwmark"] =
-                                            entry.fib.fwmark.has_value()
-                                                ? nlohmann::json(
-                                                      *entry.fib.fwmark)
-                                                : nlohmann::json(nullptr);
-                                        kernel_route["table"] =
-                                            entry.fib.table.has_value()
-                                                ? nlohmann::json(
-                                                      *entry.fib.table)
-                                                : nlohmann::json(nullptr);
-                                        entry_json["kernel_route"] =
-                                            std::move(kernel_route);
-                                        if (entry.list_match.has_value()) {
-                                            entry_json["list_match"] = {
-                                                {"list",
-                                                 entry.list_match->list_name},
-                                                {"via",
-                                                 entry.list_match->via},
-                                            };
-                                        }
-                                        entries.push_back(
-                                            std::move(entry_json));
-                                    }
+                                    attach_probe_evidence(result, snapshot.config);
+                                    auto payload = routing_cli_payload(result);
+#ifdef WITH_API
+                                    append_cli_runtime_evidence(payload, result, snapshot.config, source_ip);
+#endif
                                     worker_response = {
-                                        {"protocol_version",
-                                         ipc::kControlProtocolVersion},
-                                        {"request_id",
-                                         request_snapshot.at("request_id")},
+                                        {"protocol_version", ipc::kControlProtocolVersion},
+                                        {"request_id", request_snapshot.at("request_id")},
                                         {"ok", true},
-                                        {"result",
-                                         {{"target", result.target},
-                                          {"config_scope", "active"},
-                                          {"unapplied_draft",
-                                           result.unapplied_draft},
-                                          {"resolved_ips",
-                                           result.resolved_ips},
-                                          {"entries",
-                                           std::move(entries)},
-                                          {"warnings", result.warnings},
-                                          {"dns_error",
-                                           result.dns_error}}},
+                                        {"result", std::move(payload)},
                                     };
                                 } catch (const RoutingTestTimeoutError& error) {
                                     worker_response =
@@ -2618,6 +2426,7 @@ void Daemon::handle_sigusr2() {
     schedule_netfilter_runtime_refresh(NetfilterRefreshReason::nat_only);
 }
 
+
 void Daemon::schedule_owned_snat_health_check() {
     if (owned_snat_health_task_id_ >= 0) {
         return;
@@ -2626,9 +2435,12 @@ void Daemon::schedule_owned_snat_health_check() {
         OWNED_SNAT_HEALTH_INTERVAL,
         [this]() { check_owned_snat_health(); },
         "owned-snat-health");
+    update_rule_schedule();
 }
 
 void Daemon::cancel_owned_snat_health_check() {
+    if (rule_schedule_task_id_ >= 0)
+        scheduler_->cancel(std::exchange(rule_schedule_task_id_, -1));
     if (owned_snat_health_task_id_ < 0) {
         return;
     }
@@ -2637,6 +2449,8 @@ void Daemon::cancel_owned_snat_health_check() {
 }
 
 void Daemon::check_owned_snat_health() {
+    // Fallback when registration of the short timer failed.
+    if (rule_schedule_task_id_ < 0) check_rule_schedule();
     if (should_run_periodic_netfilter_refresh(
             netfilter_refresh_task_id_ >= 0,
             pending_netfilter_refresh_reasons_ != 0U)) {
@@ -7328,63 +7142,27 @@ void Daemon::begin_preowned_runtime_firewall_config_generation(
                 committed_resolver_generation->list_cache_snapshot;
         }
 
-        const bool has_staged_draft = expected_staged_serialized.has_value();
-        const bool ordinary_rule_save =
-            publication_mode == RuntimeConfigGenerationPublicationMode::staged_save &&
-            !draft_rebase && !bootstrap_from_stopped &&
-            transaction->candidate_firewall_policy.mode == FirewallApplyMode::PreserveSets &&
-            !transaction->candidate_firewall_policy.force_clear_dynamic_sets;
-        const auto make_private_resolver_generation = [this, ordinary_rule_save, has_staged_draft,
-                &transaction, &committed_resolver_generation](
-            const PreparedRuntimeInputs& prepared,
-            std::shared_ptr<const ListCacheGenerationSnapshot> list_snapshot,
-            std::vector<std::string> trusted_interfaces,
-            std::uint64_t generation) {
-            RuntimeResolverGenerationInput input;
-            input.config = prepared.config;
-            input.keenetic_dns = prepared.keenetic_dns;
-            input.list_cache_snapshot = std::move(list_snapshot);
-            input.list_max_file_size_bytes =
-                max_file_size_bytes(prepared.config);
-            input.resolver_type =
-                firewall_->backend() == FirewallBackend::nftables
-                    ? ResolverType::DNSMASQ_NFTSET
-                    : ResolverType::DNSMASQ_IPSET;
-            input.ipv6_policy = resolver_ipv6_policy(
-                resolve_ipv6_support(prepared.config));
-            input.trusted_dns_interfaces =
-                std::move(trusted_interfaces);
-            input.generation = generation;
-            if (ordinary_rule_save && committed_resolver_generation) {
-                auto reused = reuse_rule_edit_generation(
-                    *committed_resolver_generation, input, has_staged_draft);
-                if (reused) {
-                    transaction->can_confirm_unchanged_dns = true;
-                    if (!applied_list_fingerprints_.empty()) {
-                        // The backend still compares its own committed
-                        // fingerprints and preflights every live set. Never
-                        // change the rollback policy or a destructive apply.
-                        transaction->candidate_firewall_policy.mode =
-                            FirewallApplyMode::RulesOnly;
-                    }
-                    return std::make_shared<const ResolverGenerationSnapshot>(
-                        std::move(*reused));
-                }
-            }
-            return std::make_shared<const ResolverGenerationSnapshot>(
-                prepare_resolver_generation(input));
-        };
-
+        const RuleEditAdmission edit{publication_mode == RuntimeConfigGenerationPublicationMode::staged_save,
+                                     bool(draft_rebase), bootstrap_from_stopped};
         ApplyTimer dns_plan(ApplyStage::dns_plan, candidate.apply_timings);
-        transaction->candidate_resolver_generation =
-            make_private_resolver_generation(
-                candidate,
-                transaction->candidate_list_cache_snapshot,
-                build_dnsmasq_trusted_interfaces(
-                    candidate.internal_vpn_resolution.effective_servers,
-                    candidate.internal_vpn_service_resolution
-                        .effective_targets),
-                transaction->candidate_runtime_generation);
+        auto resolver_input = make_resolver_input(
+            candidate.config, candidate.keenetic_dns,
+            transaction->candidate_list_cache_snapshot,
+            resolver_ipv6_policy(resolve_ipv6_support(candidate.config)),
+            build_dnsmasq_trusted_interfaces(
+                candidate.internal_vpn_resolution.effective_servers,
+                candidate.internal_vpn_service_resolution.effective_targets),
+            transaction->candidate_runtime_generation);
+        auto plan = plan_rule_edit_generation(
+            std::move(resolver_input),
+            edit.base(committed_resolver_generation.get()),
+            transaction->candidate_firewall_policy, expected_staged_serialized.has_value(),
+            !applied_list_fingerprints_.empty(), [this](auto&& input) {
+                return prepare_resolver_generation(std::move(input));
+            });
+        transaction->candidate_resolver_generation = std::move(plan.resolver);
+        transaction->can_confirm_unchanged_dns = plan.verify_unchanged_dns;
+        transaction->candidate_firewall_policy.mode = plan.mode;
         dns_plan.finish();
         if (!bootstrap_from_stopped) {
             transaction->rollback_resolver_generation =
@@ -8199,6 +7977,8 @@ bool Daemon::publish_prepared_runtime_firewall_config_candidate(
         schedule_lists_autoupdate();
         if (bootstrap_from_stopped) {
             schedule_owned_snat_health_check();
+        } else {
+            update_rule_schedule();
         }
         schedule_internal_vpn_catalog_refresh_if_needed(
             transaction->candidate.internal_vpn_resolution.state,
@@ -9443,34 +9223,20 @@ void Daemon::dispatch_runtime_firewall_worker_attempt(
                           : state.keenetic_dns_refresh_transaction
                                 ->rollback_view.snapshot)
                    : active_keenetic_dns_.snapshot);
-        if (config_generation_previous_publication) {
-            transaction.previous_rules =
-                config_generation_previous_publication->rules;
-            transaction.previous_list_usage =
-                config_generation_previous_publication->list_usage;
+        // Full staging cannot fall back to RulesOnly. Don't copy the old
+        // lists and rules into that worker; rollback has its own publication.
+        const auto& prior = config_generation_previous_publication;
+        if (transaction.requested_mode == FirewallApplyMode::RulesOnly) {
+            transaction.previous_rules = prior ? prior->rules : firewall_state_.get_rules();
+            transaction.previous_list_usage = prior ? prior->list_usage : applied_list_usage_;
             transaction.previous_list_content_state =
-                config_generation_previous_publication
-                    ->list_content_state;
+                prior ? prior->list_content_state : applied_list_content_state_;
             transaction.previous_list_fingerprints =
-                config_generation_previous_publication
-                    ->list_fingerprints;
-            transaction
-                .previous_native_vpn_direct_egress_snat_selectors =
-                    config_generation_previous_publication
-                        ->native_vpn_direct_egress_snat_selectors;
-        } else {
-            transaction.previous_rules =
-                firewall_state_.get_rules();
-            transaction.previous_list_usage = applied_list_usage_;
-            transaction.previous_list_content_state =
-                applied_list_content_state_;
-            transaction.previous_list_fingerprints =
-                applied_list_fingerprints_;
-            transaction
-                .previous_native_vpn_direct_egress_snat_selectors =
-                    conntrack_cleanup_coordinator_
-                        .committed_native_vpn_direct_egress_snat_selectors();
+                prior ? prior->list_fingerprints : applied_list_fingerprints_;
         }
+        transaction.previous_native_vpn_direct_egress_snat_selectors = prior
+            ? prior->native_vpn_direct_egress_snat_selectors
+            : conntrack_cleanup_coordinator_.committed_native_vpn_direct_egress_snat_selectors();
 
         generation_snapshot.route.route_epoch =
             routing_observation_epoch_.load(std::memory_order_acquire);
@@ -9512,24 +9278,10 @@ void Daemon::dispatch_runtime_firewall_worker_attempt(
                 };
         }
 
-        const auto route_config =
-            transaction.config.route.value_or(RouteConfig{});
-        const bool has_explicit_inbound_scope =
-            route_config.inbound_interfaces.has_value() &&
-            !route_config.inbound_interfaces->empty();
-        const bool has_native_vpn_bypass = std::any_of(
-            transaction.effective_internal_vpn_servers.begin(),
-            transaction.effective_internal_vpn_servers.end(),
-            [](const InternalVpnServer& server) {
-                return !server.process_clients;
-            }) || std::any_of(
-            transaction.effective_internal_vpn_targets.begin(),
-            transaction.effective_internal_vpn_targets.end(),
-            [](const InternalVpnRuntimeTarget& target) {
-                return internal_vpn_target_bypasses_routing(target);
-            });
         transaction.forwarded_scope_allows_unmarked_cleanup =
-            !has_explicit_inbound_scope && !has_native_vpn_bypass;
+            !config_forwarded_scope_restricted(
+                transaction.config, transaction.effective_internal_vpn_servers,
+                transaction.effective_internal_vpn_targets);
 
         generation_snapshot.cleanup.inspect_owned_snat =
             runtime_firewall_lifecycle_observes_owned_snat(

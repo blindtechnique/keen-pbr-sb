@@ -7,6 +7,10 @@ import type { ComponentProps } from "react"
 import { createRoot } from "react-dom/client"
 import { NfqwsPage, StrategiesEditor } from "@/pages/nfqws-page"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { AppSidebar } from "@/components/app-sidebar"
+import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
+import { LanguageProvider } from "@/components/language-provider"
+import { ThemeProvider } from "@/components/theme-provider"
 import { initI18n } from "@/i18n"
 
 const client = new QueryClient({
@@ -38,7 +42,20 @@ await initI18n()
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>
     <TooltipProvider>
-      {location.search === "?profiles" ? <NfqwsPage /> : <Fixture />}
+      {location.search === "?menu" ? (
+        <LanguageProvider>
+          <ThemeProvider>
+            <SidebarProvider>
+              <SidebarTrigger />
+              <AppSidebar />
+            </SidebarProvider>
+          </ThemeProvider>
+        </LanguageProvider>
+      ) : location.search === "?profiles" ? (
+        <NfqwsPage />
+      ) : (
+        <Fixture />
+      )}
     </TooltipProvider>
   </QueryClientProvider>
 )

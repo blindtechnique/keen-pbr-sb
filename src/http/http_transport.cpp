@@ -14,6 +14,15 @@
 #include <sys/socket.h>
 
 namespace keen_pbr3 {
+
+bool http3_diagnostic_supported() noexcept {
+#if LIBCURL_VERSION_NUM >= 0x075800 && defined(CURL_VERSION_HTTP3)
+    const auto* version = curl_version_info(CURLVERSION_NOW);
+    return version && version->version_num >= 0x075800 && (version->features & CURL_VERSION_HTTP3);
+#else
+    return false;
+#endif
+}
 namespace {
 struct EasyDeleter { void operator()(CURL* curl) const { if (curl) curl_easy_cleanup(curl); } };
 struct SlistDeleter { void operator()(curl_slist* list) const { if (list) curl_slist_free_all(list); } };
@@ -256,6 +265,12 @@ HttpTransportResponse LibcurlHttpTransport::perform(const HttpTransportRequest& 
     TransferContext context{&request, &response};
     char error_buffer[CURL_ERROR_SIZE] = {};
     setopt(curl.get(), CURLOPT_URL, request.url.c_str());
+    if (request.http3_only) {
+        if (!http3_diagnostic_supported()) throw HttpTransportError("HTTP/3 unavailable");
+#if LIBCURL_VERSION_NUM >= 0x075800 && defined(CURL_VERSION_HTTP3)
+        setopt(curl.get(), CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_3ONLY));
+#endif
+    }
     setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
     setopt(curl.get(), CURLOPT_TIMEOUT_MS, request.timeout_ms);
     setopt(curl.get(), CURLOPT_USERAGENT, request.user_agent.c_str());
@@ -361,6 +376,14 @@ HttpTransportResponse LibcurlHttpTransport::perform(const HttpTransportRequest& 
         tls_seconds > 0) {
         response.tls_elapsed = transfer_time(curl.get(), CURLINFO_APPCONNECT_TIME);
     }
+#if LIBCURL_VERSION_NUM >= 0x075800 && defined(CURL_VERSION_HTTP3)
+    if (request.http3_only) {
+        long negotiated = 0;
+        if (curl_easy_getinfo(curl.get(), CURLINFO_HTTP_VERSION, &negotiated) != CURLE_OK ||
+            negotiated != CURL_HTTP_VERSION_3)
+            throw HttpTransportError("HTTP/3 not negotiated");
+    }
+#endif
     return response;
 }
 

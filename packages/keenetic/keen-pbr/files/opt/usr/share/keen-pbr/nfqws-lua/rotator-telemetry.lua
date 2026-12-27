@@ -1277,6 +1277,51 @@ do
         if now-e.first_failure > 120 then e.failures=0 end
         return false
     end
+    -- Passive startup history is deliberately separate from trials and from
+    -- circular's decisions. Never retain the connection/packet or a URL.
+    local history, cursor = {}, 0
+    -- Do not let a malformed SNI invalidate every other row in the snapshot.
+    -- This filter is confined to the optional observer, not strategy selection.
+    local function trace_host(name)
+        if not name or #name>253 or name:find("..",1,true) or name:sub(1,1)=="." then return end
+        for label in name:gmatch("[^.]+") do
+            if #label>63 or label:sub(1,1)=="-" or label:sub(-1)=="-" then return end
+        end
+        return name
+    end
+    local function trace_line(w, reason, now)
+        local age=now-w.since
+        if age<0 or age>95 then return end
+        local rx=w.bytes or 0
+        local tx=(w.packets or 0)-(w.sent or 0)
+        local status=reason or (w.last and "sampling" or "waiting")
+        if status=="small_replies" and rx==0 then status="no_rx" end
+        if not reason and w.last and now-w.last>4 then status="unknown" end
+        if status=="sampling" and w.quiet then status="trickle" end
+        return table.concat({w.id,w.endpoint.key,w.variant,w.name,w.since,now,
+            w.last or 0,w.base or 0,rx,tx,w.retries,w.first32 or -1,status}," ")
+    end
+    local function record(w,reason,now)
+        if not w.name then return end
+        local line=trace_line(w,reason,now)
+        if line then
+            cursor=cursor%64+1
+            history[cursor]={time=now,line=line}
+        end
+    end
+    local function history_tick(now,publish)
+        local lines={generation.." "..now}
+        for i,row in pairs(history) do
+            if now<row.time or now-row.time>=900 then history[i]=nil
+            else lines[#lines+1]=row.line end
+        end
+        for _,w in pairs(watches) do
+            if w.endpoint and not w.session and w.name then
+                lines[#lines+1]=trace_line(w,nil,now)
+            end
+        end
+        publish("video-history-v1",table.concat(lines,"\n").."\n")
+    end
     function cdn.tick(now,publish)
         local ms=uptime()
         for k,e in pairs(endpoints) do
@@ -1310,6 +1355,7 @@ do
             end
         end
         publish("cdn-v1",table.concat(rows,"\n").."\n")
+        pcall(history_tick,now,publish)
     end
 
     -- Never turn a missing sample into a failure. Independent attempts must
@@ -1318,6 +1364,7 @@ do
         local e=w.endpoint
         if not e or endpoints[e.key]~=e or now<w.since or now-w.since>95 then return end
         local bytes=w.bytes or 0
+        if reason and not w.session then pcall(record,w,reason,now) end
         if w.id>=e.latest then
             e.bytes,e.elapsed,e.seen,e.variant=bytes,math.max(0,now-w.since),now,w.variant
             e.reason=reason or (w.last and "sampling" or "waiting")
@@ -1375,6 +1422,7 @@ do
         if not port or count(watches)>=64 then return end
         serial=serial+1
         local w={id=serial,endpoint=e,variant=v,since=os.time(),server=e.server,
+            name=trace_host(d.track.hostname),
             tuple=e.client.." "..port.." "..e.server..(tcp and " tcp" or ""),
             seq=tcp and tcp.th_seq,ack=tcp and tcp.th_ack,retries=0}
         if t then
@@ -1708,10 +1756,22 @@ local function observe(w, now, packets, bytes)
     if not w.last then
         w.first, w.base, w.sent = now, bytes, packets
     end
+    -- For display only: small continued requests on a partially loaded TCP
+    -- stream. Do not feed this provisional signal into either learner.
+    if w.seq and w.name and not w.session then
+        if not w.anchor or now-w.last>2 or bytes-w.anchor_rx>=4096 or
+                now-w.active_tx>2 or bytes<16384 then
+            w.anchor,w.anchor_rx,w.active_tx,w.tx_samples=now,bytes,now,0
+        elseif packets>w.packets then
+            w.active_tx,w.tx_samples=now,w.tx_samples+1
+        end
+        w.quiet=now-w.anchor>=8 and w.tx_samples>=4 and now-w.active_tx<=1
+    end
     w.last, w.packets, w.bytes = now, packets, bytes
     -- Two separate 32 KiB advances; one big sample plus keepalives is not enough.
     if not w.checkpoint and bytes - w.base >= 32768 then
         w.checkpoint = bytes
+        if w.endpoint and not w.session then w.first32=now-w.since end
     elseif w.checkpoint and bytes - w.checkpoint >= 32768 then
         return "growth"
     end

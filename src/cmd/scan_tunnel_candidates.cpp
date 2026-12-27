@@ -1,4 +1,5 @@
 #include "scan_tunnel_candidates.hpp"
+#include "terminal.hpp"
 
 #include "../health/differential_probe.hpp"
 #include "../health/nfqws_scan_source.hpp"
@@ -16,34 +17,36 @@ namespace {
 
 void print_report(const TunnelScanReport& report,
                   const std::string& outbound_tag) {
-    std::cout << "\nProbed " << report.probed << " host(s) against "
+    const terminal::Style s(STDOUT_FILENO);
+    std::cout << s.label("\nПроверено: ", "\nProbed ") << report.probed << s.label("; туннель: ", " host(s) against ")
               << outbound_tag << "; " << report.remaining
-              << " left for the next pass.\n\n";
+              << s.label(" осталось до следующего прохода.\n\n", " left for the next pass.\n\n");
 
     if (report.proposals.empty()) {
-        std::cout << "No host needs this tunnel.\n";
+        std::cout << s.label("Не найдено адресов, которым поможет этот туннель.\n", "No host needs this tunnel.\n");
     } else {
-        std::cout << "These answered only through the tunnel:\n\n";
+        std::cout << s.label("Ответили только через туннель:\n\n", "These answered only through the tunnel:\n\n");
         for (const auto& proposal : report.proposals) {
             std::cout << "  " << proposal.host << "\n";
-            std::cout << "      nfqws2 failures: " << proposal.failures;
-            if (proposal.dpi_specific) std::cout << ", redirected elsewhere";
+            std::cout << s.label("      Ошибок nfqws2: ", "      nfqws2 failures: ") << proposal.failures;
+            if (proposal.dpi_specific) std::cout << s.label(", перенаправление", ", redirected elsewhere");
             if (proposal.nfqws_was_asked) {
-                std::cout << ", already in nfqws2's own hostlist";
+                std::cout << s.label(", уже в списке nfqws2", ", already in nfqws2's own hostlist");
             }
-            std::cout << "\n      direct: " << proposal.direct_detail << "\n";
+            std::cout << s.label("\n      напрямую: ", "\n      direct: ") << proposal.direct_detail << "\n";
         }
         std::cout
-            << "\nNothing was changed. A host that works through a tunnel is\n"
+            << s.label("\nМаршруты не изменены. Проверьте адреса, прежде чем добавлять их в туннель.\n",
+                "\nNothing was changed. A host that works through a tunnel is\n"
                "not automatically a host you want there - check the list before\n"
-               "routing any of it.\n";
+               "routing any of it.\n");
     }
 
-    std::cout << "\nOther answers: " << report.down_everywhere
-              << " unreachable everywhere, " << report.works_without_help
-              << " already working, " << report.tunnel_broken
-              << " tunnel at fault, " << report.inconclusive
-              << " could not be proved.\n";
+    std::cout << s.label("\nДругие результаты: ", "\nOther answers: ") << report.down_everywhere
+              << s.label(" недоступно в обоих случаях, ", " unreachable everywhere, ") << report.works_without_help
+              << s.label(" работает напрямую, ", " already working, ") << report.tunnel_broken
+              << s.label(" ошибок туннеля, ", " tunnel at fault, ") << report.inconclusive
+              << s.label(" без однозначного результата.\n", " could not be proved.\n");
 }
 
 }  // namespace
@@ -70,16 +73,18 @@ std::optional<Outbound> find_scan_outbound(const std::vector<Outbound>& outbound
 
 int run_scan_tunnel_candidates(const Config& config,
                                const ScanTunnelCandidatesOptions& options) {
+    const terminal::Style s(STDOUT_FILENO), err(STDERR_FILENO);
     const auto outbound = find_scan_outbound(
         config.outbounds.value_or(std::vector<Outbound>{}), options.outbound_tag);
     if (!outbound.has_value()) {
-        std::cerr << "Unknown outbound: " << options.outbound_tag << "\n";
+        std::cerr << err.label("Неизвестный выход: ", "Unknown outbound: ") << options.outbound_tag << "\n";
         return 1;
     }
     if (!outbound->interface.has_value() || outbound->interface->empty()) {
-        std::cerr << "Outbound " << options.outbound_tag
-                  << " has no interface to pin a probe to; a mark alone would\n"
-                     "measure whatever routing happened to pick.\n";
+        std::cerr << err.label("Выход ", "Outbound ") << options.outbound_tag
+                  << err.label(" не имеет интерфейса для проверки. Укажите туннель с интерфейсом.\n",
+                " has no interface to pin a probe to; a mark alone would\n"
+                     "measure whatever routing happened to pick.\n");
         return 1;
     }
 
@@ -88,21 +93,24 @@ int run_scan_tunnel_candidates(const Config& config,
     if (!source_result.source.has_value()) {
         switch (source_result.error) {
             case NfqwsScanSourceError::config_unreadable:
-                std::cerr << "Cannot read " << kNfqwsConfigPath
-                          << "; without it there is no list of what nfqws2 has\n"
-                             "been failing on.\n";
+                std::cerr << err.label("Не удалось прочитать ", "Cannot read ") << kNfqwsConfigPath
+                          << err.label("; без файла не определить, где не справился nfqws2.\n",
+                "; without it there is no list of what nfqws2 has\n"
+                             "been failing on.\n");
                 break;
             case NfqwsScanSourceError::no_debug_log:
                 std::cerr
-                    << "nfqws2 is not writing its auto-hostlist decisions "
+                    << err.label("nfqws2 не записывает решения. Добавьте --hostlist-auto-debug=<файл> в его настройки.\n",
+                "nfqws2 is not writing its auto-hostlist decisions "
                        "anywhere.\n"
                        "Add --hostlist-auto-debug=<file> to its configuration; "
-                       "this\ncommand has nothing to read without it.\n";
+                       "this\ncommand has nothing to read without it.\n");
                 break;
             case NfqwsScanSourceError::no_isp_interface:
                 std::cerr
-                    << "Cannot tell which device faces the provider; the "
-                       "direct\nleg would prove nothing.\n";
+                    << err.label("Не удалось определить интерфейс провайдера для прямой проверки.\n",
+                "Cannot tell which device faces the provider; the "
+                       "direct\nleg would prove nothing.\n");
                 break;
             case NfqwsScanSourceError::ok:
                 break;
@@ -113,7 +121,7 @@ int run_scan_tunnel_candidates(const Config& config,
 
     const auto log = read_whole_file(source.log_path);
     if (log.empty()) {
-        std::cerr << "Nothing recorded in " << source.log_path << " yet.\n";
+        std::cerr << err.label("Пока нет записей в ", "Nothing recorded in ") << source.log_path << err.label(".\n", " yet.\n");
         return 1;
     }
 
@@ -127,8 +135,8 @@ int run_scan_tunnel_candidates(const Config& config,
     while (std::getline(log_lines, line)) lines.push_back(line);
     scan.observe(lines);
 
-    std::cout << "Read " << lines.size() << " line(s) from " << source.log_path
-              << "; " << scan.queued() << " host(s) worth probing.\n";
+    std::cout << s.label("Прочитано: ", "Read ") << lines.size() << s.label(" строк из ", " line(s) from ") << source.log_path
+              << "; " << scan.queued() << s.label(" адресов для проверки.\n", " host(s) worth probing.\n");
 
     auto transport = default_http_transport();
     const auto probe = [&](const std::string& host) {

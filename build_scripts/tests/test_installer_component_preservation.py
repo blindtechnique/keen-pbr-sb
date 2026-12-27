@@ -80,6 +80,106 @@ die() {{ printf '%s\\n' "$*" >&2; exit 1; }}
         self.assertEqual(result.stdout.strip(), "old-working-version")
         self.assertEqual(list((self.opt / "bin").glob(".keen-pbr-sing-box.*")), [])
 
+    def run_wget(self, updater, *, opt="", path="", openssl=True, wget_status=0, language="ru"):
+        """Extract only the real download and error paths; all tools are local fixtures."""
+        installed = self.opt / "bin/wget"
+        fallback = self.root / "system-wget"
+        for binary, variant in ((installed, opt), (fallback, path)):
+            binary.unlink(missing_ok=True)
+            if variant:
+                self.executable(binary, f"""echo "${{0##*/}}:$*" >&3
+case "$1" in
+    --version)
+        case '{variant}' in
+            ssl) printf 'GNU Wget 1.24\\n+digest +https\\n+ipv6 +ssl/openssl\\n' ;;
+            nossl) echo 'GNU Wget 1.24 -https -ssl https://example.invalid' ;;
+            *) exit 1 ;;
+        esac ;;
+    --help)
+        echo 'BusyBox: wget [URL]' >&2
+        if [ '{variant}' = busyssl ]; then echo '[--no-check-certificate]' >&2; fi ;;
+    *) exit {wget_status} ;;
+esac
+""")
+        if updater:
+            source = (ROOT / "packages/keenetic/keen-pbr/files/opt/usr/lib/keen-pbr/self-update.sh").read_text()
+            names = ("select_https_wget", "fetch_url", "cleanup")
+            setup = """finished=0 RUN_FILE_OWNED=0 WORK_DIR= LOCK_TOKEN= download_problem=
+write_state() { echo "state:$3"; }
+trap cleanup EXIT"""
+            call = 'fetch_url "test path" https://example.invalid/file'
+        else:
+            source = SOURCE
+            names = ("select_https_wget", "fetch", "say", "die")
+            setup = "UPDATE_DOWNLOAD_OVERRIDE_PRESENT="
+            call = 'fetch https://example.invalid/file "test path"'
+        functions = "\n".join(function(name, source) for name in names).replace("/opt/", str(self.opt) + "/")
+        script = f"""set -eu
+unset KEEN_PBR_UPDATE_OUTBOUND
+# Trace calls separately even when a feature probe suppresses stderr.
+exec 3>&2
+HTTPS_WGET= INSTALL_LANGUAGE={language}
+command() {{
+    case "$2" in
+        wget) [ -x '{fallback}' ] && echo '{fallback}' ;;
+        openssl) {'true' if openssl else 'false'} ;;
+        *) return 1 ;;
+    esac
+}}
+{functions}
+{setup}
+{call}
+{call}
+"""
+        return subprocess.run([shutil.which("busybox"), "sh", "-c", script],
+                              capture_output=True, text=True, timeout=5)
+
+    def test_https_wget_prefers_entware_and_checks_the_actual_tool_once(self):
+        for updater in (False, True):
+            with self.subTest(updater=updater):
+                result = self.run_wget(updater, opt="ssl", path="nossl")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                timeout = 30 if updater else 60
+                self.assertEqual(result.stderr.count("wget:--version"), 1)
+                self.assertNotIn("system-wget", result.stderr)
+                self.assertEqual(result.stderr.count(
+                    f"wget:-T {timeout} -O test path https://example.invalid/file"), 2)
+                self.assertNotIn("no-check-certificate", result.stderr)
+
+    def test_https_wget_rejects_plain_http_before_download_and_surfaces_fix(self):
+        for updater in (False, True):
+            for opt, path, openssl in (("nossl", "", True), ("", "busy", True),
+                                        ("nossl", "busyssl", False), ("", "", True)):
+                with self.subTest(updater=updater, opt=opt, path=path, openssl=openssl):
+                    result = self.run_wget(updater, opt=opt, path=path, openssl=openssl)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn(":-T ", result.stderr)
+                    self.assertIn("opkg install wget-ssl ca-certificates", result.stderr)
+                    if updater:
+                        self.assertIn("state:", result.stdout)
+                        self.assertIn("wget-ssl", result.stdout)
+        error = self.run_wget(False, path="nossl", language="en")
+        self.assertIn("HTTPS-capable wget", error.stderr)
+
+    def test_https_wget_path_fallback_and_busybox_openssl(self):
+        for updater in (False, True):
+            for path in ("ssl", "busyssl"):
+                with self.subTest(updater=updater, path=path):
+                    result = self.run_wget(updater, opt="nossl", path=path)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stderr.count("system-wget:-T "), 2)
+                    self.assertNotIn("no-check-certificate", result.stderr)
+
+    def test_https_wget_network_or_tls_failure_is_not_a_capability_error(self):
+        for updater in (False, True):
+            for code in (4, 5, 8):
+                with self.subTest(updater=updater, code=code):
+                    result = self.run_wget(updater, opt="ssl", path="ssl", wget_status=code)
+                    self.assertEqual(result.returncode, code)
+                    self.assertNotIn("wget-ssl", result.stdout + result.stderr)
+                    self.assertNotIn("system-wget", result.stderr)
+                    self.assertEqual(result.stderr.count("wget:-T "), 1)
+
     def test_download_curl_hides_progress_but_preserves_errors_and_exit_status(self):
         updater = (ROOT / "packages/keenetic/keen-pbr/files/opt/usr/lib/keen-pbr/self-update.sh").read_text()
         url = "https://example.invalid/release.ipk?fixture=1&version=2"

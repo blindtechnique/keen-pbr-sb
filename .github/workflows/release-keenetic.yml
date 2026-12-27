@@ -35,9 +35,10 @@ jobs:
       build_matrix: ${{ steps.resolve.outputs.build_matrix }}
     steps:
       - name: Checkout workflow source
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Resolve immutable build source
         id: resolve
@@ -50,6 +51,12 @@ jobs:
             --sha "$GITHUB_SHA" \
             --release-tag="$REQUESTED_RELEASE_TAG" \
             --github-output "$GITHUB_OUTPUT"
+
+      - name: Check public IP registry readiness before packaging
+        if: github.event_name != 'pull_request'
+        env:
+          PROBE_IP_PUBLIC_KEY: ${{ vars.PROBE_IP_PUBLIC_KEY }}
+        run: python3 -I build_scripts/probe_ip_feed.py --check-published
 
       - name: Test release source selection and workflow wiring
         run: >-
@@ -66,17 +73,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          persist-credentials: false
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.3.14
 
       - name: Set up Node for backend API code generation
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22
 
@@ -98,7 +106,7 @@ jobs:
           sh build_scripts/build-frontend.sh "$PWD" "$PWD/frontend/dist"
 
       - name: Upload frontend bundle
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: frontend-dist
           path: frontend/dist
@@ -117,9 +125,10 @@ jobs:
       CCACHE_MAXSIZE: 2G
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          persist-credentials: false
 
       - name: Install native build dependencies
         run: |
@@ -136,7 +145,7 @@ jobs:
             zlib1g-dev
 
       - name: Restore native compiler cache
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: .cache/ccache/gcc
           key: ${{ runner.os }}-${{ runner.arch }}-gcc-v1-${{ needs.resolve-source.outputs.source_sha }}-${{ github.run_id }}
@@ -169,6 +178,9 @@ jobs:
 
       - name: Run IPK validator unit tests
         run: python3 -m unittest build_scripts.tests.test_validate_keenetic_ipk -v
+
+      - name: Check release inventories and independent evidence
+        run: python3 -m unittest build_scripts.tests.test_release_inventory build_scripts.tests.test_import_probe_ip build_scripts.tests.test_probe_ip_feed
 
       - name: Show native compiler cache results
         if: always()
@@ -249,9 +261,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          persist-credentials: false
 
       - name: Install native build dependencies
         run: |
@@ -293,9 +306,10 @@ jobs:
       CCACHE_MAXSIZE: 1G
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          persist-credentials: false
 
       - name: Install Clang build dependencies
         run: |
@@ -310,7 +324,7 @@ jobs:
             zlib1g-dev
 
       - name: Restore Clang compiler cache
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: .cache/ccache/clang
           key: ${{ runner.os }}-${{ runner.arch }}-clang-v1-${{ needs.resolve-source.outputs.source_sha }}-${{ github.run_id }}
@@ -339,9 +353,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          persist-credentials: false
 
       - name: Run Docker and network namespace integration suite
         run: make firewall-it
@@ -360,12 +375,13 @@ jobs:
       SOURCE_SHA: ${{ needs.resolve-source.outputs.source_sha }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          persist-credentials: false
 
       - name: Download frontend bundle
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: frontend-dist
           # Keep workflow artifacts outside the checkout. Build identity treats
@@ -379,7 +395,7 @@ jobs:
           cp -a "$RUNNER_TEMP/frontend-dist/." frontend/dist/
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: "1.22"
           # This module currently uses only the Go standard library, so there
@@ -389,6 +405,7 @@ jobs:
       - name: Build ${{ matrix.config }} IPK
         env:
           KEENETIC_CONFIG: ${{ matrix.config }}
+          PROBE_IP_PUBLIC_KEY: ${{ vars.PROBE_IP_PUBLIC_KEY }}
         run: |
           KEEN_PBR_RELEASE_OVERRIDE="$(bash build_scripts/resolve-version.sh release "$PWD")"
           export KEEN_PBR_RELEASE_OVERRIDE
@@ -422,8 +439,20 @@ jobs:
             sh /workspace/tests/package_it/run-built-ipk-lifecycle.sh \
               "/workspace/${IPK_NAME#./}"
 
+      - name: Record package and build dependencies
+        run: |
+          python3 -m build_scripts.release_inventory keen-pbr_*.ipk \
+            --arch "${{ matrix.arch }}" --source "$SOURCE_SHA" --output inventory
+
+      - name: Upload dependency reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-inventory-${{ matrix.config }}
+          path: inventory/*.json
+          if-no-files-found: error
+
       - name: Upload ${{ matrix.config }} IPK
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: keenetic-ipk-${{ matrix.config }}
           path: keen-pbr_*.ipk
@@ -434,12 +463,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: "1.22"
           cache: false
@@ -469,13 +499,14 @@ jobs:
       SOURCE_SHA: ${{ needs.resolve-source.outputs.source_sha }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Checkout reviewed release signing tools
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
           path: .release-signing-tools
@@ -486,7 +517,7 @@ jobs:
           persist-credentials: false
 
       - name: Download all Keenetic IPKs
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: keenetic-ipk-*
           path: release-assets
@@ -584,13 +615,14 @@ jobs:
       SOURCE_SHA: ${{ needs.resolve-source.outputs.source_sha }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Checkout reviewed release signing tools
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
           path: .release-signing-tools
@@ -601,7 +633,7 @@ jobs:
           persist-credentials: false
 
       - name: Download all candidate IPKs
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: keenetic-ipk-*
           merge-multiple: true
@@ -652,7 +684,7 @@ jobs:
             --build "github-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
       - name: Upload stable candidate workflow artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: keen-pbr-stable-candidate-ipk
           path: |
@@ -703,13 +735,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-source.outputs.source_sha }}
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Checkout reviewed release signing tools
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
           path: .release-signing-tools
@@ -720,7 +753,7 @@ jobs:
           persist-credentials: false
 
       - name: Download all alpha IPKs
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: keenetic-ipk-*
           merge-multiple: true
@@ -781,7 +814,7 @@ jobs:
             --build "github-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
       - name: Upload alpha workflow artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: keen-pbr-alpha-ipk
           path: |

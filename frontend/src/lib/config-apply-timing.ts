@@ -1,8 +1,20 @@
-// A single local User Timing entry, with no draft, URL or response data.
-const name = "keen-pbr:apply"
-
+// One browser-local duration per operation. Never include a URL, identity,
+// request contents or response data; instrumentation must not block a login.
 export function startApplyTiming(clock = globalThis.performance) {
-  const start = clock?.now?.()
+  return startPanelTiming("apply", clock)
+}
+
+export function startPanelTiming(
+  operation: "apply" | "auth-status" | "login",
+  clock = globalThis.performance
+) {
+  const name = `keen-pbr:${operation}`
+  let start: number | undefined
+  try {
+    start = clock?.now?.()
+  } catch {
+    // User Timing can be unavailable in a restricted webview.
+  }
   return () => {
     if (start === undefined) return
     try {

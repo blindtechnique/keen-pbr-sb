@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
 #include "../src/daemon/runtime_resolver_generation_snapshot.hpp"
+#include "../src/dns/device_dns_policy.hpp"
+#include "../src/daemon/runtime_rule_edit_plan.hpp"
 #include "../src/runtime/runtime_state_machine.hpp"
 
 #include <memory>
@@ -58,6 +60,69 @@ TEST_CASE("resolver hash and dnsmasq stream use the same reserved DNS port") {
     CHECK(output.str().find("server=" + endpoint) != std::string::npos);
     CHECK(output.str().find("server=/site.example/" + endpoint) != std::string::npos);
     CHECK(gen.compute_config_hash() == snapshot.expected_hash);
+}
+
+TEST_CASE("device DNS shares dnsmasq domain sources and preserves the previous generation") {
+    auto dns = nlohmann::json::parse(R"({
+        "servers":[{"tag":"primary","address":"192.0.2.53","domains":["forced.test"]}],
+        "fallback":["primary"],"system_resolver":{"address":"127.0.0.1"},
+        "rules":[{"list":["special"],"servers":["primary"]}],
+        "dns_test_server":{"listen":"127.0.0.88:12153"}
+    })").get<DnsConfig>();
+    auto route = nlohmann::json::parse(R"({"rules":[
+        {"list":["found","special"],"outbound":"vpn"},
+        {"list":["disabled"],"outbound":"wan","enabled":false}]})").get<RouteConfig>();
+    std::map<std::string,ListConfig> lists;
+    lists["special"].domains = std::vector<std::string>{"stream.test"};
+    lists["found"].domains = std::vector<std::string>{"*.video.test", "image.test"};
+    lists["found"].ttl_ms = 90000;
+    lists["disabled"].domains = std::vector<std::string>{"disabled.test"};
+    auto cache = std::make_shared<ListCacheGenerationSnapshot>();
+    ListStreamer streamer(4096, cache);
+    DnsServerRegistry registry(dns);
+    for (const auto backend : {ResolverType::DNSMASQ_IPSET, ResolverType::DNSMASQ_NFTSET}) {
+        DnsmasqGenerator gen(registry, streamer, route, dns, lists, backend);
+        std::shared_ptr<const DeviceDnsPolicy> policy;
+        const auto hash = gen.compute_config_hash(&policy);
+        std::ostringstream rendered;
+        gen.generate(rendered);
+        CHECK(rendered.str().find(hash) != std::string::npos);
+        REQUIRE(policy);
+        CHECK(policy->use_router("api.forced.test"));
+        CHECK(policy->use_router("m.stream.test"));
+        CHECK(policy->use_router("hello.check.keen.pbr"));
+        CHECK(policy->use_router("use-application-dns.net"));
+        CHECK_FALSE(policy->use_router("notstream.test"));
+        CHECK_FALSE(policy->use_router("cdn.video.test"));
+        dns_wire::ParsedResponse answer;
+        answer.qname = "cdn.video.test";
+        answer.addresses.push_back({4,{192,0,2,42},30});
+        std::vector<nfnl::SetAdd> adds;
+        REQUIRE(policy->collect(answer, adds));
+        REQUIRE(adds.size() == 1);
+        CHECK(adds.front().set_name == "kpbr4d_found");
+        CHECK(adds.front().timeout_s == 90);
+        CHECK(rendered.str().find(adds.front().set_name) != std::string::npos);
+        auto later = lists;
+        later["found"].domains = std::vector<std::string>{"new.test"};
+        later["special"].domains = std::vector<std::string>{"changed.test"};
+        std::shared_ptr<const DeviceDnsPolicy> changed;
+        DnsmasqGenerator next(registry, streamer, route, dns, later, backend);
+        CHECK(next.compute_config_hash(&changed) != hash);
+        REQUIRE(changed);
+        adds.clear();
+        REQUIRE(changed->collect(answer, adds));
+        CHECK(adds.empty());
+        CHECK_FALSE(changed->use_router("m.stream.test"));
+        CHECK(changed->use_router("changed.test"));
+        CHECK(policy->use_router("m.stream.test"));
+        REQUIRE(policy->collect(answer, adds));
+        CHECK(adds.size() == 1);
+        answer.qname = "disabled.test";
+        adds.clear();
+        CHECK(policy->collect(answer, adds));
+        CHECK(adds.empty());
+    }
 }
 
 TEST_CASE("runtime resolver stream selects a private generation only for the exact active attempt") {
@@ -352,8 +417,20 @@ TEST_CASE("only a rule edit reuses a complete DNS generation with the new config
     input.config.route->rules->front().enabled = true;
     input.config.route->rules->front().list = std::vector<std::string>{};
     const auto fresh = build_runtime_resolver_generation_snapshot(input);
-    const auto reused = reuse_rule_edit_generation(old, input);
+    // A failed fast path must retain the private candidate for a full build.
+    auto rejected = input;
+    ++rejected.generation;
+    CHECK_FALSE(try_take_rule_edit_generation(old, rejected, true));
+    CHECK(rejected.list_cache_snapshot == input.list_cache_snapshot);
+    CHECK(build_runtime_resolver_generation_snapshot(std::move(rejected)).expected_hash ==
+          fresh.expected_hash);
+
+    auto pending = input;
+    const auto* owned_rules = pending.config.route->rules->data();
+    const auto reused = try_take_rule_edit_generation(old, pending, true);
     REQUIRE(reused);
+    CHECK(reused->config.route->rules->data() == owned_rules);
+    CHECK_FALSE(pending.list_cache_snapshot);
     CHECK(reused->expected_hash == fresh.expected_hash);
     CHECK(reused->generation == 42);
     CHECK(reused->stream_epoch == 0);
@@ -379,6 +456,30 @@ TEST_CASE("only a rule edit reuses a complete DNS generation with the new config
         input.config.route->rules->front().list = std::vector<std::string>{"added"};
     }
     SUBCASE("disabled rule") { input.config.route->rules->front().enabled = false; }
+    SUBCASE("resolver and firewall reuse are gated independently") {
+        // Neither a rebase (no eligible base) nor a forced clear may borrow
+        // the old DNS plan. Missing fingerprints only forbid set reuse.
+        for (int path = 0; path < 4; ++path) {
+            auto candidate = input;
+            FirewallConfigApplyPolicy policy;
+            policy.force_clear_dynamic_sets = path == 1;
+            unsigned full_builds = 0;
+            auto plan = plan_rule_edit_generation(
+                std::move(candidate), path ? &old : nullptr, policy, true, path != 2,
+                [&](auto&& original) {
+                    ++full_builds;
+                    CHECK(original.list_cache_snapshot == input.list_cache_snapshot);
+                    return build_runtime_resolver_generation_snapshot(std::move(original));
+                });
+            CHECK(plan.verify_unchanged_dns == (path >= 2));
+            CHECK(full_builds == (path < 2 ? 1U : 0U));
+            CHECK(plan.mode == (path == 3 ? FirewallApplyMode::RulesOnly
+                                         : FirewallApplyMode::PreserveSets));
+            REQUIRE(plan.resolver);
+            CHECK(plan.resolver->expected_hash == fresh.expected_hash);
+        }
+        return;
+    }
     CHECK_FALSE(reuse_rule_edit_generation(old, input));
 }
 

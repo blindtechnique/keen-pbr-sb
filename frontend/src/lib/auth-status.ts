@@ -3,6 +3,8 @@ export type AuthStatus = Readonly<{
   authenticated: boolean
   provider: "local" | "keenetic" | null
   internalLoginAvailable?: true
+  observerAvailable?: true
+  observerSession?: true
   internalSession?: true
   entwareLoginAvailable?: true
   entwareSession?: true
@@ -231,6 +233,15 @@ export function parseAuthStatus(
     "entware_login_available" in value &&
     value.entware_login_available === true
   return {
+    ...(value.enabled &&
+      "observer_available" in value &&
+      value.observer_available === true && {
+        observerAvailable: true as const,
+      }),
+    ...(value.enabled &&
+      value.authenticated &&
+      "observer_session" in value &&
+      value.observer_session === true && { observerSession: true as const }),
     ...(entwareAvailable && { entwareLoginAvailable: true as const }),
     ...(value.enabled &&
       value.authenticated &&

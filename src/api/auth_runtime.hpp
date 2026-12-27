@@ -30,6 +30,15 @@ inline constexpr std::chrono::seconds kNdmsDefaultLockoutObservation{180};
 // or invalidate a web session.
 enum class LoginMethod { primary, internal, entware };
 
+enum class SessionAccess { manage, observe };
+
+inline bool allows_panel_request(SessionAccess access, const std::string& method,
+                                 const std::string& path) {
+    // The existing login, status and logout routes are admitted separately.
+    return access == SessionAccess::manage ||
+           (method == "GET" && path == "/api/observer");
+}
+
 class AuthSessionRegistry {
 public:
     using Clock = std::chrono::steady_clock;
@@ -40,7 +49,10 @@ public:
     bool insert(const std::string& token,
                 std::chrono::seconds ttl,
                 Clock::time_point now = Clock::now(),
-                LoginMethod method = LoginMethod::primary);
+                LoginMethod method = LoginMethod::primary,
+                SessionAccess access = SessionAccess::manage);
+    std::optional<SessionAccess> access(const std::string& token,
+                                        Clock::time_point now = Clock::now());
     // Missing/expired sessions have no login method, not the primary one.
     std::optional<LoginMethod> login_method(const std::string& token,
                                        Clock::time_point now = Clock::now());
@@ -58,6 +70,7 @@ private:
     struct Session {
         Clock::time_point expires;
         LoginMethod method;
+        SessionAccess access;
     };
     std::unordered_map<std::string, Session> sessions_;
 };

@@ -14,6 +14,35 @@ const event = (data: NotificationDismissalState) =>
 const read = (client: QueryClient) =>
   client.getQueryData<NotificationDismissalState>(NOTIFICATION_STATE_QUERY_KEY)!
 
+test("probe additions and reads are shared and cannot be undone by stale HTTP or invalid SSE", () => {
+  const client = new QueryClient()
+  const row = {
+    id: "probe-batch:1:2:1",
+    outbound: "AWG bound",
+    domains: 2,
+    ips: 1,
+  }
+  const unseen = {
+    revision: 1,
+    log_ids: [],
+    update_ids: [],
+    probe_notices: [row],
+  }
+  expect(applyNotificationStatusEvent(client, event(unseen))).toBe(true)
+  expect(read(client)).toEqual(unseen)
+  const readState = { revision: 2, log_ids: [], update_ids: [] }
+  expect(applyNotificationStatusEvent(client, event(readState))).toBe(true)
+  applyNotificationState(client, unseen)
+  expect(read(client)).toEqual(readState)
+  expect(
+    applyNotificationStatusEvent(
+      client,
+      event({ ...unseen, revision: 3, probe_notices: [{ ...row, ips: -1 }] })
+    )
+  ).toBe(false)
+  expect(read(client)).toEqual(readState)
+})
+
 describe("shared notification dismissal", () => {
   test("phone clear reaches PC and a newly opened browser via the same state", () => {
     const phone = new QueryClient()

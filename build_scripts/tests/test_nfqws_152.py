@@ -21,6 +21,22 @@ def block(words, marker):
 
 
 class ModernProfiles(unittest.TestCase):
+    def test_operational_differences_are_not_just_filenames(self):
+        audit = runpy.run_path(str(BUILD / "compare_nfqws_editions.py"))
+        pairs = list(audit["compare"]())
+        self.assertEqual(len(pairs), 16)
+        for label, _, changes in pairs:
+            self.assertTrue(any("arguments/order" in c or "selectors/order" in c
+                                for c in changes), label)
+        plan = audit["plan"]
+        compare = audit["changes"]
+        sample = 'NFQWS_ARGS="--filter-tcp=443 --lua-desync=one --new --skip --filter-udp=443"'
+        self.assertEqual(plan(sample), plan('NFQWS_ARGS="--filter-tcp=443 --lua-desync=one"'))
+        self.assertEqual(list(compare(plan(sample), plan(sample.replace("=443", "=853")))),
+                         ["NFQWS_ARGS:selectors/order"])
+        self.assertEqual(list(compare(plan(sample), plan(sample.replace("one", "two")))),
+                         ["NFQWS_ARGS:arguments/order"])
+
     def test_circular_owns_only_numbered_actions(self):
         for path in SHARE.glob("1.5.2 */nfqws2.conf"):
             fields = parse(path.read_text(encoding="utf8"))

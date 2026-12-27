@@ -3,6 +3,7 @@
 #include "../intercept/intercept_cleanup.hpp"
 #include "interception_rules.hpp"
 #include "../config/dns_learning.hpp"
+#include "../config/device_dns.hpp"
 #include "../runtime/nfqws_runtime_contract.hpp"
 
 #include "../runtime/meta_udp_443_policy.hpp"
@@ -133,7 +134,12 @@ ListSetUsage reused_list_set_usage(
         throw FirewallRulesOnlyError(
             "applied list usage has no entry for list " + list_name);
     }
-    return usage->second;
+    // Planning needs only flags and the timeout. The exact retirement
+    // samples stay in previous.list_usage and are published at commit.
+    const auto& info = usage->second;
+    return ListSetUsage{info.has_static_entries, info.has_domain_entries,
+                        info.has_static_ipv4_entries, info.has_static_ipv6_entries,
+                        info.dynamic_timeout, {}, info.static_destinations_truncated};
 }
 
 bool needs_native_vpn_direct_egress_snat(std::string_view stable_id) {
@@ -160,6 +166,27 @@ bool needs_native_vpn_direct_egress_snat(std::string_view stable_id) {
 }
 
 } // namespace
+
+bool config_forwarded_scope_restricted(
+    const Config& config,
+    const std::vector<InternalVpnServer>& internal_vpn_servers,
+    const std::vector<InternalVpnRuntimeTarget>& internal_vpn_targets) {
+    const auto& route = config.route;
+    const bool explicit_inbound_scope = route && route->inbound_interfaces &&
+        !route->inbound_interfaces->empty();
+    const bool native_vpn_bypass = std::any_of(
+        internal_vpn_servers.begin(),
+        internal_vpn_servers.end(),
+        [](const InternalVpnServer& server) {
+            return !server.process_clients;
+        }) || std::any_of(
+        internal_vpn_targets.begin(),
+        internal_vpn_targets.end(),
+        [](const InternalVpnRuntimeTarget& target) {
+            return internal_vpn_target_bypasses_routing(target);
+        });
+    return explicit_inbound_scope || native_vpn_bypass;
+}
 
 FirewallConfigApplyPolicy firewall_config_apply_policy(
     FirewallBackend backend,
@@ -395,7 +422,7 @@ static StagedRuntimeFirewall stage_runtime_firewall_with_streamer(
     std::optional<DnsServerRegistry> dns_registry;
     if (config.dns.has_value()) {
         dns_registry.emplace(
-            config.dns.value_or(DnsConfig{}), keenetic_dns_snapshot);
+            *config.dns, keenetic_dns_snapshot);
     }
 
     const bool rules_only = mode == FirewallApplyMode::RulesOnly;
@@ -415,11 +442,15 @@ static StagedRuntimeFirewall stage_runtime_firewall_with_streamer(
     }
     auto rule_states = build_fw_rule_states(
         config, outbound_marks, &urltest_selections, failure_health, family_reachability);
-    const RouteConfig route_config = config.route.value_or(RouteConfig{});
+    // value_or() copies even an engaged optional. Borrow the immutable
+    // generation for this synchronous stage, including its large rule vector.
+    static const RouteConfig empty_route;
+    const auto& route_config = config.route ? *config.route : empty_route;
     const Ipv6SupportDecision ipv6_decision = resolve_ipv6_support(config);
     log_ipv6_support_decision_once(ipv6_decision);
     firewall.set_ipv6_enabled(ipv6_decision.enabled);
-    const auto daemon_config = config.daemon.value_or(DaemonConfig{});
+    static const DaemonConfig empty_daemon;
+    const auto& daemon_config = config.daemon ? *config.daemon : empty_daemon;
     firewall.set_clear_dynamic_sets_on_apply(
         force_clear_dynamic_sets ||
         daemon_config.clear_dynamic_sets_on_apply.value_or(true));
@@ -434,10 +465,11 @@ static StagedRuntimeFirewall stage_runtime_firewall_with_streamer(
                   *daemon_config.ipset_maxelem)}
             : std::nullopt);
     firewall.set_ttl_bypass_enabled(
-        config.daemon.value_or(DaemonConfig{}).ttl_bypass_enabled.value_or(true));
+        daemon_config.ttl_bypass_enabled.value_or(true));
     firewall.set_ppe_deoffload_desired(
         observe_ppe_deoffload_desired(config));
-    const auto& all_outbounds = config.outbounds.value_or(std::vector<Outbound>{});
+    static const std::vector<Outbound> empty_outbounds;
+    const auto& all_outbounds = config.outbounds ? *config.outbounds : empty_outbounds;
     auto prefilter = effective_internal_vpn_targets != nullptr
         ? build_firewall_global_prefilter_for_runtime_targets(
               config, *effective_internal_vpn_targets)
@@ -445,9 +477,16 @@ static StagedRuntimeFirewall stage_runtime_firewall_with_streamer(
                ? build_firewall_global_prefilter(
                      config, *effective_internal_vpn_servers)
                : build_firewall_global_prefilter(config));
+    if (config.dns && config.dns->client_dns_enforcement &&
+        config.dns->client_dns_enforcement->enabled.value_or(false)) {
+        prefilter.dns_only_clients = config.dns->client_dns_enforcement->only_clients;
+        prefilter.device_dns_relays = dns_clients::device_relays(dns_clients::make_policy(*config.dns));
+        if (!dns_clients::valid(prefilter.dns_only_clients))
+            throw std::invalid_argument("Invalid DNS client selection");
+    }
     prefilter.restore_conntrack_mark = true;
-    prefilter.conntrack_mark_mask =
-        fwmark_mask_value(config.fwmark.value_or(FwmarkConfig{}));
+    const auto mark_mask = fwmark_mask_value(config.fwmark.value_or(FwmarkConfig{}));
+    prefilter.conntrack_mark_mask = mark_mask;
     for (const auto& outbound : all_outbounds) {
         if (outbound.type != OutboundType::INTERFACE &&
             outbound.type != OutboundType::TABLE &&
@@ -458,15 +497,15 @@ static StagedRuntimeFirewall stage_runtime_firewall_with_streamer(
         }
     }
     firewall.set_global_prefilter(std::move(prefilter));
-    firewall.set_fwmark_mask(
-        fwmark_mask_value(config.fwmark.value_or(FwmarkConfig{})));
+    firewall.set_fwmark_mask(mark_mask);
     auto interception_update = firewall.begin_interception_update();
     firewall.set_interception_hooks({});
     firewall.prepare_apply(mode);
 
     static const std::map<std::string, ListConfig> empty_lists;
     const auto& lists_map = config.lists ? *config.lists : empty_lists;
-    const auto& route_rules = route_config.rules.value_or(std::vector<RouteRule>{});
+    static const std::vector<RouteRule> empty_rules;
+    const auto& route_rules = route_config.rules ? *route_config.rules : empty_rules;
     std::map<std::string, ListSetUsage> list_usage_cache;
     // Unlike list_usage_cache (the first planning pass), this map describes
     // the bytes actually streamed into the pending kernel sets. Remote cache
@@ -527,119 +566,105 @@ static StagedRuntimeFirewall stage_runtime_firewall_with_streamer(
 
                 const auto& list_cfg = list_cfg_it->second;
                 auto usage_it = list_usage_cache.find(list_name);
-                if (usage_it == list_usage_cache.end()) {
+                const bool first_use = usage_it == list_usage_cache.end();
+                if (first_use) {
                     usage_it = list_usage_cache.emplace(
                         list_name,
                         rules_only
-                            ? reused_list_set_usage(
-                                  previous, rule_idx, list_name)
-                            : analyze_list_set_usage(
-                                  list_name, list_cfg, *list_streamer)).first;
+                            ? reused_list_set_usage(previous, rule_idx, list_name)
+                            : analyze_list_set_usage(list_name, list_cfg, *list_streamer)).first;
                 }
                 const auto& usage = usage_it->second;
-                ListSetUsage applied_usage = usage;
 
                 const std::string set4 = firewall.static_set_name(list_name, AF_INET);
                 const std::string set6 = firewall.static_set_name(list_name, AF_INET6);
                 const std::string set4d = firewall.dynamic_set_name(list_name, AF_INET);
                 const std::string set6d = firewall.dynamic_set_name(list_name, AF_INET6);
 
-                if (usage.has_static_entries && rules_only) {
-                    // The sets are declared so the backend can preflight them
-                    // and the rules can name them, but nothing is streamed:
-                    // RulesOnly exists because the content did not change.
-                    // The applied usage is therefore the previous one, taken
-                    // as is, and the content state below is carried over
-                    // rather than recomputed from a read that never happens.
-                    firewall.create_ipset(set4, AF_INET, 0);
+                // One loader per list and address family, not per referring rule.
+                // Keep all rule-local references and their exact original order.
+                if (usage.has_static_entries) {
+                    if (first_use) firewall.create_ipset(set4, AF_INET, 0);
                     rule_state.set_names.push_back(set4);
                     if (ipv6_decision.enabled) {
-                        firewall.create_ipset(set6, AF_INET6, 0);
+                        if (first_use) firewall.create_ipset(set6, AF_INET6, 0);
                         rule_state.set_names.push_back(set6);
                     }
-                } else if (usage.has_static_entries) {
-                    // The list was inspected once to decide which kernel sets
-                    // are required. Track the content actually handed to the
-                    // set loaders during this second pass: a cache file may be
-                    // atomically replaced between the two reads, and cleanup
-                    // must never be based on the stale first observation.
-                    applied_usage.has_static_entries = false;
-                    applied_usage.has_domain_entries = false;
-                    applied_usage.has_static_ipv4_entries = false;
-                    applied_usage.has_static_ipv6_entries = false;
-                    applied_usage.static_destinations.clear();
-                    applied_usage.static_destinations_truncated = false;
-                    firewall.create_ipset(set4, AF_INET, 0);
-                    rule_state.set_names.push_back(set4);
-                    if (ipv6_decision.enabled) {
-                        firewall.create_ipset(set6, AF_INET6, 0);
-                        rule_state.set_names.push_back(set6);
-                    }
+                }
+                if (!rules_only && first_use) {
+                    // Only the second pass describes what actually reached the
+                    // pending sets. Never sort or rebuild committed data on reuse.
+                    ListSetUsage applied_usage{};
+                    applied_usage.dynamic_timeout = usage.dynamic_timeout;
+                    if (!usage.has_static_entries) {
+                        applied_usage.has_domain_entries = usage.has_domain_entries;
+                    } else {
 
-                    auto loader4 = firewall.create_batch_loader(set4);
-                    auto loader6 = ipv6_decision.enabled
-                        ? firewall.create_batch_loader(set6)
-                        : nullptr;
-                    FunctionalVisitor splitter([&](EntryType type, std::string_view entry) {
-                        if (type == EntryType::Domain) {
-                            applied_usage.has_domain_entries = true;
-                            return;
-                        }
-                        applied_usage.has_static_entries = true;
-                        if (applied_usage.static_destinations.size() <
-                            ListSetUsage::kMaxTrackedStaticDestinations) {
-                            applied_usage.static_destinations.emplace_back(entry);
-                        } else {
-                            applied_usage.static_destinations_truncated = true;
-                        }
-                        const bool is_ipv6 = entry.find(':') != std::string_view::npos;
-                        if (is_ipv6) {
-                            applied_usage.has_static_ipv6_entries = true;
-                        } else {
-                            applied_usage.has_static_ipv4_entries = true;
-                        }
-                        if (is_ipv6) {
-                            if (loader6) {
-                                loader6->on_entry(type, entry);
+                        auto loader4 = firewall.create_batch_loader(set4);
+                        auto loader6 = ipv6_decision.enabled
+                            ? firewall.create_batch_loader(set6)
+                            : nullptr;
+                        FunctionalVisitor splitter([&](EntryType type, std::string_view entry) {
+                            if (type == EntryType::Domain) {
+                                applied_usage.has_domain_entries = true;
+                                return;
                             }
-                        } else {
-                            loader4->on_entry(type, entry);
+                            applied_usage.has_static_entries = true;
+                            if (applied_usage.static_destinations.size() <
+                                ListSetUsage::kMaxTrackedStaticDestinations) {
+                                applied_usage.static_destinations.emplace_back(entry);
+                            } else {
+                                applied_usage.static_destinations_truncated = true;
+                            }
+                            const bool is_ipv6 = entry.find(':') != std::string_view::npos;
+                            if (is_ipv6) {
+                                applied_usage.has_static_ipv6_entries = true;
+                            } else {
+                                applied_usage.has_static_ipv4_entries = true;
+                            }
+                            if (is_ipv6) {
+                                if (loader6) {
+                                    loader6->on_entry(type, entry);
+                                }
+                            } else {
+                                loader4->on_entry(type, entry);
+                            }
+                        });
+                        list_streamer->stream_list(list_name, list_cfg, splitter);
+                        loader4->finish();
+                        if (loader6) {
+                            loader6->finish();
                         }
-                    });
-                    list_streamer->stream_list(list_name, list_cfg, splitter);
-                    loader4->finish();
-                    if (loader6) {
-                        loader6->finish();
                     }
-                }
 
-                std::sort(
-                    applied_usage.static_destinations.begin(),
-                    applied_usage.static_destinations.end());
-                applied_usage.static_destinations.erase(
-                    std::unique(
+                    std::sort(
                         applied_usage.static_destinations.begin(),
-                        applied_usage.static_destinations.end()),
-                    applied_usage.static_destinations.end());
-                candidate_list_content_state.static_destinations
-                    .insert_or_assign(
-                        list_name, applied_usage.static_destinations);
-                if (applied_usage.has_domain_entries) {
-                    candidate_list_content_state
-                        .domain_entry_lists.insert(list_name);
+                        applied_usage.static_destinations.end());
+                    applied_usage.static_destinations.erase(
+                        std::unique(
+                            applied_usage.static_destinations.begin(),
+                            applied_usage.static_destinations.end()),
+                        applied_usage.static_destinations.end());
+                    candidate_list_content_state.static_destinations
+                        .insert_or_assign(
+                            list_name, applied_usage.static_destinations);
+                    if (applied_usage.has_domain_entries) {
+                        candidate_list_content_state
+                            .domain_entry_lists.insert(list_name);
+                    }
+                    if (applied_usage.static_destinations_truncated) {
+                        candidate_list_content_state
+                            .truncated_static_destination_lists.insert(list_name);
+                    }
+                    applied_list_usage.insert_or_assign(
+                        list_name, std::move(applied_usage));
                 }
-                if (applied_usage.static_destinations_truncated) {
-                    candidate_list_content_state
-                        .truncated_static_destination_lists.insert(list_name);
-                }
-                applied_list_usage.insert_or_assign(
-                    list_name, applied_usage);
 
                 if (usage.has_domain_entries) {
-                    firewall.create_ipset(set4d, AF_INET, usage.dynamic_timeout);
+                    if (first_use) firewall.create_ipset(set4d, AF_INET, usage.dynamic_timeout);
                     rule_state.set_names.push_back(set4d);
                     if (ipv6_decision.enabled) {
-                        firewall.create_ipset(set6d, AF_INET6, usage.dynamic_timeout);
+                        if (first_use) firewall.create_ipset(set6d, AF_INET6, usage.dynamic_timeout);
                         rule_state.set_names.push_back(set6d);
                     }
                 }
@@ -671,7 +696,8 @@ static StagedRuntimeFirewall stage_runtime_firewall_with_streamer(
     }
 
     if (config.dns.has_value()) {
-        const auto& dns_servers = config.dns->servers.value_or(std::vector<DnsServer>{});
+        static const std::vector<DnsServer> empty_servers;
+        const auto& dns_servers = config.dns->servers ? *config.dns->servers : empty_servers;
         for (const auto& server : dns_servers) {
             if (!server.detour.has_value()) {
                 continue;
@@ -711,8 +737,7 @@ static StagedRuntimeFirewall stage_runtime_firewall_with_streamer(
     if (config.dns.has_value() && config.dns->client_dns_enforcement.has_value()) {
         const auto& enforcement = *config.dns->client_dns_enforcement;
         if (enforcement.enabled.value_or(false)) {
-            // Transparently redirect plain DNS from LAN to the local resolver
-            // so clients cannot bypass domain-based routing with a custom DNS.
+            // Unassigned clients use the local resolver; per-client overrides are explicit.
             firewall.create_dns_redirect_rules();
             if (enforcement.block_dot.value_or(true)) {
                 // DNS-over-TLS has a dedicated port and can be blocked outright;
@@ -720,7 +745,15 @@ static StagedRuntimeFirewall stage_runtime_firewall_with_streamer(
                 FirewallRuleCriteria dot_criteria;
                 dot_criteria.proto = L4Proto::TcpUdp;
                 dot_criteria.dst_port = "853";
-                firewall.create_drop_rule(dot_criteria);
+                if (enforcement.only_clients) {
+                    for (const auto& host : *enforcement.only_clients) {
+                        dot_criteria.family = dns_clients::family(host);
+                        dot_criteria.src_addr = {host};
+                        firewall.create_drop_rule(dot_criteria);
+                    }
+                } else {
+                    firewall.create_drop_rule(dot_criteria);
+                }
             }
         }
     }
@@ -771,9 +804,12 @@ static StagedRuntimeFirewall stage_runtime_firewall_with_streamer(
             "unambiguous active broad route");
     }
     if (meta_udp_443_selection.active()) {
+        // RulesOnly does not rebuild applied_list_usage. Check the same
+        // committed data that the transaction will hand to Meta preflight.
+        const auto& effective_usage = rules_only ? *previous.list_usage : applied_list_usage;
         for (const auto& list_name : meta_udp_443_selection.list_names) {
-            const auto usage = applied_list_usage.find(list_name);
-            if (usage == applied_list_usage.end() ||
+            const auto usage = effective_usage.find(list_name);
+            if (usage == effective_usage.end() ||
                 !usage->second.has_static_entries) {
                 throw FirewallError(
                     "daemon.meta_udp443_policy=messages_first requires "

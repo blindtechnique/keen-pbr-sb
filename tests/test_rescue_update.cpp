@@ -1622,6 +1622,90 @@ TEST_CASE("final uninstall preserves early guard for forensic recovery state") {
     }
 }
 
+TEST_CASE("stage-checked refuses a full temporary or installation volume before package mutation") {
+    TempDirectory directory;
+    const auto root = directory.path;
+    const auto rescue = rescue_dir(root);
+    install_runtime_mocks(root);
+    prepare_two_generations(root);
+    fs::create_directories(root / "tmp");
+    write_file(root / "next.ipk", "package-c\n", 0644);
+    // Feed the real BusyBox-compatible size calculator synthetic metadata.
+    write_file(root / "mock-bin/tar",
+               "#!/bin/sh\nprintf 'Package: keen-pbr\\nVersion: 1.0\\nInstalled-Size: 4096\\n'\n", 0700);
+    bool full_tmp = false;
+    SUBCASE("temporary volume") { full_tmp = true; }
+    SUBCASE("installation volume") {}
+    write_file(root / "mock-bin/df",
+        std::string("#!/bin/sh\nprintf 'Filesystem blocks used available\\n'\n") +
+        "case \"$2\" in */opt) echo 'usb 100000 100000 0';; *) echo 'scratch 100000 0 " +
+        (full_tmp ? "0" : "100000") + "';; esac\n", 0700);
+    CHECK(run_rescue(root, {"stage-checked", (root / "next.ipk").string()}) == 28);
+    // The installation-volume check can query the running version to see
+    // whether the older rollback slot is reclaimable. Never mutate packages.
+    if (fs::exists(root / "opkg.log")) {
+        CHECK(read_file(root / "opkg.log") == "status keen-pbr\n");
+    }
+    CHECK_FALSE(fs::exists(rescue / "pending"));
+    CHECK_FALSE(fs::exists(rescue / "UNKNOWN"));
+    CHECK_FALSE(fs::exists(rescue / "candidate.ipk"));
+    CHECK(read_file(rescue / "current.ipk") == "package-b\n");
+    CHECK(read_file(rescue / "previous.ipk") == "package-a\n");
+    CHECK(read_file(config_dir(root) / "auth.json") == "candidate-only\n");
+}
+
+TEST_CASE("cold startup restores staged install or rollback only once after power loss") {
+    TempDirectory directory;
+    const auto root = directory.path;
+    const auto rescue = rescue_dir(root);
+    const auto config = config_dir(root);
+    install_runtime_mocks(root);
+    prepare_two_generations(root);
+
+    write_file(config / "local.lst", "local.example\n");
+    // Active nfqws2 files and dynamic probe output are independent of the
+    // service rescue inventory. Recovery must neither reset nor import them.
+    const auto strategy = root / "opt/etc/nfqws2/nfqws2.conf";
+    const auto saved = config / "nfqws-strategies/personal.conf";
+    const auto found = config / "found-by-probe.lst";
+    write_file(strategy, "active\n");
+    write_file(saved, "personal\n");
+    write_file(found, "first.example\n");
+    SUBCASE("interrupted candidate installation before opkg completes") {
+        write_file(root / "next.ipk", "package-c\n", 0644);
+        REQUIRE(run_rescue(root, {"stage", (root / "next.ipk").string()},
+                           0, 0, "candidate-staged") == 128 + SIGKILL);
+        CHECK(read_file(rescue / "pending") == "candidate-staged\n");
+    }
+    SUBCASE("interrupted rollback before archive swap") {
+        REQUIRE(run_rescue(root, {"rollback-previous"},
+                           0, 0, "rollback-previous") == 128 + SIGKILL);
+        CHECK(read_file(rescue / "pending") == "rollback-previous\n");
+    }
+    write_file(config / "config.json", "partial\n");
+    write_file(config / "auth.json", "partial\n");
+    write_file(config / "transports.json", "partial\n");
+    write_file(config / "local.lst", "partial\n");
+    write_file(found, "first.example\nsecond.example\n");
+    REQUIRE(run_rescue(root, {"recover-startup"}) == 0);
+    CHECK(read_file(config / "config.json") == "config-b\n");
+    CHECK(read_file(config / "auth.json") == "candidate-only\n");
+    CHECK(permissions(config / "auth.json") == 0600);
+    CHECK(read_file(config / "transports.json") == "transport-b\n");
+    CHECK(read_file(config / "local.lst") == "local.example\n");
+    CHECK(read_file(found) == "first.example\nsecond.example\n");
+    CHECK(read_file(strategy) == "active\n");
+    CHECK(read_file(saved) == "personal\n");
+    CHECK(read_file(rescue / "current.ipk") == "package-b\n");
+    CHECK(read_file(rescue / "previous.ipk") == "package-a\n");
+    CHECK_FALSE(fs::exists(rescue / "pending"));
+    CHECK_FALSE(fs::exists(rescue / "UNKNOWN"));
+    const auto installed = read_file(root / "opkg.log");
+    CHECK(installed.find("--force-reinstall") != std::string::npos);
+    REQUIRE(run_rescue(root, {"recover-startup"}) == 0);
+    CHECK(read_file(root / "opkg.log") == installed);
+}
+
 TEST_CASE("durable candidate-promoting phase recovers after a crash") {
     TempDirectory directory;
     const auto root = directory.path;

@@ -7,6 +7,7 @@ KEEN_PBR_UPDATE_TRANSPORT_VERSION=1
 UPDATE_DOWNLOAD_OVERRIDE_PRESENT=${KEEN_PBR_UPDATE_OUTBOUND+x}
 UPDATE_DOWNLOAD_OVERRIDE=${KEEN_PBR_UPDATE_OUTBOUND-}
 unset KEEN_PBR_UPDATE_OUTBOUND
+HTTPS_WGET=
 
 PROJECT_REPOSITORY="${MYKEENPBR_REPOSITORY:-blindtechnique/keen-pbr-sb}"
 TRUSTED_RELEASE_REPOSITORY="blindtechnique/keen-pbr-sb"
@@ -32,6 +33,9 @@ LOCK_OWNED=0
 LOCK_RETURN_PID=
 LOCK_HELPER_V2=0
 FALLBACK_CLEANUP_OWNED=0
+INSTALL_SING_BOX=0
+SING_BOX_PATH=
+NFQWS_INSTALLED=0
 DNS_SETUP_CHOICE=
 NFQWS_SETUP_CHOICE=
 DNS_BOOTSTRAP=0
@@ -409,8 +413,121 @@ say() {
     fi
 }
 
+terminal_style() {
+    step_color= ok_color= error_color= plain=
+    [ -t 1 ] && [ "${TERM:-}" != dumb ] && [ -z "${NO_COLOR+x}" ] || return 0
+    step_color=$(printf '\033[1;36m')
+    ok_color=$(printf '\033[1;32m')
+    error_color=$(printf '\033[1;31m')
+    plain=$(printf '\033[0m')
+}
+
+installer_banner() {
+    [ -t 1 ] || return 0
+    local edition=${STABLE_RELEASE_TAG#v} channel=Stable
+    [ "$RELEASE_CHANNEL" != alpha ] || channel=Alpha
+    # The installer series is known here. The exact build is shown only
+    # after verifying the release and its selected IPK.
+    printf '\n%s  ●──┐   KEEN-PBR-SB%s   %s v%s\n' "$step_color" "$plain" \
+        "$(say 'Установщик' 'Installer')" "${edition%%-*}"
+    printf '%s  ●──┴▶  %s%s  ·  %s\n' "$step_color" "$plain" \
+        "$(say 'Канал:' 'Channel:') $channel" "$PROJECT_REPOSITORY"
+}
+
+step() {
+    [ -t 1 ] || return 0
+    local bar= n=1 current=${1%/*} total=${1#*/}
+    case "$1" in
+        [1-9]/[1-9])
+            while [ "$n" -le "$total" ]; do
+                if [ "$n" -lt "$current" ]; then bar="${bar}━"
+                elif [ "$n" = "$current" ]; then bar="${bar}●"
+                else bar="${bar}·"; fi
+                n=$((n + 1))
+            done
+            printf '\n  %s%s  %s  %s%s\n' "$step_color" "$bar" "$1" "$(say "$2" "$3")" "$plain"
+            ;;
+        *) printf '\n  %s%s  %s%s\n' "$step_color" "$1" "$(say "$2" "$3")" "$plain" ;;
+    esac
+}
+
+phase() {
+    [ -t 1 ] || return 0
+    printf '  %s›%s %s\n' "$step_color" "$plain" "$(say "$1" "$2")"
+}
+
+show_plan() {
+    local build=${PACKAGE_FILE##*/} dns nfqws sing
+    build=${build#keen-pbr_}
+    local title
+    if [ "$UPDATE_ONLY" = 1 ]; then title=$(say 'План обновления' 'Update plan')
+    else title=$(say 'План установки' 'Installation plan'); fi
+    printf '\n  %s%s%s\n' "$step_color" "$title" "$plain"
+    printf '  keen-pbr-sb   v%s  ·  %s-%s\n' "${build%_keenetic_*}" "$KEEN_ARCH" "$KEEN_ABI"
+    if [ "$UPDATE_ONLY" = 1 ]; then
+        say "  Обновится только сервис. Настройки и способы входа сохранятся." \
+            "  Only the service will be updated. Settings and sign-in methods are preserved."
+        return 0
+    fi
+    case "$DNS_SETUP_CHOICE" in
+        n|N|no|NO) dns=$(say 'оставить как есть' 'keep current settings') ;;
+        *) dns=$(say 'настроить DNS Override и dnsmasq' 'configure DNS Override and dnsmasq') ;;
+    esac
+    case "$NFQWS_SETUP_CHOICE" in
+        y|Y|yes|YES|д|Д|да|ДА)
+            if [ "$NFQWS_INSTALLED" = 1 ]; then nfqws=$(say 'обновить' 'update')
+            else nfqws=$(say 'установить' 'install'); fi ;;
+        *) nfqws=$(say 'не менять' 'no changes') ;;
+    esac
+    if [ "$INSTALL_SING_BOX" = 1 ]; then
+        sing="$(say 'установить' 'install') $SING_BOX_PINNED_VERSION"
+    elif [ -n "$SING_BOX_PATH" ]; then
+        sing=$(say 'использовать существующий файл' 'use the existing binary')
+    else
+        sing=$(say 'пропустить' 'skip')
+    fi
+    printf '  DNS           %s\n  nfqws2        %s\n  sing-box      %s\n' "$dns" "$nfqws" "$sing"
+}
+
+finish_screen() {
+    if [ "$UPDATE_ONLY" = 1 ]; then
+        if [ -t 1 ]; then
+            done_message "Сервис обновлён." "Service updated."
+        else
+            done_message "Обновление keen-pbr-sb установлено. Веб-интерфейс перезапускается." "keen-pbr-sb has been updated. The web interface is restarting."
+            return 0
+        fi
+        say "  После перезапуска обновите страницу панели по прежнему адресу." \
+            "  After restart, refresh the panel at its usual address."
+    else
+        done_message "Установка завершена." "Installation complete."
+        if [ ! -t 1 ]; then
+            say "Веб-интерфейс: http://my.keenetic.net:12121/" "Web interface: http://my.keenetic.net:12121/"
+            say "Каталог конфигурации и резервных копий: /opt/etc/keen-pbr" "Configuration and backup directory: /opt/etc/keen-pbr"
+            return 0
+        fi
+        say "  Откройте панель и войдите выбранным способом." "  Open the panel and sign in using the method you chose."
+        say "  Настройки и копии: /opt/etc/keen-pbr" "  Settings and backups: /opt/etc/keen-pbr"
+    fi
+    printf '\n  %s%s%s   http://my.keenetic.net:12121/\n' "$step_color" "$(say 'Панель   ' 'Panel    ')" "$plain"
+    printf '  %s%s%s   keen-pbr\n' "$step_color" "$(say 'Меню     ' 'Menu     ')" "$plain"
+    printf '  %s%s%s   keen-pbr status\n\n' "$step_color" "$(say 'Состояние' 'Status   ')" "$plain"
+}
+
+done_message() {
+    if [ -t 1 ]; then
+        printf '\n  %s[+] %s%s\n' "$ok_color" "$(say "$1" "$2")" "$plain"
+    else
+        say "$1" "$2"
+    fi
+}
+
 die() {
-    say "ОШИБКА: $1" "ERROR: ${2:-$1}" >&2
+    if [ -t 2 ]; then
+        printf '\n%s[!] %s%s\n' "${error_color:-}" "$(say "ОШИБКА: $1" "ERROR: ${2:-$1}")" "${plain:-}" >&2
+    else
+        say "ОШИБКА: $1" "ERROR: ${2:-$1}" >&2
+    fi
     exit 1
 }
 
@@ -451,6 +568,7 @@ ask() {
     prompt="$1"
     default="$2"
     [ "${INSTALL_LANGUAGE:-ru}" != en ] || prompt="${3:-$1}"
+    if [ -n "${step_color:-}" ]; then printf '%s  ›%s ' "$step_color" "$plain" >/dev/tty; fi
     printf '%s ' "$prompt" >/dev/tty
     answer=""
     IFS= read -r answer </dev/tty || true
@@ -472,6 +590,32 @@ ask_secret() {
     return "$read_status"
 }
 
+# Both the installer and the updater must work before the other is available.
+# Probe local capabilities only; DNS, trust and HTTP errors belong to the download.
+select_https_wget() {
+    local tool info
+    [ -z "${HTTPS_WGET:-}" ] || return 0
+    for tool in /opt/bin/wget "$(command -v wget 2>/dev/null || true)"; do
+        [ -n "$tool" ] || continue
+        [ "$tool" != /opt/bin/wget ] || [ -x "$tool" ] || continue
+        if info=$(LC_ALL=C "$tool" --version </dev/null 2>/dev/null); then
+            # GNU Wget: match the feature token, not "-https" or a URL.
+            printf '%s\n' "$info" | grep -Eq '(^|[[:space:]])[+]https([[:space:]]|$)' || continue
+        else
+            # BusyBox has no feature list. Its OpenSSL build advertises this
+            # option in help; never pass the option to an actual download.
+            info=$(LC_ALL=C "$tool" --help </dev/null 2>&1 || true)
+            case "$info" in
+                *BusyBox*--no-check-certificate*) command -v openssl >/dev/null 2>&1 || continue ;;
+                *) continue ;;
+            esac
+        fi
+        HTTPS_WGET=$tool
+        return 0
+    done
+    return 1
+}
+
 fetch() {
     url="$1"
     output="$2"
@@ -485,16 +629,21 @@ fetch() {
         /opt/usr/bin/keen-pbr fetch-update "$url" "$output"
         return $?
     fi
+    local flags=-fsSL
+    if [ -t 1 ] && [ -t 2 ] && [ "${TERM:-}" != dumb ]; then
+        case "$url" in *.ipk|*.tar.gz) flags="-fSL#" ;; esac
+    fi
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --connect-timeout 15 --max-time 180 \
+        curl "$flags" --connect-timeout 15 --max-time 180 \
             --retry 3 -o "$output" "$url"
     elif [ -x /opt/bin/curl ]; then
-        /opt/bin/curl -fsSL --connect-timeout 15 --max-time 180 \
+        /opt/bin/curl "$flags" --connect-timeout 15 --max-time 180 \
             --retry 3 -o "$output" "$url"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -T 60 -O "$output" "$url"
+    elif select_https_wget; then
+        "$HTTPS_WGET" -T 60 -O "$output" "$url"
     else
-        die "требуется curl или wget" "curl or wget is required"
+        die "Нет curl и не найдена версия wget с поддержкой HTTPS. Выполните opkg update, затем opkg install wget-ssl ca-certificates и повторите установку." \
+            "No curl or HTTPS-capable wget found. Run opkg update, then opkg install wget-ssl ca-certificates and retry."
     fi
 }
 
@@ -530,8 +679,12 @@ detect_target() {
     architecture=$(printf '%s\n' "$targets" | opkg_target)
     case "$architecture" in
         aarch64-3.10|mipsel-3.4|mips-3.4) ;;
-        ""|ambiguous)
-            die "Не удалось однозначно определить архитектуру Entware. Проверьте /opt/bin/opkg print-architecture" "Unknown or conflicting Entware targets. Check /opt/bin/opkg print-architecture" ;;
+        "")
+            die "opkg не указал архитектуру пакетов. Проверьте /opt/bin/opkg print-architecture и подключение Entware." "No Entware target reported. Check /opt/bin/opkg print-architecture and the Entware mount." ;;
+        ambiguous)
+            die "opkg сообщил несовместимые архитектуры. Сверьте /opt/bin/opkg print-architecture с веткой репозитория Entware. Не ставьте IPK вручную." "Unknown or conflicting Entware targets. Compare /opt/bin/opkg print-architecture with your Entware feed. Do not force an IPK." ;;
+        mipsel-3.10)
+            die "Entware: $architecture. Ветка mipsel-3.4 не подходит. Проверьте /opt/bin/opkg print-architecture: нужен IPK именно для $architecture, не подменяйте ABI." "Unsupported Entware target: $architecture. Check /opt/bin/opkg print-architecture. An exact IPK is required; do not substitute mipsel-3.4." ;;
         *) die "Entware: $architecture. Поддерживаются aarch64-3.10, mips-3.4 и mipsel-3.4. Подмена ABI недопустима." "Unsupported Entware target: $architecture. Supported: aarch64-3.10, mips-3.4 and mipsel-3.4. Do not substitute another ABI." ;;
     esac
     KEEN_ARCH=${architecture%-*}
@@ -737,14 +890,21 @@ download_package() {
     package_url=$(printf '%s\n' "$packages" | awk -v suffix="_keenetic_$target.ipk" '
         substr($0, length($0)-length(suffix)+1)==suffix { print }
     ')
-    [ -n "$package_url" ] ||
-        die "В выпуске $RELEASE_TAG нет IPK для $target. Проверьте /opt/bin/opkg print-architecture и файлы выпуска." "Release $RELEASE_TAG has no IPK for $target. Check /opt/bin/opkg print-architecture and the release assets."
+    if [ -z "$package_url" ]; then
+        available=$(printf '%s\n' "$packages" | awk '
+            { sub(/^.*_keenetic_/, ""); sub(/[.]ipk$/, "") }
+            length($0)<=48 && !seen[$0]++ && n++<6 { printf "%s%s", sep, $0; sep=", " }
+        ')
+        die "В выпуске $RELEASE_TAG нет IPK для $target. В ответе GitHub: $available. Сверьте /opt/bin/opkg print-architecture с файлами выпуска. Не подменяйте архитектуру." "Release $RELEASE_TAG has no IPK for $target. GitHub lists: $available. Compare /opt/bin/opkg print-architecture with the release assets. Do not substitute another target."
+    fi
     case "$package_url" in
         *'
 '*) die "Для $target найдено несколько IPK в $RELEASE_TAG" "Multiple IPKs for $target in $RELEASE_TAG" ;;
     esac
     PACKAGE_FILE="$TMP_DIR/$(basename "$package_url")"
+    if [ -t 1 ]; then phase "Загрузка IPK" "Downloading IPK"; fi
     fetch "$package_url" "$PACKAGE_FILE"
+    if [ -t 1 ]; then phase "Проверка SHA-256 и подписи выпуска" "Verifying SHA-256 and release signature"; fi
 
     sums_url=$(github_asset_urls "$release_json" | grep '/SHA256SUMS$' | head -n 1 || true)
     if [ -n "$sums_url" ]; then
@@ -1043,18 +1203,19 @@ install_sing_box() {
 }
 
 choose_sing_box() {
+    if [ -t 1 ]; then printf '\n'; fi
     existing=$(find_existing_sing_box || true)
     if [ -n "$existing" ]; then
         current=$(sing_box_version "$existing")
-        say "Найден sing-box: $existing (версия ${current:-не определена})" "Found sing-box: $existing (version ${current:-unknown})"
+        say "  Найден sing-box: $existing (версия ${current:-не определена})" "Found sing-box: $existing (version ${current:-unknown})"
         say "  1) Использовать найденный файл (рекомендуется, если он уже проверен)" "  1) Use the existing binary (recommended if already tested)"
-        say "  2) Установить зафиксированную версию $SING_BOX_PINNED_VERSION в /opt/bin" "  2) Install pinned version $SING_BOX_PINNED_VERSION into /opt/bin"
+        say "  2) Установить sing-box $SING_BOX_PINNED_VERSION в /opt/bin" "  2) Install sing-box $SING_BOX_PINNED_VERSION to /opt/bin"
         say "  3) Указать другой существующий путь" "  3) Choose another existing path"
         say "  4) Продолжить без sing-box (только нативные интерфейсы)" "  4) Continue without sing-box (native interfaces only)"
         choice=$(ask "Выберите [1-4] (по умолчанию 1):" "1" "Choose [1-4] (default 1):")
     else
-        say "sing-box не найден в стандартных каталогах." "sing-box was not found in the standard directories."
-        say "  1) Установить зафиксированную версию $SING_BOX_PINNED_VERSION в /opt/bin (рекомендуется)" "  1) Install pinned version $SING_BOX_PINNED_VERSION into /opt/bin (recommended)"
+        say "  sing-box не найден. Выберите вариант:" "  No sing-box found. Choose an option:"
+        say "  1) Установить sing-box $SING_BOX_PINNED_VERSION в /opt/bin (рекомендуется)" "  1) Install sing-box $SING_BOX_PINNED_VERSION to /opt/bin (recommended)"
         say "  2) Указать другой существующий путь" "  2) Choose another existing path"
         say "  3) Продолжить без sing-box (только нативные интерфейсы)" "  3) Continue without sing-box (native interfaces only)"
         choice=$(ask "Выберите [1-3] (по умолчанию 1):" "1" "Choose [1-3] (default 1):")
@@ -1063,7 +1224,7 @@ choose_sing_box() {
 
     case "$choice" in
         1) SING_BOX_PATH="$existing" ;;
-        2) install_sing_box "$SING_BOX_PINNED_VERSION" ;;
+        2) INSTALL_SING_BOX=1 ;;
         3)
             SING_BOX_PATH=$(ask "Абсолютный путь к sing-box:" "" "Absolute path to sing-box:")
             [ -x "$SING_BOX_PATH" ] || die "файл не является исполняемым: $SING_BOX_PATH" "the file is not executable: $SING_BOX_PATH"
@@ -1090,7 +1251,7 @@ configure_web_auth() {
     [ -d /opt/etc/keen-pbr ] && [ -x /opt/etc/init.d/S80keen-pbr ] ||
         die "keen-pbr-sb ещё не установлен. Сначала запустите установщик без --configure-auth." "keen-pbr-sb is not installed yet. Run the installer without --configure-auth first."
 
-    say "Для входа в веб-интерфейс нужен пароль. Выберите способ входа:" "The web interface requires a password. Choose a sign-in method:"
+    say "  Как входить в панель?" "  How would you like to sign in?"
     say "  1) Логин и пароль администратора Keenetic/Netcraze (рекомендуется)" "  1) Keenetic/Netcraze administrator username and password (recommended)"
     say "  2) Отдельный логин и пароль только для keen-pbr-sb" "  2) A separate username and password for keen-pbr-sb only"
     while :; do
@@ -1155,9 +1316,9 @@ configure_web_auth() {
     [ -x "$RESCUE_HELPER" ] && verify_installed_runtime 3 ||
         die "настройки входа сохранены, но готовность панели пока не подтверждена. Проверьте /opt/var/log/keen-pbr.log; пакет переустанавливать не нужно." "sign-in settings were saved, but the panel is not confirmed ready. Check /opt/var/log/keen-pbr.log; you do not need to reinstall the package."
     if [ "$choice" = 1 ]; then
-        say "Вход настроен: используйте в панели логин и пароль администратора роутера, не пароль root Entware." "Sign-in is configured: use your router administrator username and password, not the Entware root password."
+        say "  Вход настроен: используйте пароль администратора роутера, не root Entware." "  Use your router administrator credentials, not the Entware root password."
     else
-        say "Вход настроен: используйте в панели указанный отдельный логин и пароль." "Sign-in is configured: use the separate username and password you just entered."
+        say "  Вход настроен: используйте отдельный логин и пароль панели." "Sign-in is configured: use the separate username and password you just entered."
     fi
 }
 
@@ -1203,8 +1364,10 @@ restore_dns_setup() {
 }
 
 ask_dns_setup() {
-    say "Если выбрать N, сервис не будет работать полноценно без ручной настройки DNS: правила по доменам требуют запросов через dnsmasq. Выберите Y для автоматической настройки или N, если уже настроили DNS вручную." \
-        "If you choose N, the service will not work fully unless DNS is configured manually: domain-based rules need queries through dnsmasq. Choose Y for automatic setup, or N if you have already configured DNS manually." >&2
+    say "  Без dnsmasq отбор по доменам не будет работать полноценно.
+  Если DNS уже настроен вручную, выберите N." \
+        "  Domain rules will not work fully without dnsmasq.
+  Choose N if you already configured DNS manually." >&2
     ask "Включить Keenetic DNS Override и настроить dnsmasq Entware? [Y/n]:" "Y" \
         "Enable Keenetic DNS Override and configure Entware dnsmasq? [Y/n]:"
 }
@@ -1290,9 +1453,10 @@ configure_dns() {
 choose_optional_setup() {
     DNS_SETUP_CHOICE=$(ask_dns_setup)
     if /opt/bin/opkg status nfqws2-keenetic 2>/dev/null | grep -q '^Status:.* installed'; then
+        NFQWS_INSTALLED=1
         NFQWS_SETUP_CHOICE=$(ask "nfqws2 уже установлен. Обновить его из официального репозитория? [y/N]:" "N" "nfqws2 is already installed. Update it from the official repository? [y/N]:")
     else
-        NFQWS_SETUP_CHOICE=$(ask "Установить nfqws2 из официального репозитория nfqws/nfqws2-keenetic? [y/N]:" "N" "Install nfqws2 from the official nfqws/nfqws2-keenetic repository? [y/N]:")
+        NFQWS_SETUP_CHOICE=$(ask "Установить nfqws2 из nfqws/nfqws2-keenetic? [y/N]:" "N" "Install nfqws2 from nfqws/nfqws2-keenetic? [y/N]:")
     fi
 }
 
@@ -1314,7 +1478,7 @@ prepare_first_install_dns() {
             ;;
     esac
 
-    say "Подготавливаю DNS перед первым запуском keen-pbr-sb..." "Preparing DNS before the first start of keen-pbr-sb..."
+    say "  Подготавливаю DNS перед первым запуском keen-pbr-sb..." "Preparing DNS before the first start of keen-pbr-sb..."
     if [ ! -x /opt/sbin/dnsmasq ] || [ ! -x /opt/etc/init.d/S56dnsmasq ]; then
         /opt/bin/opkg install dnsmasq || die "не удалось установить dnsmasq; DNS Keenetic не изменён" "could not install dnsmasq; Keenetic DNS was not changed"
     fi
@@ -1498,7 +1662,7 @@ verify_installed_runtime() {
     local windows="$1"
     local attempt=1
     local result=1
-    say "Ожидаю готовности служб и веб-интерфейса..." "Waiting for the services and web interface to become ready..."
+    say "  Ожидаю готовности служб и веб-интерфейса..." "Waiting for the services and web interface to become ready..."
     while [ "$attempt" -le "$windows" ]; do
         if "$RESCUE_HELPER" verify; then
             return 0
@@ -1560,6 +1724,7 @@ install_package_transactionally() {
         die "не удалось защитить каталог rescue" "could not set permissions on the recovery directory"
     [ -x "$RESCUE_HELPER" ] ||
         die "rescue helper не установлен" "the recovery helper is not installed"
+    if [ -t 1 ]; then phase "Проверка места и подготовка восстановления" "Checking space and preparing recovery"; fi
     if [ "$UPDATE_ONLY" = 1 ] && grep -q '^prepare_explicit_update()' "$RESCUE_HELPER"; then
         "$RESCUE_HELPER" prepare-update || return $?
     fi
@@ -1592,6 +1757,7 @@ install_package_transactionally() {
          ! /opt/bin/opkg status keen-pbr 2>/dev/null | grep -q '^Status:.* installed'; }; then
         verification_windows=3
     fi
+    if [ -t 1 ]; then phase "Установка IPK через opkg" "Installing the IPK via opkg"; fi
     FIRST_PACKAGE_STARTED=1
 
     if PKG_UPGRADE=1 \
@@ -1647,6 +1813,15 @@ repair_interrupted_nfqws_bootstrap() {
 }
 
 choose_install_language
+terminal_style
+if [ "$AUTH_SETUP_ONLY" = 1 ]; then
+    step "keen-pbr-sb" "Вход в панель" "Panel sign-in"
+else
+    stages=5
+    [ "$UPDATE_ONLY" = 0 ] || stages=3
+    if [ -t 1 ]; then installer_banner; fi
+    step "1/$stages" "Проверка системы" "System checks"
+fi
 [ "$(id -u)" = "0" ] || die "запустите установщик от пользователя root" "run the installer as root"
 TMP_BASE=${TMPDIR:-/tmp}
 case "$TMP_BASE" in
@@ -1679,28 +1854,42 @@ if [ "$UPDATE_ONLY" = "0" ]; then
     repair_interrupted_nfqws_bootstrap
 fi
 ensure_release_verifier
-say "Установка keen-pbr-sb для ${KEEN_ARCH}-${KEEN_ABI} из $PROJECT_REPOSITORY" "Installing keen-pbr-sb for ${KEEN_ARCH}-${KEEN_ABI} from $PROJECT_REPOSITORY"
+step "2/$stages" "Загрузка и проверка пакета" "Download and verification"
+if [ ! -t 1 ]; then say "Установка keen-pbr-sb для ${KEEN_ARCH}-${KEEN_ABI} из $PROJECT_REPOSITORY" "Installing keen-pbr-sb for ${KEEN_ARCH}-${KEEN_ABI} from $PROJECT_REPOSITORY"; fi
 download_package
-say "Выбран выпуск $RELEASE_TAG. Пакет: $(basename "$PACKAGE_FILE")" "Selected release $RELEASE_TAG. Package: $(basename "$PACKAGE_FILE")"
+if [ -t 1 ]; then
+    printf '  %s●%s %s\n' "$ok_color" "$plain" "$(say 'Подпись и контрольная сумма верны' 'Signature and checksum verified')"
+else
+    say "Выбран выпуск $RELEASE_TAG. Пакет: $(basename "$PACKAGE_FILE")" "Selected release $RELEASE_TAG. Package: $(basename "$PACKAGE_FILE")"
+fi
 bootstrap_rescue_helpers
 if [ "$UPDATE_ONLY" = "1" ]; then
-    say "Устанавливаю обновление keen-pbr-sb без изменения пользовательских настроек..." "Installing the keen-pbr-sb update without changing user settings..."
+    if [ -t 1 ]; then show_plan; fi
+    step "3/3" "Обновление сервиса" "Service update"
+    if [ ! -t 1 ]; then
+        say "Устанавливаю обновление keen-pbr-sb без изменения пользовательских настроек..." "Installing the keen-pbr-sb update without changing user settings..."
+    fi
     install_package_transactionally
-    say "Обновление keen-pbr-sb установлено. Веб-интерфейс перезапускается." "keen-pbr-sb has been updated. The web interface is restarting."
+    finish_screen
     exit 0
 fi
 prepare_first_install_retry
+step "3/5" "Выбор компонентов" "Choose components"
 choose_optional_setup
 choose_sing_box
+if [ -t 1 ]; then show_plan; fi
+step "4/5" "Установка пакета" "Package installation"
+if [ "${INSTALL_SING_BOX:-0}" = 1 ]; then
+    if [ -t 1 ]; then phase "Установка sing-box" "Installing sing-box"; fi
+    install_sing_box "$SING_BOX_PINNED_VERSION"
+fi
 /opt/bin/opkg update
 prepare_first_install_dns
 install_package_transactionally
 set_sing_box_path
+step "5/5" "Вход в панель и настройка сети" "Panel sign-in and network settings"
 configure_web_auth
 if [ "$DNS_BOOTSTRAP" != 1 ]; then configure_dns; fi
 configure_nfqws2
 
-say ""
-say "Установка завершена." "Installation complete."
-say "Веб-интерфейс: http://my.keenetic.net:12121/" "Web interface: http://my.keenetic.net:12121/"
-say "Каталог конфигурации и резервных копий: /opt/etc/keen-pbr" "Configuration and backup directory: /opt/etc/keen-pbr"
+finish_screen

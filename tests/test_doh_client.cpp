@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "../src/dns/dns_balancer.hpp"
+#include "../src/dns/device_dns_policy.hpp"
 #include "../src/dns/dns_client.hpp"
 #include "../src/dns/doh_bootstrap.hpp"
 #include "../src/dns/doh_client.hpp"
@@ -342,6 +343,153 @@ TEST_CASE("doh forwarder: real TLS verifies CA and hostname while pins bypass DN
         REQUIRE(answer.size() >= 12);
         CHECK(rcode_of(answer) == (variant == 0 ? 0 : 2));
     }
+}
+
+namespace {
+struct FakeSetLog {
+    std::mutex mutex;
+    std::vector<std::string> writes;
+    std::atomic<bool> fail{false};
+};
+
+struct FakeDeviceWriter : nfnl::DynamicSetWriter {
+    FakeSetLog& log;
+    explicit FakeDeviceWriter(FakeSetLog& dest) : log(dest) {}
+    int last_errno() const override { return 0; }
+    bool add(const nfnl::SetAdd* adds, nfnl::SetAddResult* results, std::size_t n, int) override {
+        std::lock_guard<std::mutex> lock(log.mutex);
+        if (log.fail.load()) return false;
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto& a = adds[i];
+            char address[INET6_ADDRSTRLEN]{};
+            inet_ntop(a.family == 4 ? AF_INET : AF_INET6, a.addr.data(), address, sizeof(address));
+            log.writes.push_back(std::string(a.set_name) + ":" + address + "/" + std::to_string(a.timeout_s));
+            results[i] = nfnl::SetAddResult::Added;
+        }
+        return true;
+    }
+};
+} // namespace
+
+TEST_CASE("device DoH: real TLS over client UDP and TCP, reject unassigned sources and plain fallback") {
+    CurlRuntime curl;
+    REQUIRE(std::getenv("KPBR_TEST_DOH_CA") != nullptr);
+    REQUIRE(std::getenv("KPBR_TEST_DOH_PORT") != nullptr);
+    const auto port = free_udp_port();
+    auto options = doh_options();
+    options.allow_plain_http = false;
+    options.doh_attempt_timeout = 2000ms;
+    DnsBalancer balancer(options);
+    auto settings = doh_settings();
+    settings.ca_path = std::getenv("KPBR_TEST_DOH_CA");
+    auto group = doh_group(port, {DnsBalancerUpstream::doh(
+        std::string("https://doh-fixture.example:") + std::getenv("KPBR_TEST_DOH_PORT") +
+        "/dns-query", "", {"127.0.0.1"})});
+    group.lan_address = "127.0.0.1";
+    group.clients = {"127.0.0.1"};
+    CHECK_FALSE(balancer.configure({group}, settings).empty());
+    FakeSetLog log;
+    DeviceDnsPolicyBuilder builder;
+    const auto list = builder.route("sites", {"kpbr4d_sites", "kpbr6d_sites", 30});
+    builder.index.add_domain(list, "video.example");
+    builder.pin("managed.example");
+    std::atomic<int> managed{0};
+    FakeDnsServer router([&](const Bytes& query, bool) {
+        ++managed;
+        return fake_dns::make_reply(query, 3);
+    });
+    builder.policy.router_port = router.port();
+    settings.device_policy = std::move(builder).finish();
+    settings.device_writer = [&] { return std::make_unique<FakeDeviceWriter>(log); };
+    REQUIRE(balancer.configure({group}, settings).empty());
+    CHECK(rcode_of(ask_udp(port, make_query(31, "video.example"))) == 0);
+    CHECK(rcode_of(ask_tcp(port, make_query(32, "video.example"))) == 0);
+    {
+        std::lock_guard<std::mutex> lock(log.mutex);
+        REQUIRE(log.writes.size() == 2);
+        CHECK(log.writes.front() == "kpbr4d_sites:192.0.2.10/60");
+        CHECK(log.writes.back() == log.writes.front());
+    }
+    log.fail = true;
+    CHECK(rcode_of(ask_udp(port, make_query(33, "video.example"))) == 2);
+    CHECK(rcode_of(ask_tcp(port, make_query(33, "video.example"))) == 2);
+    CHECK(managed.load() == 0);
+    CHECK(rcode_of(ask_udp(port, make_query(33, "api.managed.example"))) == 3);
+    CHECK(managed.load() == 1);
+    CHECK(rcode_of(ask_udp(port, make_query(34))) == 0);
+    CHECK(rcode_of(ask_tcp(port, make_query(35))) == 0);
+    group.clients = {"127.0.0.2"};
+    REQUIRE(balancer.configure({group}, settings).empty());
+    CHECK(ask_udp(port, make_query(36), 150).empty());
+    CHECK(ask_tcp(port, make_query(37), 150).empty());
+    group.upstreams.push_back(DnsBalancerUpstream::plain("127.0.0.1"));
+    CHECK_FALSE(balancer.configure({group}, settings).empty());
+}
+
+TEST_CASE("device DNS: two resolvers, pinned suffixes, IPv6 and no stale matches on reload") {
+    FakeSetLog log;
+    std::atomic<int> by_rule{0}, personal{0};
+    FakeDnsServer router([&](const Bytes& query, bool) {
+        ++by_rule;
+        return fake_dns::make_reply(query, 3);
+    });
+    FakeDnsServer first([&](const Bytes& query, bool) {
+        ++personal;
+        return fake_dns::make_reply(query, 0, {fake_dns::a_rr("192.0.2.11", 5)});
+    });
+    FakeDnsServer second([](const Bytes& query, bool) {
+        if (query[query.size() - 3] == 28)
+            return fake_dns::make_reply(query, 0, {fake_dns::aaaa_rr("2001:db8::1", 90)});
+        return fake_dns::make_reply(query, 0, {fake_dns::a_rr("192.0.2.12", 80)});
+    });
+    const auto listener = [](uint16_t server) {
+        auto g = doh_group(free_udp_port(), {DnsBalancerUpstream::plain("127.0.0.1", server)});
+        g.lan_address = "127.0.0.1";
+        g.clients = {"127.0.0.1"};
+        return g;
+    };
+    auto one = listener(first.port());
+    auto two = listener(second.port());
+    while (two.port == one.port) two.port = free_udp_port();
+    DnsBalancerSettings settings;
+    DeviceDnsPolicyBuilder builder;
+    builder.policy.router_port = router.port();
+    builder.pin("managed.example");
+    builder.index.add_domain(builder.route("sites", {"kpbr4d_sites","kpbr6d_sites",30}), "video.example");
+    settings.device_policy = std::move(builder).finish();
+    settings.device_writer = [&] { return std::make_unique<FakeDeviceWriter>(log); };
+    DnsBalancer proxy(doh_options());
+    REQUIRE(proxy.configure({one,two}, settings).empty());
+    const auto question = make_query(11, "cdn.video.example");
+    CHECK(rcode_of(ask_udp(one.port, question)) == 0);
+    CHECK(rcode_of(ask_tcp(two.port, question)) == 0);
+    const auto v6 = build_dns_query(12, "cdn.video.example", 28, kDnsClassIN, false);
+    CHECK(rcode_of(ask_udp(two.port, v6)) == 0);
+    CHECK(by_rule.load() == 0);
+    CHECK(rcode_of(ask_tcp(one.port, make_query(13, "api.managed.example"))) == 3);
+    CHECK(by_rule.load() == 1);
+    CHECK(personal.load() == 1);
+    CHECK(rcode_of(ask_udp(one.port, make_query(14, "notmanaged.example"))) == 0);
+    CHECK(personal.load() == 2);
+    {
+        std::lock_guard<std::mutex> lock(log.mutex);
+        REQUIRE(log.writes.size() == 3);
+        CHECK(log.writes[0] == "kpbr4d_sites:192.0.2.11/30");
+        CHECK(log.writes[1] == "kpbr4d_sites:192.0.2.12/80");
+        CHECK(log.writes[2] == "kpbr6d_sites:2001:db8::1/90");
+    }
+    log.fail = true;
+    CHECK(rcode_of(ask_tcp(one.port, question)) == 2);
+    CHECK(rcode_of(ask_udp(two.port, question)) == 2);
+    CHECK(by_rule.load() == 1);
+    DeviceDnsPolicyBuilder next;
+    next.policy.suppress_aaaa = true;
+    settings.device_policy = std::move(next).finish();
+    REQUIRE(proxy.configure({one,two}, settings).empty());
+    CHECK(rcode_of(ask_udp(one.port, question)) == 0);
+    const auto before = personal.load();
+    CHECK(rcode_of(ask_tcp(one.port, v6)) == 0);
+    CHECK(personal.load() == before);
 }
 
 TEST_CASE("doh forwarder: IPv4-only policy excludes IPv6 transport and bootstrap") {

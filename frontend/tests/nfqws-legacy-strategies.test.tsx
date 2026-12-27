@@ -56,11 +56,13 @@ describe("unused nfqws presets stay collapsed", () => {
       expect(collapsed).toContain("<summary")
       expect(collapsed).toContain(
         language === "ru"
-          ? "Показать старые пресеты (4)"
-          : "Show legacy presets (4)"
+          ? "История и резервные копии (4)"
+          : "History and backups (4)"
       )
       expect(collapsed).toContain(
-        language === "ru" ? "Скрыть старые пресеты" : "Hide legacy presets"
+        language === "ru"
+          ? "Скрыть историю и резервные копии"
+          : "Hide history and backups"
       )
       expect(html).not.toContain("nfqws.legacy")
     }
@@ -75,7 +77,7 @@ describe("unused nfqws presets stay collapsed", () => {
   test("all legacy presets stay under the disclosure when a current profile is active", async () => {
     const html = await render("en", "02 balanced")
     expect(html.indexOf("<details")).toBeLessThan(html.indexOf("<table"))
-    expect(html).toContain("Show legacy presets (5)")
+    expect(html).toContain("History and backups (5)")
     expect(html.match(/<details[^>]*>/)?.[0]).not.toMatch(/\bopen(?:\s|=|>)/)
   })
   test("does not offer an empty disclosure", async () => {
@@ -95,8 +97,8 @@ describe("unused nfqws presets stay collapsed", () => {
       expect(collapsed).not.toContain(active)
       expect(collapsed).toContain(
         language === "ru"
-          ? "Другие встроенные стратегии (1)"
-          : "Other built-in strategies (1)"
+          ? "Дополнительные стратегии (1)"
+          : "Additional strategies (1)"
       )
       expect(html).not.toContain("nfqws.")
     }

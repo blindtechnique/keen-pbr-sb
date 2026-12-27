@@ -3,6 +3,7 @@
 #include "ppe_deoffload.hpp"
 #include "port_spec_util.hpp"
 #include "interception.hpp"
+#include "../config/dns_clients.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -205,6 +206,8 @@ struct FirewallGlobalPrefilter {
     // leaf of a healthy group switch. Replaced with each candidate config;
     // never accumulate marks from previous generations here.
     std::vector<uint32_t> configured_outbound_marks;
+    dns_clients::Selection dns_only_clients;
+    dns_clients::Relays device_dns_relays;
 
     bool has_inbound_interfaces() const {
         return inbound_interfaces.has_value() && !inbound_interfaces->empty();

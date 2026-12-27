@@ -25,7 +25,7 @@ export function ListHints({
   const [open, setOpen] = useState(false)
   return (
     <details
-      className="rounded-md border border-border p-3"
+      className="min-w-0 space-y-2"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary className="cursor-pointer text-sm font-medium">

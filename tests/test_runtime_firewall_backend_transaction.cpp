@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <doctest/doctest.h>
 
 #include "../src/config/rule_edit.hpp"
@@ -316,6 +317,22 @@ RuntimeFirewallBackendTransactionInput meta_transaction_input(
 
 } // namespace
 
+TEST_CASE("runtime, config and rollback share the same forwarded scope") {
+    Config config;
+    CHECK_FALSE(config_forwarded_scope_restricted(config, {}, {}));
+    config.route.emplace();
+    config.route->inbound_interfaces.emplace();
+    CHECK_FALSE(config_forwarded_scope_restricted(config, {}, {}));
+    config.route->inbound_interfaces->emplace_back("br0");
+    CHECK(config_forwarded_scope_restricted(config, {}, {}));
+    config.route->inbound_interfaces.reset();
+    InternalVpnServer vpn{};
+    vpn.process_clients = false;
+    CHECK(config_forwarded_scope_restricted(config, {vpn}, {}));
+    vpn.process_clients = true;
+    CHECK_FALSE(config_forwarded_scope_restricted(config, {vpn}, {}));
+}
+
 TEST_CASE("rule reuse rejects unpinned sources and changes to a remote list") {
     struct LocalTransport final : HttpTransport {
         std::string body = "first.example\n";
@@ -403,6 +420,29 @@ TEST_CASE("direct rule reuse is limited to one existing list and one exit switch
     CHECK_FALSE(rule_edit::single_list_switch(base, next));
 }
 
+TEST_CASE("shared list loads once without losing later rule selectors") {
+    BackendTransactionTempDirectory temp;
+    auto config = list_transaction_config();
+    const auto base = config.route->rules->front();
+    auto input = transaction_input(temp.path() / "cache", std::move(config),
+        FirewallApplyMode::PreserveSets, {"seam"});
+    BackendTransactionFirewall single, shared;
+    BackendTransactionMetaServices meta;
+    const auto first = execute_runtime_firewall_backend_transaction(input, single, meta);
+    REQUIRE(first.committed());
+    REQUIRE(single.loaded_entries > 0);
+    input.config.route->rules->push_back(base);
+    const auto second = execute_runtime_firewall_backend_transaction(input, shared, meta);
+    REQUIRE(second.committed());
+    CHECK(shared.loaded_entries == single.loaded_entries);
+    const auto& rules = second.committed_firewall->rule_states;
+    REQUIRE(rules.size() == 2);
+    CHECK_FALSE(rules[0].set_names.empty());
+    CHECK(rules[0].set_names == rules[1].set_names);
+    CHECK(first.committed_firewall->list_content_state.static_destinations ==
+          second.committed_firewall->list_content_state.static_destinations);
+}
+
 TEST_CASE("port edit reuses a complete DNS and firewall plan for ten thousand addresses") {
     BackendTransactionTempDirectory temp;
     auto config = list_transaction_config();
@@ -482,11 +522,16 @@ TEST_CASE("port edit reuses a complete DNS and firewall plan for ten thousand ad
     input.requested_mode = FirewallApplyMode::RulesOnly;
     const auto result = execute_runtime_firewall_backend_transaction(input, firewall, meta);
     REQUIRE(result.committed());
+    if (std::getenv("KEEN_PBR_TEST_REPORT_TIMINGS")) {
+        MESSAGE("full=", full->server_timing(), " reuse=", reuse->server_timing());
+    }
     CAPTURE(full->server_timing());
     CAPTURE(reuse->server_timing());
     CHECK(result.committed_firewall->mode == FirewallApplyMode::RulesOnly);
     CHECK_FALSE(result.rules_only_fallback);
     CHECK(firewall.loaded_entries == before);
+    CHECK_FALSE(result.meta_activation_plan.has_value());
+    CHECK(meta.fastnat_calls == 0U);
     REQUIRE(result.committed_firewall->rule_states.size() == 1);
     REQUIRE(reference.committed_firewall->rule_states.size() == 1);
     CHECK(result.committed_firewall->rule_states.front().fwmark ==
@@ -691,6 +736,7 @@ TEST_CASE("RulesOnly commit fallback repeats Meta preflight before commit") {
     const auto result = execute_runtime_firewall_backend_transaction(
         input, firewall, meta_services);
 
+    INFO((result.failure ? result.failure->message : "no transaction failure"));
     CHECK(result.committed());
     CHECK(result.commit_entered);
     CHECK(result.commit_returned);
@@ -727,6 +773,7 @@ TEST_CASE("RulesOnly stage fallback runs Meta preflight before commit") {
     const auto result = execute_runtime_firewall_backend_transaction(
         input, firewall, meta_services);
 
+    INFO((result.failure ? result.failure->message : "no transaction failure"));
     CHECK(result.committed());
     CHECK(result.commit_entered);
     CHECK(result.commit_returned);
@@ -760,6 +807,7 @@ TEST_CASE("fallback Meta failure does not enter fallback commit") {
     const auto result = execute_runtime_firewall_backend_transaction(
         input, firewall, meta_services);
 
+    INFO((result.failure ? result.failure->message : "no transaction failure"));
     CHECK_FALSE(result.committed());
     CHECK(result.commit_entered);
     CHECK_FALSE(result.commit_returned);

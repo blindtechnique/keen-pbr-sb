@@ -20,6 +20,12 @@
 
 #include "cmd/recover_persistent_state.hpp"
 #include "cmd/status.hpp"
+#include "cmd/terminal.hpp"
+#include "cmd/interactive_menu.hpp"
+#ifdef WITH_API
+#include "api/update_version.hpp"
+#endif
+#include "cmd/doctor.hpp"
 #include "cmd/scan_tunnel_candidates.hpp"
 #include "cmd/test_routing.hpp"
 #include "crash/crash_diagnostics.hpp"
@@ -125,6 +131,7 @@ struct CliOptions {
     bool download_reload{false};
     bool resolver_config_hash{false};
     bool run_status{false};
+    bool run_doctor{false};
 #ifdef WITH_API
     std::string web_password_action;
 #endif
@@ -132,6 +139,7 @@ struct CliOptions {
     std::string scan_tunnel_outbound;
     bool run_test_routing{false};
     std::string test_routing_target;
+    nlohmann::json route_detail = nlohmann::json::object();
     bool recover_persistent_state{false};
     bool fetch_update{false};
     std::string update_url;
@@ -154,13 +162,32 @@ struct CliOptions {
         if (!web_password_action.empty()) return true;
 #endif
         return download_lists || generate_resolver_config ||
-               resolver_config_hash || run_service || run_status ||
+               resolver_config_hash || run_service || run_status || run_doctor ||
                run_test_routing || run_scan_tunnel_candidates ||
                recover_persistent_state || fetch_update;
     }
 };
 
+keen_pbr3::terminal::Channels cli_channels() {
+    keen_pbr3::terminal::Channels result;
+#ifdef WITH_API
+    try {
+        result.installed = keen_pbr3::read_update_channel("/opt/usr/lib/keen-pbr/update-channel").value_or("");
+        result.selected = keen_pbr3::read_update_channel("/opt/etc/keen-pbr/update-channel").value_or("");
+    } catch (const std::exception&) {
+        // A missing package marker must not prevent use of the CLI.
+    }
+#endif
+    return result;
+}
+
 void print_usage(const char* argv0) {
+    const keen_pbr3::terminal::Style style(STDERR_FILENO);
+    if (style.tty) {
+        keen_pbr3::terminal::help(std::cerr, style, argv0, KEEN_PBR3_VERSION_FULL_STRING,
+                                  KEEN_PBR_DEFAULT_CONFIG_PATH, cli_channels());
+        return;
+    }
     std::cerr << "Usage: " << argv0 << " [options] <command>\n"
               << "\n"
               << "Options:\n"
@@ -179,6 +206,7 @@ void print_usage(const char* argv0) {
               << "  fetch-update <https-url> <file>    Download an update through the selected VPN/group\n"
               << "  service                            Start the routing service (foreground)\n"
               << "  status                             Show routing/firewall status and exit\n"
+              << "  doctor                             Print a redacted routing health report (JSON)\n"
 #ifdef WITH_API
               << "  web-password <action>              Manage optional panel sign-in methods\n"
               << "                                     Run web-password --help for setup and recovery\n"
@@ -190,36 +218,39 @@ void print_usage(const char* argv0) {
               << "  resolver-config-hash               Print MD5 hash of domain-to-ipset mapping and exit\n"
               << "  recover-persistent-state           Recover an interrupted persistent transaction and exit\n"
               << "  test-routing <ip-or-domain>        Test expected vs actual routing for an IP or domain\n"
+              << "    --source <device-ip>              Match this device and its observed connections\n"
+              << "    --probe <https-url> <ipv4|ipv6> <policy|direct|outbound:TAG>   One HEAD from router instead\n"
               << "  scan-tunnel-candidates <outbound>  Probe what nfqws2 failed on; report what this tunnel would fix\n";
 }
 
 CliOptions parse_args(int argc, char* argv[]) {
+    const keen_pbr3::terminal::Style s(STDERR_FILENO);
     CliOptions opts;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--config") == 0) {
             if (i + 1 >= argc) {
-                std::cerr << "Error: --config requires an argument\n";
+                std::cerr << s.label("Укажите значение для --config.\n", "Error: --config requires an argument\n");
                 std::exit(1);
             }
             opts.config_path = argv[++i];
             opts.has_config_path_override = true;
         } else if (std::strcmp(argv[i], "--log-level") == 0) {
             if (i + 1 >= argc) {
-                std::cerr << "Error: --log-level requires an argument\n";
+                std::cerr << s.label("Укажите значение для --log-level.\n", "Error: --log-level requires an argument\n");
                 std::exit(1);
             }
             opts.log_level = argv[++i];
             opts.recovery_incompatible_option = true;
         } else if (std::strcmp(argv[i], "--log-file") == 0) {
             if (i + 1 >= argc) {
-                std::cerr << "Error: --log-file requires an argument\n";
+                std::cerr << s.label("Укажите значение для --log-file.\n", "Error: --log-file requires an argument\n");
                 std::exit(1);
             }
             opts.log_file = argv[++i];
             opts.recovery_incompatible_option = true;
         } else if (std::strcmp(argv[i], "--pid-file") == 0) {
             if (i + 1 >= argc) {
-                std::cerr << "Error: --pid-file requires an argument\n";
+                std::cerr << s.label("Укажите значение для --pid-file.\n", "Error: --pid-file requires an argument\n");
                 std::exit(1);
             }
             opts.pid_file_override = argv[++i];
@@ -245,7 +276,7 @@ CliOptions parse_args(int argc, char* argv[]) {
             opts.show_version = true;
         } else if (std::strcmp(argv[i], "fetch-update") == 0) {
             if (i + 2 >= argc || opts.fetch_update)
-                throw std::invalid_argument("fetch-update requires one HTTPS URL and output file");
+                throw std::invalid_argument(s.label("Для fetch-update укажите ссылку HTTPS и имя файла", "fetch-update requires one HTTPS URL and output file"));
             opts.fetch_update = true;
             opts.update_url = argv[++i];
             opts.update_output = argv[++i];
@@ -253,6 +284,9 @@ CliOptions parse_args(int argc, char* argv[]) {
             opts.run_service = true;
         } else if (std::strcmp(argv[i], "status") == 0) {
             opts.run_status = true;
+        } else if (std::strcmp(argv[i], "doctor") == 0) {
+            if (argc != 2) throw std::invalid_argument(s.label("Формат: keen-pbr doctor", "usage: keen-pbr doctor"));
+            opts.run_doctor = true;
 #ifdef WITH_API
         } else if (std::strcmp(argv[i], "web-password") == 0) {
             if (i == 1 && argc == 3 &&
@@ -266,13 +300,13 @@ CliOptions parse_args(int argc, char* argv[]) {
                  std::strcmp(argv[2], "entware-on") != 0 &&
                  std::strcmp(argv[2], "entware-off") != 0 &&
                  std::strcmp(argv[2], "status") != 0)) {
-                throw std::invalid_argument("usage: keen-pbr web-password set|status|remove|entware-on|entware-off");
+                throw std::invalid_argument(s.label("Формат: keen-pbr web-password set|status|remove|entware-on|entware-off", "usage: keen-pbr web-password set|status|remove|entware-on|entware-off"));
             }
             opts.web_password_action = argv[++i];
 #endif
         } else if (std::strcmp(argv[i], "generate-resolver-config") == 0) {
             if (i + 1 >= argc) {
-                std::cerr << "Error: generate-resolver-config requires a resolver argument\n";
+                std::cerr << s.label("Укажите тип резолвера, например dnsmasq.\n", "Error: generate-resolver-config requires a resolver argument\n");
                 print_usage(argv[0]);
                 std::exit(1);
             }
@@ -289,7 +323,7 @@ CliOptions parse_args(int argc, char* argv[]) {
             opts.recover_persistent_state = true;
         } else if (std::strcmp(argv[i], "scan-tunnel-candidates") == 0) {
             if (i + 1 >= argc) {
-                std::cerr << "Error: scan-tunnel-candidates requires an outbound tag\n";
+                std::cerr << s.label("Укажите тег туннеля.\n", "Error: scan-tunnel-candidates requires an outbound tag\n");
                 print_usage(argv[0]);
                 std::exit(1);
             }
@@ -297,14 +331,26 @@ CliOptions parse_args(int argc, char* argv[]) {
             opts.run_scan_tunnel_candidates = true;
         } else if (std::strcmp(argv[i], "test-routing") == 0) {
             if (i + 1 >= argc) {
-                std::cerr << "Error: test-routing requires an IP address or domain argument\n";
+                std::cerr << s.label("Укажите домен или IP для проверки маршрута.\n", "Error: test-routing requires an IP address or domain argument\n");
                 print_usage(argv[0]);
                 std::exit(1);
             }
             opts.test_routing_target = argv[++i];
             opts.run_test_routing = true;
+        } else if (opts.run_test_routing && opts.route_detail.empty() &&
+                   std::strcmp(argv[i], "--source") == 0 && i + 1 < argc) {
+            opts.route_detail["source_ip"] = argv[++i];
+        } else if (opts.run_test_routing && opts.route_detail.empty() &&
+                   std::strcmp(argv[i], "--probe") == 0 && i + 3 < argc) {
+            const std::string url = argv[++i];
+            const std::string family = argv[++i];
+            const std::string path = argv[++i];
+            const bool named = path.rfind("outbound:", 0) == 0;
+            opts.route_detail["http_probe"] = {
+                {"url", url}, {"family", family}, {"path", named ? "outbound" : path},
+                {"outbound", named ? path.substr(9) : ""}};
         } else {
-            std::cerr << "Unknown option: " << argv[i] << "\n";
+            std::cerr << s.label("Неизвестный параметр: ", "Unknown option: ") << argv[i] << "\n";
             print_usage(argv[0]);
             std::exit(1);
         }
@@ -315,7 +361,7 @@ CliOptions parse_args(int argc, char* argv[]) {
 std::string read_file(const std::string& path) {
     std::ifstream ifs(path);
     if (!ifs.is_open()) {
-        throw std::runtime_error("Cannot open config file: " + path);
+        throw std::runtime_error(keen_pbr3::terminal::Style(STDERR_FILENO).label("Не удалось открыть конфигурацию: ", "Cannot open config file: ") + path);
     }
     std::ostringstream ss;
     ss << ifs.rdbuf();
@@ -359,6 +405,22 @@ std::string resolver_fallback_reason(const std::string& error) {
 
 } // anonymous namespace
 
+static keen_pbr3::doctor::Report check_service(int timeout) {
+    try {
+        const nlohmann::json request{
+            {"protocol_version", keen_pbr3::ipc::kControlProtocolVersion},
+            {"request_id", "cli-doctor"}, {"operation", "status"},
+            {"reload", false}, {"target", ""}};
+        return keen_pbr3::doctor::summarize(
+            keen_pbr3::ipc::request_control(KEEN_PBR_CONTROL_SOCKET, request, 5000, timeout),
+            KEEN_PBR3_VERSION_IDENTITY_STRING);
+    } catch (const std::exception&) {
+        return keen_pbr3::doctor::unavailable(KEEN_PBR3_VERSION_IDENTITY_STRING);
+    }
+}
+
+static int run_command(const CliOptions& opts, const char* program);
+
 int main(int argc, char* argv[]) {
     try {
         set_signal_action(SIGPIPE, SIG_IGN);
@@ -378,6 +440,54 @@ int main(int argc, char* argv[]) {
                 SIG_UNBLOCK, startup_firewall_refresh_mask);
         }
 
+        using namespace keen_pbr3::terminal;
+        if (interactive(argc)) {
+            return menu(std::cin, std::cout, Style(STDOUT_FILENO), KEEN_PBR3_VERSION_FULL_STRING,
+                        cli_channels(), [] { return check_service(3000); },
+                        [&](Action action, const std::string& target) {
+                CliOptions selected;
+                switch (action) {
+                    case Action::status: selected.run_status = true; break;
+                    case Action::route:
+                        selected.run_test_routing = true;
+                        selected.test_routing_target = target;
+                        break;
+                    case Action::help: selected.show_help = true; break;
+#ifdef WITH_API
+                    case Action::access: selected.web_password_action = "status"; break;
+                    case Action::password: selected.web_password_action = "set"; break;
+#else
+                    default: return;
+#endif
+                }
+                run_command(selected, argv[0]);
+            });
+        }
+        return run_command(opts, argv[0]);
+    } catch (const std::exception& e) {
+        const keen_pbr3::terminal::Style s(STDERR_FILENO);
+        std::cerr << s.error << s.label("Ошибка: ", "Error: ") << s.reset << e.what() << '\n';
+        return 1;
+    }
+}
+
+static int run_command(const CliOptions& opts, const char* program) {
+    try {
+        const keen_pbr3::terminal::Style screen(STDOUT_FILENO), err(STDERR_FILENO);
+        if (screen.tty && (opts.run_status || opts.run_test_routing || opts.run_scan_tunnel_candidates
+#ifdef WITH_API
+                           || !opts.web_password_action.empty()
+#endif
+                           )) {
+            keen_pbr3::terminal::banner(std::cout, screen, KEEN_PBR3_VERSION_FULL_STRING, cli_channels());
+            std::cout << '\n' << std::flush;
+        }
+        if (opts.run_doctor) {
+            const auto report = check_service(-1);
+            std::cout << report.data.dump(2) << '\n';
+            return report.exit_code;
+        }
+
         if (opts.show_version) {
             std::cout << "keen-pbr " << KEEN_PBR3_VERSION_IDENTITY_STRING
                       << '\n';
@@ -385,12 +495,28 @@ int main(int argc, char* argv[]) {
         }
 
         if (opts.show_help) {
-            print_usage(argv[0]);
+            print_usage(program);
             return 0;
         }
 
 #ifdef WITH_API
         if (opts.web_password_action == "help") {
+            if (screen.russian) {
+                std::cout
+                    << "  keen-pbr web-password <команда>\n\n"
+                    << "  status       Проверить доступные способы входа\n"
+                    << "  set          Задать или сменить внутренний пароль панели\n"
+                    << "  remove       Отключить только внутренний пароль\n"
+                    << "  entware-on   Разрешить вход под root Entware\n"
+                    << "  entware-off  Запретить вход под root Entware (по умолчанию)\n\n"
+                    << "Запускайте от root при работающем сервисе и включённом входе Keenetic.\n"
+                    << "Для Entware используйте доверенную сеть и смените стандартный пароль.\n"
+                    << "Введите новый пароль дважды: от 12 символов, не более 256 байт.\n"
+                    << "Ввод скрыт. Пароли роутера и Entware не изменятся.\n"
+                    << "Смена пароля завершит сеансы панели. Обновите страницу входа и выберите\n"
+                    << "пароль keen-pbr. Он даёт права администратора и сохраняется при перезапуске.\n";
+                return 0;
+            }
             std::cout
                 << "Usage: keen-pbr web-password set|status|remove|entware-on|entware-off\n"
                 << "  entware-on, entware-off: allow or revoke Entware root login.\n"
@@ -417,7 +543,7 @@ int main(int argc, char* argv[]) {
                 opts.run_test_routing || opts.run_scan_tunnel_candidates ||
                 opts.recover_persistent_state || opts.recovery_incompatible_option ||
                 opts.has_config_path_override)
-                throw std::invalid_argument("fetch-update does not accept another command or service options");
+                throw std::invalid_argument(err.label("Запустите fetch-update без других команд и параметров сервиса", "fetch-update does not accept another command or service options"));
             const auto binding = keen_pbr3::request_update_download_binding(
                 keen_pbr3::selected_update_download_outbound());
             keen_pbr3::download_update_to_file(opts.update_url, opts.update_output,
@@ -436,8 +562,8 @@ int main(int argc, char* argv[]) {
                 opts.recovery_incompatible_option ||
                 opts.has_config_path_override) {
                 std::cerr
-                    << "recover-persistent-state: this offline command "
-                       "does not accept another command or --config\n";
+                    << err.label("Запустите recover-persistent-state отдельно, без --config.\n",
+                                 "recover-persistent-state: this offline command does not accept another command or --config\n");
                 return static_cast<int>(
                     keen_pbr3::RecoverPersistentStateExitCode::blocked);
             }
@@ -447,7 +573,7 @@ int main(int argc, char* argv[]) {
         }
 
         if (!opts.any_command_selected()) {
-            print_usage(argv[0]);
+            print_usage(program);
             return 0;
         }
 
@@ -458,19 +584,19 @@ int main(int argc, char* argv[]) {
         if (opts.generate_resolver_config) {
             if (opts.config_path != KEEN_PBR_DEFAULT_CONFIG_PATH) {
                 throw std::runtime_error(
-                    "--config is only supported with the service command");
+                    err.label("--config доступен только для service", "--config is only supported with the service command"));
             }
             if (opts.resolver_type != "dnsmasq" &&
                 opts.resolver_type != "dnsmasq-ipset" &&
                 opts.resolver_type != "dnsmasq-nftset") {
                 throw std::runtime_error(
-                    "Unknown resolver type: " + opts.resolver_type);
+                    err.label("Неизвестный тип резолвера: ", "Unknown resolver type: ") + opts.resolver_type);
             }
             if (opts.resolver_type != "dnsmasq") {
                 std::cerr
-                    << "Warning: " << opts.resolver_type
-                    << " is deprecated; use dnsmasq to select the active "
-                       "daemon backend\n";
+                    << err.label("Внимание: ", "Warning: ") << opts.resolver_type
+                    << err.label(" устарел. Укажите dnsmasq для автоматического выбора.\n",
+                                 " is deprecated; use dnsmasq to select the active daemon backend\n");
             }
             try {
                 nlohmann::json request{
@@ -509,7 +635,7 @@ int main(int argc, char* argv[]) {
             opts.download_lists || opts.run_test_routing) {
             if (opts.config_path != KEEN_PBR_DEFAULT_CONFIG_PATH) {
                 throw std::runtime_error(
-                    "--config is only supported with the service command");
+                    err.label("--config доступен только для service", "--config is only supported with the service command"));
             }
             const std::string operation =
                 opts.run_status
@@ -526,6 +652,7 @@ int main(int argc, char* argv[]) {
                  {"operation", operation},
                  {"reload", opts.download_reload},
                  {"target", opts.test_routing_target}};
+            if (operation == "test-routing") request.update(opts.route_detail);
             if (opts.download_lists) {
                 // Protocol v1 keeps the legacy terminal response unless the
                 // caller explicitly advertises support for task polling.
@@ -553,7 +680,7 @@ int main(int argc, char* argv[]) {
                 const auto& error =
                     response.value("error", nlohmann::json::object());
                 std::cerr
-                    << "keen-pbr status: "
+                    << err.label("Не удалось получить состояние: ", "keen-pbr status: ")
                     << error.value("code", "daemon_error") << ": "
                     << error.value("message", "status request failed")
                     << '\n';
@@ -569,7 +696,7 @@ int main(int argc, char* argv[]) {
                     const auto& error = response.value(
                         "error", nlohmann::json::object());
                     std::cerr
-                        << "keen-pbr test-routing: "
+                        << err.label("Не удалось проверить маршрут: ", "keen-pbr test-routing: ")
                         << error.value("code", "daemon_error") << ": "
                         << error.value(
                                "message", "routing test failed")
@@ -648,16 +775,22 @@ int main(int argc, char* argv[]) {
 
     } catch (const keen_pbr3::ConfigValidationError& e) {
         auto& logger = keen_pbr3::Logger::instance();
-        logger.error("Configuration validation failed:");
+        logger.error("{}", keen_pbr3::terminal::Style(STDERR_FILENO).label(
+            "Проверьте параметры конфигурации:", "Configuration validation failed:"));
         for (const auto& issue : e.issues()) {
             logger.error("  {}: {}", issue.path, issue.message);
         }
         return 1;
     } catch (const keen_pbr3::ConfigError& e) {
-        keen_pbr3::Logger::instance().error("Configuration error: {}", e.what());
+        keen_pbr3::Logger::instance().error("{}: {}", keen_pbr3::terminal::Style(STDERR_FILENO).label(
+            "Ошибка конфигурации", "Configuration error"), e.what());
         return 1;
     } catch (const std::exception& e) {
-        keen_pbr3::Logger::instance().error("Fatal error: {}", e.what());
+        const keen_pbr3::terminal::Style s(STDERR_FILENO);
+        if (s.tty && !opts.run_service)
+            std::cerr << s.error << s.label("Ошибка: ", "Error: ") << s.reset << e.what() << '\n';
+        else
+            keen_pbr3::Logger::instance().error("Fatal error: {}", e.what());
         return 1;
     }
 }

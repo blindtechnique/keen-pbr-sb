@@ -141,6 +141,8 @@ namespace api {
         std::optional<KeeneticEndpointSource> keenetic_endpoint_source;
         std::optional<bool> network_api_blocked;
         std::optional<std::string> no_auth_scope;
+        std::optional<bool> observer_available;
+        std::optional<bool> observer_session;
         std::string provider;
         bool trusted_local_connection = false;
         std::optional<std::string> trusted_local_connection_generation;
@@ -366,9 +368,18 @@ namespace api {
         json _config_unknown_fields = nullptr;
     };
 
+    struct DeviceServer {
+        std::string client;
+        std::string server;
+        // Opaque fields belonging to this object; not an API property.
+        json _config_unknown_fields = nullptr;
+    };
+
     struct ClientDnsEnforcement {
         std::optional<bool> block_dot;
+        std::optional<std::vector<DeviceServer>> device_servers;
         std::optional<bool> enabled;
+        std::optional<std::vector<std::string>> only_clients;
         // Opaque fields belonging to this object; not an API property.
         json _config_unknown_fields = nullptr;
     };
@@ -577,6 +588,7 @@ namespace api {
     enum class FailurePolicy : int { BLOCK, FALLBACK, INHERIT };
 
     struct RouteRuleElement {
+        std::optional<std::string> active_window;
         std::optional<std::string> dest_addr;
         std::optional<std::string> dest_port;
         std::optional<std::string> display_name;
@@ -1518,8 +1530,16 @@ namespace api {
         std::optional<std::vector<std::string>> update_ids;
     };
 
+    struct ProbeNoticeElement {
+        int64_t domains = 0;
+        std::string id;
+        int64_t ips = 0;
+        std::string outbound;
+    };
+
     struct NotificationDismissalState {
         std::vector<std::string> log_ids;
+        std::optional<std::vector<ProbeNoticeElement>> probe_notices;
         int64_t revision = 0;
         std::vector<std::string> update_ids;
     };
@@ -1924,12 +1944,15 @@ namespace api {
         std::string expected_outbound;
         std::optional<int64_t> expected_rule_index;
         std::optional<FirewallCounters> firewall_counters;
+        std::optional<std::string> group_member;
         std::string ip;
         KernelRoute kernel_route;
         std::optional<ListMatch> list_match;
         std::optional<std::vector<ListMatch>> list_matches;
         bool ok = false;
         std::optional<PolicyRules> policy_rules;
+        std::optional<std::string> probe_outbound;
+        std::optional<std::string> probe_reason;
         std::vector<RoutingTestUnknownConditionElement> unknown_conditions;
     };
 
@@ -1992,6 +2015,7 @@ namespace api {
     struct RoutingTestRequest {
         std::optional<RoutingProbeOptions> http_probe;
         std::optional<std::string> http_probe_ip;
+        std::optional<std::string> source_ip;
         std::string target;
     };
 
@@ -2017,19 +2041,24 @@ namespace api {
     };
 
     struct RoutingTestResponse {
+        std::optional<std::string> client_dns_scope;
+        std::optional<std::vector<std::string>> client_dns_servers;
         ConfigScope config_scope;
         std::optional<RoutingTestConnections> connections;
         std::optional<std::string> dns_error;
         std::optional<std::string> dns_server;
         std::optional<std::string> dns_source;
+        std::optional<std::vector<std::string>> dns_unresolved;
         std::optional<int64_t> fwmark_mask;
         std::optional<RoutingTestHttpProbe> http_probe;
         bool is_domain = false;
         std::optional<RoutingTestNfqws> nfqws;
         bool no_matching_rule = false;
+        std::optional<std::string> probe_list;
         std::vector<std::string> resolved_ips;
         std::vector<RoutingTestEntry> results;
         std::vector<RoutingTestRuleDiagnosticElement> rule_diagnostics;
+        std::optional<std::string> source_ip;
         std::string target;
         bool unapplied_draft = false;
         std::vector<std::string> warnings;
@@ -2039,10 +2068,12 @@ namespace api {
         bool enabled = false;
         FirewallCounters ipv4;
         FirewallCounters ipv6;
+        std::optional<std::vector<std::string>> list_names;
         std::string name;
         std::string outbound;
         std::string outbound_name;
         int64_t rule_index = 0;
+        std::optional<std::string> source_match;
     };
 
     struct RuleCountersResponse {
@@ -2304,10 +2335,18 @@ namespace api {
 
     enum class DocumentKind : int { BASE64_LINK_LIST, EMPTY, JSON_DOCUMENT, LINK_LIST, TOO_LARGE, UNRECOGNIZED };
 
+    struct InventoryDelta {
+        int64_t added = 0;
+        int64_t changed = 0;
+        int64_t removed = 0;
+        int64_t unchanged = 0;
+    };
+
     struct SubscriptionPreviewResponse {
         std::vector<SubscriptionPreviewCandidate> candidates;
         DocumentKind document_kind;
         int64_t expires_in_seconds = 0;
+        std::optional<InventoryDelta> inventory_delta;
         std::string preview_id;
         std::optional<std::string> subscription_name;
     };
@@ -2372,6 +2411,12 @@ namespace api {
         std::optional<std::string> release_tag;
         std::string release_url;
         std::optional<std::string> source;
+    };
+
+    struct TrafficDayCounter {
+        std::string bytes;
+        std::string name;
+        std::string packets;
     };
 
     struct TransportActionRequest {
@@ -2591,11 +2636,15 @@ namespace api {
     struct TunnelProbeIpObservation {
         std::string address;
         int64_t differences = 0;
+        std::optional<int64_t> direct_http;
+        std::optional<std::string> direct_result;
         std::string host;
         int64_t observed_at_ms = 0;
         std::string outbound;
         int64_t samples = 0;
         std::string status;
+        std::optional<int64_t> tunnel_http;
+        std::optional<std::string> tunnel_result;
     };
 
     struct TunnelProbeStateResponse {
@@ -2823,6 +2872,7 @@ namespace api {
         std::optional<PpeDeoffloadHealth> ppe_deoffload_health;
         std::optional<PpeDeoffloadMode> ppe_deoffload_mode;
         std::optional<PpeDeoffloadProtocolHealth> ppe_deoffload_protocol_health;
+        std::optional<ProbeNoticeElement> probe_notice;
         std::optional<RecommendedListSetupRequest> recommended_list_setup_request;
         std::optional<RegistryCheckRequest> registry_check_request;
         std::optional<RegistryCheckResponse> registry_check_response;
@@ -2914,6 +2964,7 @@ namespace api {
         std::optional<SystemUpdateLocalStatus> system_update_local_status;
         std::optional<SystemUpdateRequest> system_update_request;
         std::optional<SystemUpdateStatus> system_update_status;
+        std::optional<TrafficDayCounter> traffic_day_counter;
         std::optional<TransportActionRequest> transport_action_request;
         std::optional<TransportActionResponse> transport_action_response;
         std::optional<TransportConfigApplyRequest> transport_config_apply_request;
@@ -3043,6 +3094,9 @@ void to_json(json & j, const CatalogSetupPreviewResponse & x);
 
 void from_json(const json & j, CircuitBreakerConfig & x);
 void to_json(json & j, const CircuitBreakerConfig & x);
+
+void from_json(const json & j, DeviceServer & x);
+void to_json(json & j, const DeviceServer & x);
 
 void from_json(const json & j, ClientDnsEnforcement & x);
 void to_json(json & j, const ClientDnsEnforcement & x);
@@ -3341,6 +3395,9 @@ void to_json(json & j, const NfqwsStatus & x);
 void from_json(const json & j, NotificationDismissRequest & x);
 void to_json(json & j, const NotificationDismissRequest & x);
 
+void from_json(const json & j, ProbeNoticeElement & x);
+void to_json(json & j, const ProbeNoticeElement & x);
+
 void from_json(const json & j, NotificationDismissalState & x);
 void to_json(json & j, const NotificationDismissalState & x);
 
@@ -3575,6 +3632,9 @@ void to_json(json & j, const SubscriptionPreviewCandidate & x);
 void from_json(const json & j, SubscriptionPreviewRequest & x);
 void to_json(json & j, const SubscriptionPreviewRequest & x);
 
+void from_json(const json & j, InventoryDelta & x);
+void to_json(json & j, const InventoryDelta & x);
+
 void from_json(const json & j, SubscriptionPreviewResponse & x);
 void to_json(json & j, const SubscriptionPreviewResponse & x);
 
@@ -3595,6 +3655,9 @@ void to_json(json & j, const SystemUpdateRequest & x);
 
 void from_json(const json & j, SystemUpdateStatus & x);
 void to_json(json & j, const SystemUpdateStatus & x);
+
+void from_json(const json & j, TrafficDayCounter & x);
+void to_json(json & j, const TrafficDayCounter & x);
 
 void from_json(const json & j, TransportActionRequest & x);
 void to_json(json & j, const TransportActionRequest & x);
@@ -4227,6 +4290,8 @@ namespace api {
         x.keenetic_endpoint_source = get_stack_optional<KeeneticEndpointSource>(j, "keenetic_endpoint_source");
         x.network_api_blocked = get_stack_optional<bool>(j, "network_api_blocked");
         x.no_auth_scope = get_stack_optional<std::string>(j, "no_auth_scope");
+        x.observer_available = get_stack_optional<bool>(j, "observer_available");
+        x.observer_session = get_stack_optional<bool>(j, "observer_session");
         x.provider = j.at("provider").get<std::string>();
         x.trusted_local_connection = j.at("trusted_local_connection").get<bool>();
         x.trusted_local_connection_generation = get_stack_optional<std::string>(j, "trusted_local_connection_generation");
@@ -4247,6 +4312,8 @@ namespace api {
         j["keenetic_endpoint_source"] = x.keenetic_endpoint_source;
         j["network_api_blocked"] = x.network_api_blocked;
         j["no_auth_scope"] = x.no_auth_scope;
+        j["observer_available"] = x.observer_available;
+        j["observer_session"] = x.observer_session;
         j["provider"] = x.provider;
         j["trusted_local_connection"] = x.trusted_local_connection;
         j["trusted_local_connection_generation"] = x.trusted_local_connection_generation;
@@ -4701,23 +4768,46 @@ namespace api {
         j["timeout_ms"] = x.timeout_ms;
     }
 
+    inline void from_json(const json & j, DeviceServer& x) {
+        x._config_unknown_fields = nullptr;
+        if (j.is_object()) {
+            for (auto it = j.begin(); it != j.end(); ++it) {
+                if (it.key() == "client" || it.key() == "server") continue;
+                if (x._config_unknown_fields.is_null()) x._config_unknown_fields = json::object();
+                x._config_unknown_fields[it.key()] = it.value();
+            }
+        }
+        x.client = j.at("client").get<std::string>();
+        x.server = j.at("server").get<std::string>();
+    }
+
+    inline void to_json(json & j, const DeviceServer & x) {
+        j = x._config_unknown_fields.is_object() ? x._config_unknown_fields : json::object();
+        j["client"] = x.client;
+        j["server"] = x.server;
+    }
+
     inline void from_json(const json & j, ClientDnsEnforcement& x) {
         x._config_unknown_fields = nullptr;
         if (j.is_object()) {
             for (auto it = j.begin(); it != j.end(); ++it) {
-                if (it.key() == "block_dot" || it.key() == "enabled") continue;
+                if (it.key() == "block_dot" || it.key() == "device_servers" || it.key() == "enabled" || it.key() == "only_clients") continue;
                 if (x._config_unknown_fields.is_null()) x._config_unknown_fields = json::object();
                 x._config_unknown_fields[it.key()] = it.value();
             }
         }
         x.block_dot = get_stack_optional<bool>(j, "block_dot");
+        x.device_servers = get_stack_optional<std::vector<DeviceServer>>(j, "device_servers");
         x.enabled = get_stack_optional<bool>(j, "enabled");
+        x.only_clients = get_stack_optional<std::vector<std::string>>(j, "only_clients");
     }
 
     inline void to_json(json & j, const ClientDnsEnforcement & x) {
         j = x._config_unknown_fields.is_object() ? x._config_unknown_fields : json::object();
         j["block_dot"] = x.block_dot;
+        j["device_servers"] = x.device_servers;
         j["enabled"] = x.enabled;
+        j["only_clients"] = x.only_clients;
     }
 
     inline void from_json(const json & j, Daemon& x) {
@@ -5184,11 +5274,12 @@ namespace api {
         x._config_unknown_fields = nullptr;
         if (j.is_object()) {
             for (auto it = j.begin(); it != j.end(); ++it) {
-                if (it.key() == "dest_addr" || it.key() == "dest_port" || it.key() == "display_name" || it.key() == "dscp" || it.key() == "enabled" || it.key() == "failure_policy" || it.key() == "fallback_outbound" || it.key() == "id" || it.key() == "list" || it.key() == "outbound" || it.key() == "proto" || it.key() == "src_addr" || it.key() == "src_port") continue;
+                if (it.key() == "active_window" || it.key() == "dest_addr" || it.key() == "dest_port" || it.key() == "display_name" || it.key() == "dscp" || it.key() == "enabled" || it.key() == "failure_policy" || it.key() == "fallback_outbound" || it.key() == "id" || it.key() == "list" || it.key() == "outbound" || it.key() == "proto" || it.key() == "src_addr" || it.key() == "src_port") continue;
                 if (x._config_unknown_fields.is_null()) x._config_unknown_fields = json::object();
                 x._config_unknown_fields[it.key()] = it.value();
             }
         }
+        x.active_window = get_stack_optional<std::string>(j, "active_window");
         x.dest_addr = get_stack_optional<std::string>(j, "dest_addr");
         x.dest_port = get_stack_optional<std::string>(j, "dest_port");
         x.display_name = get_stack_optional<std::string>(j, "display_name");
@@ -5206,6 +5297,7 @@ namespace api {
 
     inline void to_json(json & j, const RouteRuleElement & x) {
         j = x._config_unknown_fields.is_object() ? x._config_unknown_fields : json::object();
+        j["active_window"] = x.active_window;
         j["dest_addr"] = x.dest_addr;
         j["dest_port"] = x.dest_port;
         j["display_name"] = x.display_name;
@@ -6892,8 +6984,24 @@ namespace api {
         j["update_ids"] = x.update_ids;
     }
 
+    inline void from_json(const json & j, ProbeNoticeElement& x) {
+        x.domains = j.at("domains").get<int64_t>();
+        x.id = j.at("id").get<std::string>();
+        x.ips = j.at("ips").get<int64_t>();
+        x.outbound = j.at("outbound").get<std::string>();
+    }
+
+    inline void to_json(json & j, const ProbeNoticeElement & x) {
+        j = json::object();
+        j["domains"] = x.domains;
+        j["id"] = x.id;
+        j["ips"] = x.ips;
+        j["outbound"] = x.outbound;
+    }
+
     inline void from_json(const json & j, NotificationDismissalState& x) {
         x.log_ids = j.at("log_ids").get<std::vector<std::string>>();
+        x.probe_notices = get_stack_optional<std::vector<ProbeNoticeElement>>(j, "probe_notices");
         x.revision = j.at("revision").get<int64_t>();
         x.update_ids = j.at("update_ids").get<std::vector<std::string>>();
     }
@@ -6901,6 +7009,7 @@ namespace api {
     inline void to_json(json & j, const NotificationDismissalState & x) {
         j = json::object();
         j["log_ids"] = x.log_ids;
+        j["probe_notices"] = x.probe_notices;
         j["revision"] = x.revision;
         j["update_ids"] = x.update_ids;
     }
@@ -7654,12 +7763,15 @@ namespace api {
         x.expected_outbound = j.at("expected_outbound").get<std::string>();
         x.expected_rule_index = get_stack_optional<int64_t>(j, "expected_rule_index");
         x.firewall_counters = get_stack_optional<FirewallCounters>(j, "firewall_counters");
+        x.group_member = get_stack_optional<std::string>(j, "group_member");
         x.ip = j.at("ip").get<std::string>();
         x.kernel_route = j.at("kernel_route").get<KernelRoute>();
         x.list_match = get_stack_optional<ListMatch>(j, "list_match");
         x.list_matches = get_stack_optional<std::vector<ListMatch>>(j, "list_matches");
         x.ok = j.at("ok").get<bool>();
         x.policy_rules = get_stack_optional<PolicyRules>(j, "policy_rules");
+        x.probe_outbound = get_stack_optional<std::string>(j, "probe_outbound");
+        x.probe_reason = get_stack_optional<std::string>(j, "probe_reason");
         x.unknown_conditions = j.at("unknown_conditions").get<std::vector<RoutingTestUnknownConditionElement>>();
     }
 
@@ -7671,12 +7783,15 @@ namespace api {
         j["expected_outbound"] = x.expected_outbound;
         j["expected_rule_index"] = x.expected_rule_index;
         j["firewall_counters"] = x.firewall_counters;
+        j["group_member"] = x.group_member;
         j["ip"] = x.ip;
         j["kernel_route"] = x.kernel_route;
         j["list_match"] = x.list_match;
         j["list_matches"] = x.list_matches;
         j["ok"] = x.ok;
         j["policy_rules"] = x.policy_rules;
+        j["probe_outbound"] = x.probe_outbound;
+        j["probe_reason"] = x.probe_reason;
         j["unknown_conditions"] = x.unknown_conditions;
     }
 
@@ -7779,6 +7894,7 @@ namespace api {
     inline void from_json(const json & j, RoutingTestRequest& x) {
         x.http_probe = get_stack_optional<RoutingProbeOptions>(j, "http_probe");
         x.http_probe_ip = get_stack_optional<std::string>(j, "http_probe_ip");
+        x.source_ip = get_stack_optional<std::string>(j, "source_ip");
         x.target = j.at("target").get<std::string>();
     }
 
@@ -7786,6 +7902,7 @@ namespace api {
         j = json::object();
         j["http_probe"] = x.http_probe;
         j["http_probe_ip"] = x.http_probe_ip;
+        j["source_ip"] = x.source_ip;
         j["target"] = x.target;
     }
 
@@ -7830,19 +7947,24 @@ namespace api {
     }
 
     inline void from_json(const json & j, RoutingTestResponse& x) {
+        x.client_dns_scope = get_stack_optional<std::string>(j, "client_dns_scope");
+        x.client_dns_servers = get_stack_optional<std::vector<std::string>>(j, "client_dns_servers");
         x.config_scope = j.at("config_scope").get<ConfigScope>();
         x.connections = get_stack_optional<RoutingTestConnections>(j, "connections");
         x.dns_error = get_stack_optional<std::string>(j, "dns_error");
         x.dns_server = get_stack_optional<std::string>(j, "dns_server");
         x.dns_source = get_stack_optional<std::string>(j, "dns_source");
+        x.dns_unresolved = get_stack_optional<std::vector<std::string>>(j, "dns_unresolved");
         x.fwmark_mask = get_stack_optional<int64_t>(j, "fwmark_mask");
         x.http_probe = get_stack_optional<RoutingTestHttpProbe>(j, "http_probe");
         x.is_domain = j.at("is_domain").get<bool>();
         x.nfqws = get_stack_optional<RoutingTestNfqws>(j, "nfqws");
         x.no_matching_rule = j.at("no_matching_rule").get<bool>();
+        x.probe_list = get_stack_optional<std::string>(j, "probe_list");
         x.resolved_ips = j.at("resolved_ips").get<std::vector<std::string>>();
         x.results = j.at("results").get<std::vector<RoutingTestEntry>>();
         x.rule_diagnostics = j.at("rule_diagnostics").get<std::vector<RoutingTestRuleDiagnosticElement>>();
+        x.source_ip = get_stack_optional<std::string>(j, "source_ip");
         x.target = j.at("target").get<std::string>();
         x.unapplied_draft = j.at("unapplied_draft").get<bool>();
         x.warnings = j.at("warnings").get<std::vector<std::string>>();
@@ -7850,19 +7972,24 @@ namespace api {
 
     inline void to_json(json & j, const RoutingTestResponse & x) {
         j = json::object();
+        j["client_dns_scope"] = x.client_dns_scope;
+        j["client_dns_servers"] = x.client_dns_servers;
         j["config_scope"] = x.config_scope;
         j["connections"] = x.connections;
         j["dns_error"] = x.dns_error;
         j["dns_server"] = x.dns_server;
         j["dns_source"] = x.dns_source;
+        j["dns_unresolved"] = x.dns_unresolved;
         j["fwmark_mask"] = x.fwmark_mask;
         j["http_probe"] = x.http_probe;
         j["is_domain"] = x.is_domain;
         j["nfqws"] = x.nfqws;
         j["no_matching_rule"] = x.no_matching_rule;
+        j["probe_list"] = x.probe_list;
         j["resolved_ips"] = x.resolved_ips;
         j["results"] = x.results;
         j["rule_diagnostics"] = x.rule_diagnostics;
+        j["source_ip"] = x.source_ip;
         j["target"] = x.target;
         j["unapplied_draft"] = x.unapplied_draft;
         j["warnings"] = x.warnings;
@@ -7872,10 +7999,12 @@ namespace api {
         x.enabled = j.at("enabled").get<bool>();
         x.ipv4 = j.at("ipv4").get<FirewallCounters>();
         x.ipv6 = j.at("ipv6").get<FirewallCounters>();
+        x.list_names = get_stack_optional<std::vector<std::string>>(j, "list_names");
         x.name = j.at("name").get<std::string>();
         x.outbound = j.at("outbound").get<std::string>();
         x.outbound_name = j.at("outbound_name").get<std::string>();
         x.rule_index = j.at("rule_index").get<int64_t>();
+        x.source_match = get_stack_optional<std::string>(j, "source_match");
     }
 
     inline void to_json(json & j, const RuleCounterEntry & x) {
@@ -7883,10 +8012,12 @@ namespace api {
         j["enabled"] = x.enabled;
         j["ipv4"] = x.ipv4;
         j["ipv6"] = x.ipv6;
+        j["list_names"] = x.list_names;
         j["name"] = x.name;
         j["outbound"] = x.outbound;
         j["outbound_name"] = x.outbound_name;
         j["rule_index"] = x.rule_index;
+        j["source_match"] = x.source_match;
     }
 
     inline void from_json(const json & j, RuleCountersResponse& x) {
@@ -8358,10 +8489,26 @@ namespace api {
         j["url"] = x.url;
     }
 
+    inline void from_json(const json & j, InventoryDelta& x) {
+        x.added = j.at("added").get<int64_t>();
+        x.changed = j.at("changed").get<int64_t>();
+        x.removed = j.at("removed").get<int64_t>();
+        x.unchanged = j.at("unchanged").get<int64_t>();
+    }
+
+    inline void to_json(json & j, const InventoryDelta & x) {
+        j = json::object();
+        j["added"] = x.added;
+        j["changed"] = x.changed;
+        j["removed"] = x.removed;
+        j["unchanged"] = x.unchanged;
+    }
+
     inline void from_json(const json & j, SubscriptionPreviewResponse& x) {
         x.candidates = j.at("candidates").get<std::vector<SubscriptionPreviewCandidate>>();
         x.document_kind = j.at("document_kind").get<DocumentKind>();
         x.expires_in_seconds = j.at("expires_in_seconds").get<int64_t>();
+        x.inventory_delta = get_stack_optional<InventoryDelta>(j, "inventory_delta");
         x.preview_id = j.at("preview_id").get<std::string>();
         x.subscription_name = get_stack_optional<std::string>(j, "subscription_name");
     }
@@ -8371,6 +8518,7 @@ namespace api {
         j["candidates"] = x.candidates;
         j["document_kind"] = x.document_kind;
         j["expires_in_seconds"] = x.expires_in_seconds;
+        j["inventory_delta"] = x.inventory_delta;
         j["preview_id"] = x.preview_id;
         j["subscription_name"] = x.subscription_name;
     }
@@ -8495,6 +8643,19 @@ namespace api {
         j["release_tag"] = x.release_tag;
         j["release_url"] = x.release_url;
         j["source"] = x.source;
+    }
+
+    inline void from_json(const json & j, TrafficDayCounter& x) {
+        x.bytes = j.at("bytes").get<std::string>();
+        x.name = j.at("name").get<std::string>();
+        x.packets = j.at("packets").get<std::string>();
+    }
+
+    inline void to_json(json & j, const TrafficDayCounter & x) {
+        j = json::object();
+        j["bytes"] = x.bytes;
+        j["name"] = x.name;
+        j["packets"] = x.packets;
     }
 
     inline void from_json(const json & j, TransportActionRequest& x) {
@@ -8882,22 +9043,30 @@ namespace api {
     inline void from_json(const json & j, TunnelProbeIpObservation& x) {
         x.address = j.at("address").get<std::string>();
         x.differences = j.at("differences").get<int64_t>();
+        x.direct_http = get_stack_optional<int64_t>(j, "direct_http");
+        x.direct_result = get_stack_optional<std::string>(j, "direct_result");
         x.host = j.at("host").get<std::string>();
         x.observed_at_ms = j.at("observed_at_ms").get<int64_t>();
         x.outbound = j.at("outbound").get<std::string>();
         x.samples = j.at("samples").get<int64_t>();
         x.status = j.at("status").get<std::string>();
+        x.tunnel_http = get_stack_optional<int64_t>(j, "tunnel_http");
+        x.tunnel_result = get_stack_optional<std::string>(j, "tunnel_result");
     }
 
     inline void to_json(json & j, const TunnelProbeIpObservation & x) {
         j = json::object();
         j["address"] = x.address;
         j["differences"] = x.differences;
+        j["direct_http"] = x.direct_http;
+        j["direct_result"] = x.direct_result;
         j["host"] = x.host;
         j["observed_at_ms"] = x.observed_at_ms;
         j["outbound"] = x.outbound;
         j["samples"] = x.samples;
         j["status"] = x.status;
+        j["tunnel_http"] = x.tunnel_http;
+        j["tunnel_result"] = x.tunnel_result;
     }
 
     inline void from_json(const json & j, TunnelProbeStateResponse& x) {
@@ -9171,6 +9340,7 @@ namespace api {
         x.ppe_deoffload_health = get_stack_optional<PpeDeoffloadHealth>(j, "PpeDeoffloadHealth");
         x.ppe_deoffload_mode = get_stack_optional<PpeDeoffloadMode>(j, "PpeDeoffloadMode");
         x.ppe_deoffload_protocol_health = get_stack_optional<PpeDeoffloadProtocolHealth>(j, "PpeDeoffloadProtocolHealth");
+        x.probe_notice = get_stack_optional<ProbeNoticeElement>(j, "ProbeNotice");
         x.recommended_list_setup_request = get_stack_optional<RecommendedListSetupRequest>(j, "RecommendedListSetupRequest");
         x.registry_check_request = get_stack_optional<RegistryCheckRequest>(j, "RegistryCheckRequest");
         x.registry_check_response = get_stack_optional<RegistryCheckResponse>(j, "RegistryCheckResponse");
@@ -9262,6 +9432,7 @@ namespace api {
         x.system_update_local_status = get_stack_optional<SystemUpdateLocalStatus>(j, "SystemUpdateLocalStatus");
         x.system_update_request = get_stack_optional<SystemUpdateRequest>(j, "SystemUpdateRequest");
         x.system_update_status = get_stack_optional<SystemUpdateStatus>(j, "SystemUpdateStatus");
+        x.traffic_day_counter = get_stack_optional<TrafficDayCounter>(j, "TrafficDayCounter");
         x.transport_action_request = get_stack_optional<TransportActionRequest>(j, "TransportActionRequest");
         x.transport_action_response = get_stack_optional<TransportActionResponse>(j, "TransportActionResponse");
         x.transport_config_apply_request = get_stack_optional<TransportConfigApplyRequest>(j, "TransportConfigApplyRequest");
@@ -9481,6 +9652,7 @@ namespace api {
         j["PpeDeoffloadHealth"] = x.ppe_deoffload_health;
         j["PpeDeoffloadMode"] = x.ppe_deoffload_mode;
         j["PpeDeoffloadProtocolHealth"] = x.ppe_deoffload_protocol_health;
+        j["ProbeNotice"] = x.probe_notice;
         j["RecommendedListSetupRequest"] = x.recommended_list_setup_request;
         j["RegistryCheckRequest"] = x.registry_check_request;
         j["RegistryCheckResponse"] = x.registry_check_response;
@@ -9572,6 +9744,7 @@ namespace api {
         j["SystemUpdateLocalStatus"] = x.system_update_local_status;
         j["SystemUpdateRequest"] = x.system_update_request;
         j["SystemUpdateStatus"] = x.system_update_status;
+        j["TrafficDayCounter"] = x.traffic_day_counter;
         j["TransportActionRequest"] = x.transport_action_request;
         j["TransportActionResponse"] = x.transport_action_response;
         j["TransportConfigApplyRequest"] = x.transport_config_apply_request;
@@ -12599,6 +12772,7 @@ namespace api {
     inline bool prune_config_json_for_persistence(json & j, const Daemon & x);
     inline bool prune_config_json_for_persistence(json & j, const Dns & x);
     inline bool prune_config_json_for_persistence(json & j, const ClientDnsEnforcement & x);
+    inline bool prune_config_json_for_persistence(json & j, const DeviceServer & x);
     inline bool prune_config_json_for_persistence(json & j, const DnsTestServer & x);
     inline bool prune_config_json_for_persistence(json & j, const Learning & x);
     inline bool prune_config_json_for_persistence(json & j, const DnsRuleElement & x);
@@ -12818,8 +12992,25 @@ namespace api {
         if (auto it = j.find("block_dot"); it != j.end()) {
             if (prune_config_json_for_persistence(*it, x.block_dot)) j.erase(it);
         }
+        if (auto it = j.find("device_servers"); it != j.end()) {
+            if (prune_config_json_for_persistence(*it, x.device_servers)) j.erase(it);
+        }
         if (auto it = j.find("enabled"); it != j.end()) {
             if (prune_config_json_for_persistence(*it, x.enabled)) j.erase(it);
+        }
+        if (auto it = j.find("only_clients"); it != j.end()) {
+            if (prune_config_json_for_persistence(*it, x.only_clients)) j.erase(it);
+        }
+        return j.empty();
+    }
+
+    inline bool prune_config_json_for_persistence(json & j, const DeviceServer & x) {
+        if (!j.is_object()) return j.is_null();
+        if (auto it = j.find("client"); it != j.end()) {
+            if (prune_config_json_for_persistence(*it, x.client)) j.erase(it);
+        }
+        if (auto it = j.find("server"); it != j.end()) {
+            if (prune_config_json_for_persistence(*it, x.server)) j.erase(it);
         }
         return j.empty();
     }
@@ -13141,6 +13332,9 @@ namespace api {
 
     inline bool prune_config_json_for_persistence(json & j, const RouteRuleElement & x) {
         if (!j.is_object()) return j.is_null();
+        if (auto it = j.find("active_window"); it != j.end()) {
+            if (prune_config_json_for_persistence(*it, x.active_window)) j.erase(it);
+        }
         if (auto it = j.find("dest_addr"); it != j.end()) {
             if (prune_config_json_for_persistence(*it, x.dest_addr)) j.erase(it);
         }

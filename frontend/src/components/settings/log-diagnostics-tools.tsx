@@ -165,6 +165,7 @@ export function LogDiagnosticsTools({
           disabled={diagnosticsLoading}
           onClick={() => {
             setDiagnosticsError(null)
+            setIncludeListContents(false)
             setDiagnosticsDialogOpen(true)
           }}
           type="button"
@@ -262,7 +263,7 @@ export function LogDiagnosticsTools({
                 checked={includeListContents}
                 disabled={diagnosticsLoading}
                 onCheckedChange={(checked) =>
-                  setIncludeListContents(Boolean(checked))
+                  setIncludeListContents(checked === true)
                 }
               />
               <span>{labels.diagnosticsIncludeLists}</span>

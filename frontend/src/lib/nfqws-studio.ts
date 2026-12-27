@@ -21,7 +21,7 @@ export const listSources: Record<string, () => Promise<{ default: string }>> = {
 }
 export const tokens = (s: string) =>
   s
-    .replace(/^\s*#.*$/gm, "")
+    .replace(/(^|[ \t])#.*$/gm, "")
     .trim()
     .split(/\s+/)
     .filter(Boolean)
@@ -31,6 +31,154 @@ export function neededLists(form: NfqwsConfigForm) {
     words.some((w) => w.endsWith("/lists/" + name))
   )
 }
+// File names returned by /api/nfqws are relative to /opt/etc/nfqws2.
+// Only Lua uses a transparent .gz fallback; blobs must match exactly.
+export function fileInventory(files: readonly string[], blobsKnown = true) {
+  const available = new Set(files)
+  for (const file of files)
+    if (file.startsWith("lua/") && file.endsWith(".lua.gz"))
+      available.add(file.slice(0, -3))
+  return { available, blobsKnown }
+}
+
+export type FileInventory = ReturnType<typeof fileInventory>
+
+export function missingAssets(
+  paths: readonly string[],
+  inventory: FileInventory
+) {
+  return paths.filter(
+    (path) =>
+      (path.startsWith("lua/") ||
+        (inventory.blobsKnown && path.startsWith("blobs/"))) &&
+      !inventory.available.has(path)
+  )
+}
+
+// A list missing from the editable inventory may be supplied by the
+// installed package. Surface it before save, without blocking a valid import.
+export function unlistedDependencies(paths: readonly string[], inventory: FileInventory) {
+  return paths.filter((path) =>
+    path.startsWith("lists/") && !inventory.available.has(path) &&
+    !Object.hasOwn(listSources, path.slice(6))
+  )
+}
+
+// Only literal file references under the standard directories. Dynamic
+// expressions and package-owned assets are validated by the service.
+function referencedFiles(words: string[]) {
+  const paths = new Set<string>()
+  for (const word of words) {
+    for (const [, path] of word.matchAll(
+      /[=:](?:\+\d+)?@?\/opt\/etc\/nfqws2\/((?:lists|lua|blobs)\/[\w.-]+)(?=:|$)/g
+    ))
+      if (path) paths.add(path)
+  }
+  return [...paths]
+}
+
+export function strategyFiles(form: NfqwsConfigForm) {
+  return referencedFiles(
+    tokens(
+      [
+        form.NFQWS_BASE_ARGS,
+        ...blocks.map((key) => form[key]),
+        form.NFQWS_ARGS_IPSET,
+      ].join("\n")
+    )
+  )
+}
+
+const luaRoot = "--lua-init=@/opt/etc/nfqws2/lua/"
+const quicUpgrade = luaRoot + "quic-upgrade.lua"
+const writable = "--writable=/var/run/keen-pbr-nfqws"
+const reporter =
+  "--lua-init=@/opt/var/lib/keen-pbr/nfqws-rotator-telemetry-v1.lua"
+const blobAlias = /^--blob=(\w+):/
+
+// Resolve each block against its own declarations, not against the global
+// set of aliases from other selected presets or from the original profile.
+function blockDependencies(preset: Preset, key: Block) {
+  const active = profiles(preset.args[key]).flatMap(({ args }) =>
+    args.includes("--skip") ? [] : args
+  )
+  if (!active.length) return { active, base: [] }
+  const blobs = new Set<string>()
+  const actions = new Set<string>()
+  for (const word of active) {
+    const action = /^--lua-desync=([^:]+)/.exec(word)?.[1]
+    if (!action) continue
+    actions.add(action)
+    for (const [, value] of word.matchAll(
+      /:(?:blob|seqovl_pattern|pattern|seqovl)=([^:]+)/g
+    )) {
+      for (const alias of value.match(/\w+/g) ?? []) blobs.add(alias)
+    }
+  }
+  const base = tokens(preset.base)
+    .map((arg) =>
+      arg.startsWith(luaRoot) && arg.endsWith(".lua.gz")
+        ? arg.slice(0, -3)
+        : arg
+    )
+    .filter((option) => {
+      const alias = blobAlias.exec(option)?.[1]
+      if (alias) return blobs.has(alias)
+      if (option === quicUpgrade) return actions.has("quic_upgrade")
+      if (option === luaRoot + "zapret-auto.lua")
+        return actions.has("circular") || actions.has("per_instance_condition")
+      return !option.startsWith("--fastpath-workaround=")
+    })
+  // Some older exports omit the declaration. Keep the logical Lua path
+  // even when the file on the device is compressed.
+  if (actions.has("quic_upgrade") && !base.includes(quicUpgrade))
+    base.push(quicUpgrade)
+  return { active, base }
+}
+
+// Compare the executable block *and its own dependencies*. Identical text
+// may refer to a different file in a different preset. Do not equate profiles
+// merely because they share a title, number, or current availability.
+export function blockOptions(
+  presets: Preset[],
+  key: Block,
+  inventory: FileInventory,
+  selected?: string,
+  expanded = false
+) {
+  type Choice = { preset: Preset; missing: string[]; alternatives: number }
+  const groups = new Map<string, Choice>()
+  for (const preset of presets) {
+    const { active, base } = blockDependencies(preset, key)
+    if (!active.length) continue
+    const signature =
+      expanded || preset.id === "opkg"
+        ? preset.id
+        : // Blob bindings are global and unordered. Preserve Lua load order
+          // and the exact sequence of actions when comparing variants.
+          JSON.stringify([
+            tokens(preset.args[key]),
+            base.filter((option) => !blobAlias.test(option)),
+            base.filter((option) => blobAlias.test(option)).sort(),
+          ])
+    const previous = groups.get(signature)
+    if (previous) {
+      previous.alternatives++
+      if (preset.id === selected) previous.preset = preset
+    } else {
+      groups.set(signature, {
+        preset,
+        alternatives: 0,
+        missing: missingAssets(
+          referencedFiles([...base, ...active]),
+          inventory
+        ),
+      })
+    }
+  }
+  return [...groups.values()]
+}
+
 export function mergePorts(values: string[]) {
   const ranges = values
     .flatMap((v) => v.split(","))
@@ -107,26 +255,31 @@ export function compose(
   const active = tokens(blocks.map((k) => next[k]).join("\n"))
   const base = tokens(form.NFQWS_BASE_ARGS)
   const additions: string[] = []
-  for (const preset of Object.values(picks)) {
-    for (const arg of tokens(preset.base)) {
-      if (base.includes(arg)) continue
-      const alias = /^--blob=(\w+):/.exec(arg)?.[1]
+  for (const key of blocks) {
+    const preset = picks[key]
+    if (!preset) continue
+    for (const arg of blockDependencies(preset, key).base) {
+      if (
+        base.includes(arg) ||
+        (arg.startsWith(luaRoot) && base.includes(arg + ".gz"))
+      )
+        continue
+      const alias = blobAlias.exec(arg)?.[1]
       if (alias) {
-        if (!active.some((w) => w.split(/[=,:#]/).includes(alias))) continue
         if (base.some((b) => b.startsWith("--blob=" + alias + ":")))
           throw Error("--blob=" + alias)
       } else if (
-        arg === "--writable=/var/run/keen-pbr-nfqws" ||
-        arg ===
-          "--lua-init=@/opt/var/lib/keen-pbr/nfqws-rotator-telemetry-v1.lua" ||
-        arg === "--ipcache-hostname"
+        arg === "--ipcache-hostname" ||
+        arg === "--ipcache-hostname=1" ||
+        arg === "--ipcache-lifetime=86400"
       ) {
-        // Fixed package-owned paths only. Never accept arbitrary Lua from an update.
-      } else if (arg.startsWith("--fastpath-workaround=")) {
-        // Global Keenetic switch, not a dependency of the chosen block.
-        // Preserve the local value, including absence on upstream engines.
-        continue
+        // alt5 carries cache settings; do not override the local policy.
+        const flag = arg.split("=")[0]
+        if (base.some((b) => b === flag || b.startsWith(flag + "="))) continue
       } else if (
+        arg !== writable &&
+        arg !== reporter &&
+        arg !== quicUpgrade &&
         !/^--lua-init=@\/opt\/etc\/nfqws2\/lua\/zapret-(lib|antidpi|auto)\.lua$/.test(
           arg
         )
@@ -137,16 +290,15 @@ export function compose(
     }
   }
   if (additions.length) {
-    const writable = "--writable=/var/run/keen-pbr-nfqws"
-    const ordered = base.includes(writable)
-      ? [writable, ...base.filter((arg) => arg !== writable)]
-      : base
-    // The backend recognizes its own reporter by the canonical first
-    // token followed by a space and a separate indented reporter line.
-    next.NFQWS_BASE_ARGS =
-      ordered[0] === writable
-        ? writable + " " + ordered.slice(1).join("\n")
-        : ordered.join("\n")
+    // Keep the original declarations and comments intact. The backend
+    // recognizes its reporter by the first token followed by a space.
+    const extra = additions.filter((arg) => arg !== writable)
+    const body = [form.NFQWS_BASE_ARGS.trimEnd(), ...extra]
+      .filter(Boolean)
+      .join("\n")
+    next.NFQWS_BASE_ARGS = additions.includes(writable)
+      ? writable + " " + body
+      : body
   }
   for (const protocol of ["tcp", "udp"] as const) {
     const key = protocol === "tcp" ? "TCP_PORTS" : "UDP_PORTS"

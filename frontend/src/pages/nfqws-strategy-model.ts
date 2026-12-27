@@ -735,6 +735,15 @@ export function canSnapshotActiveNfqwsConfig(params: {
 }
 
 export type NfqwsBuiltinStrategyDisplayKey =
+  | "ver1"
+  | "ver1Alt"
+  | "ver2"
+  | "ver2Alt"
+  | "ver3Safe"
+  | "ver4"
+  | "ver6Hybrid"
+  | "ver9Plus"
+  | "ver10Plus"
   | "ver5Aggressive"
   | "ver7MoreAggressive"
   | "ver8MostAggressive"
@@ -742,6 +751,18 @@ export type NfqwsBuiltinStrategyDisplayKey =
 const BUILTIN_STRATEGY_DISPLAY_KEYS: Readonly<
   Record<string, NfqwsBuiltinStrategyDisplayKey>
 > = {
+  "ver1": "ver1",
+  "ver1 (alt)": "ver1Alt",
+  "ver2": "ver2",
+  "ver2 (alt)": "ver2Alt",
+  "ver3 safe": "ver3Safe",
+  "ver4": "ver4",
+  "ver6 hybrid": "ver6Hybrid",
+  "ver9 E max plus": "ver9Plus",
+  "ver10 H2 hybrid plus": "ver10Plus",
+  "ver5 aggressive": "ver5Aggressive",
+  "ver7 more aggressive": "ver7MoreAggressive",
+  "ver8 max aggressive": "ver8MostAggressive",
   "ver5 aggresive": "ver5Aggressive",
   "ver7 more aggresive": "ver7MoreAggressive",
   "ver8 max aggresive": "ver8MostAggressive",
@@ -756,7 +777,10 @@ export function nfqwsBuiltinStrategyDisplayKey(strategy: {
   readonly builtin: boolean
 }): NfqwsBuiltinStrategyDisplayKey | undefined {
   if (!strategy.builtin) return undefined
-  return BUILTIN_STRATEGY_DISPLAY_KEYS[strategy.name]
+  const id = nfqwsBundle(strategy.name)?.id ?? strategy.name
+  return Object.hasOwn(BUILTIN_STRATEGY_DISPLAY_KEYS, id)
+    ? BUILTIN_STRATEGY_DISPLAY_KEYS[id]
+    : undefined
 }
 
 export const NFQWS_PROFILE_ORDER: readonly NfqwsProfileTier[] = [
@@ -828,6 +852,42 @@ export function nfqwsProtocolLabel(protocol: string): string {
     mtproto: "MTProto",
   }
   return labels[protocol.toLowerCase()] ?? protocol
+}
+
+// Classify by origin, not by a user-controlled filename. Older servers
+// have no snapshot flag: keep their files visible as editable strategies.
+export function strategySections(
+  strategies: readonly (NfqwsProfileCandidate & {
+    name: string
+    rollback_snapshot?: boolean
+  })[],
+  drafts: Readonly<Record<string, string>>,
+  activeName: string
+) {
+  const { profiles, modernNames, legacyNames, customNames } =
+    groupNfqwsStrategies(strategies, drafts, activeName)
+  const snapshots = new Set(
+    strategies
+      .filter(
+        (s) =>
+          !s.builtin && s.rollback_snapshot && !Object.hasOwn(drafts, s.name)
+      )
+      .map((s) => s.name)
+  )
+  const revisionTime = (name: string) => Number(/^rev-(\d+)-/.exec(name)?.[1] ?? 0)
+  const stockNames = legacyNames.filter((name) =>
+    /^default \(nfqws2 [\d.]+\)$/.test(name)
+  )
+  return {
+    profiles,
+    modernNames,
+    customNames: customNames.filter((name) => !snapshots.has(name)),
+    stockNames,
+    historyNames: [
+      ...[...snapshots].sort((a, b) => revisionTime(b) - revisionTime(a)),
+      ...legacyNames.filter((name) => !stockNames.includes(name)),
+    ],
+  }
 }
 
 // Предмет разбора — то, что применено, или то, что оператор открыл сам.

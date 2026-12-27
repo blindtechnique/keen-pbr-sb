@@ -1,5 +1,6 @@
 #include "runtime_firewall_backend_transaction.hpp"
 #include "../log/apply_timings.hpp"
+#include "../runtime/meta_udp_443_policy.hpp"
 
 #include <exception>
 #include <utility>
@@ -43,10 +44,9 @@ execute_runtime_firewall_backend_transaction(
 
     FirewallApplyMode effective_mode = input.requested_mode;
     if (effective_mode == FirewallApplyMode::RulesOnly &&
-        (input.previous_list_fingerprints.empty() ||
-         (input.list_cache_snapshot && !input.list_cache_snapshot->local_files_current()) ||
-         input.requested_list_fingerprints !=
-             input.previous_list_fingerprints)) {
+        !can_reuse_runtime_sets(input.previous_list_fingerprints,
+                                input.requested_list_fingerprints,
+                                input.list_cache_snapshot)) {
         // This is ordinary generation drift, not a backend refusal: stream
         // the pinned generation without manufacturing a fallback warning.
         effective_mode = FirewallApplyMode::PreserveSets;
@@ -86,6 +86,12 @@ execute_runtime_firewall_backend_transaction(
         const StagedRuntimeFirewall& staged,
         RuntimeFirewallBackendTransactionPhase preflight_phase) {
         phase = preflight_phase;
+        // The default policy cannot produce an activation plan. Check before
+        // copying every list and realized rule into a private work item.
+        // Keep the entire owned preflight (including retries) when enabled.
+        if (!meta_udp_443_messages_first_enabled(input.config)) {
+            return std::optional<MetaUdp443ActivationPlan>{};
+        }
         MetaUdp443ActivationInput meta_input;
         meta_input.config = input.config;
         meta_input.candidate_rules = staged.rule_states;
@@ -102,31 +108,18 @@ execute_runtime_firewall_backend_transaction(
     };
 
     try {
-        StagedRuntimeFirewall staged;
-        try {
-            staged = stage_with(effective_mode);
-            if (effective_mode == FirewallApplyMode::RulesOnly &&
-                input.list_cache_snapshot && !input.list_cache_snapshot->local_files_current()) {
-                // A concurrent probe append is a normal list refresh, not
-                // a backend fault. Re-stage before the first commit.
-                effective_mode = FirewallApplyMode::PreserveSets;
-                staged = stage_with(effective_mode);
-            }
-        } catch (const FirewallRulesOnlyError& error) {
-            if (effective_mode != FirewallApplyMode::RulesOnly) {
-                throw;
-            }
-            result.rules_only_fallback = RuntimeFirewallRulesOnlyFallback{
-                RuntimeFirewallBackendTransactionPhase::initial_stage,
-                error.what(),
-                error.external_repair()};
-            phase = RuntimeFirewallBackendTransactionPhase::fallback_stage;
-            staged = stage_with(FirewallApplyMode::PreserveSets);
-            result.meta_activation_plan = meta_preflight(
-                staged,
-                RuntimeFirewallBackendTransactionPhase::
-                    fallback_meta_preflight);
-        }
+        auto staged = stage_with_list_refresh(
+            effective_mode, input.list_cache_snapshot, stage_with,
+            [&](const FirewallRulesOnlyError& error) {
+                result.rules_only_fallback = RuntimeFirewallRulesOnlyFallback{
+                    RuntimeFirewallBackendTransactionPhase::initial_stage,
+                    error.what(), error.external_repair()};
+                phase = RuntimeFirewallBackendTransactionPhase::fallback_stage;
+            });
+        result.meta_activation_plan = meta_preflight(
+            staged, result.rules_only_fallback
+                ? RuntimeFirewallBackendTransactionPhase::fallback_meta_preflight
+                : RuntimeFirewallBackendTransactionPhase::initial_meta_preflight);
 
         if (result.rules_only_fallback.has_value()) {
             // A staging refusal already consumed the one permitted fallback.
@@ -137,10 +130,6 @@ execute_runtime_firewall_backend_transaction(
                 firewall, std::move(staged), {});
             result.commit_returned = true;
         } else {
-            result.meta_activation_plan = meta_preflight(
-                staged,
-                RuntimeFirewallBackendTransactionPhase::
-                    initial_meta_preflight);
             phase = RuntimeFirewallBackendTransactionPhase::initial_commit;
             result.commit_entered = true;
             staged = commit_runtime_firewall_with_rules_only_fallback(

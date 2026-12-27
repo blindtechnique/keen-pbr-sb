@@ -118,10 +118,10 @@ export function RoutingDiagnosticsResult({
       ) : null}
 
       {ipRows.length > 0 ? (
-        <div className="space-y-3">
-          <div className="font-medium">
+        <details className="space-y-3">
+          <summary className="cursor-pointer font-medium">
             {t("overview.routingDiagnostics.ruleDetailsTitle")}
-          </div>
+          </summary>
           {ruleDiagnostics.length > 0 ? (
             <label className="flex items-center gap-2 text-sm text-muted-foreground">
               <Checkbox
@@ -131,7 +131,7 @@ export function RoutingDiagnosticsResult({
               <span>{t("overview.routingDiagnostics.showAllRules")}</span>
             </label>
           ) : null}
-          <div className="overflow-x-auto rounded-md border">
+          <div className="overflow-x-auto">
             <Table className="min-w-[720px]">
               <TableHeader className="bg-muted/40">
                 <TableRow>
@@ -270,7 +270,7 @@ export function RoutingDiagnosticsResult({
             </Table>
           </div>
           {visibleRuleDiagnostics.length > 0 ? <RoutingLegend /> : null}
-        </div>
+        </details>
       ) : null}
       <RoutingEvidenceDetails
         diagnostics={diagnostics}

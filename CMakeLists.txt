@@ -723,6 +723,25 @@ configure_file(
 
 # Executable
 add_executable(keen-pbr ${SOURCES})
+# Full builds already require libcrypto. Keep headless builds without a
+# pinned key independent of the signature library.
+set(PROBE_IP_PUBLIC_KEY "" CACHE STRING "Ed25519 exact-IP registry trust anchor (64 hex digits)")
+string(LENGTH "${PROBE_IP_PUBLIC_KEY}" probe_key_length)
+if(NOT probe_key_length EQUAL 0 AND
+   (NOT probe_key_length EQUAL 64 OR NOT PROBE_IP_PUBLIC_KEY MATCHES "^[0-9a-f]+$"))
+  message(FATAL_ERROR "Invalid IP registry public key")
+endif()
+if(WITH_API OR probe_key_length)
+  pkg_check_modules(PROBE_CRYPTO REQUIRED IMPORTED_TARGET libcrypto>=1.1.1)
+endif()
+function(keen_pbr_add_probe_ip_registry target)
+  if(TARGET PkgConfig::PROBE_CRYPTO)
+    target_sources(${target} PRIVATE ${CMAKE_SOURCE_DIR}/src/health/probe_ip_registry.cpp)
+    target_link_libraries(${target} PRIVATE PkgConfig::PROBE_CRYPTO)
+    target_compile_definitions(${target} PRIVATE KEEN_PBR_PROBE_IP_PUBLIC_KEY="${PROBE_IP_PUBLIC_KEY}")
+  endif()
+endfunction()
+keen_pbr_add_probe_ip_registry(keen-pbr)
 set_target_properties(keen-pbr PROPERTIES
   CXX_STANDARD 17
   CXX_STANDARD_REQUIRED YES
@@ -827,7 +846,7 @@ install(FILES ${CMAKE_SOURCE_DIR}/packages/common/local.lst
 add_library(keen-pbr-doh STATIC
   src/dns/dns_balancer.cpp src/dns/dns_proxy_ports.cpp src/dns/doh_client.cpp
   src/dns/doh_bootstrap.cpp src/dns/doh_support.cpp
-  src/dns/dns_client.cpp src/dns/dns_wire.cpp)
+  src/dns/dns_client.cpp src/dns/dns_wire.cpp src/lists/domain_index.cpp)
 set_target_properties(keen-pbr-doh PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 target_compile_definitions(keen-pbr-doh PUBLIC WITH_DOH)
 target_include_directories(keen-pbr-doh PRIVATE ${KEEN_PBR_GENERATED_INCLUDE_DIR} ${CMAKE_SOURCE_DIR}/include)
@@ -853,7 +872,6 @@ set(KEEN_PBR_INTERCEPT_SOURCES
   ${CMAKE_SOURCE_DIR}/src/netfilter/nl_socket.cpp
   ${CMAKE_SOURCE_DIR}/src/netfilter/set_writer.cpp
   ${CMAKE_SOURCE_DIR}/src/netfilter/set_reader.cpp
-  ${CMAKE_SOURCE_DIR}/src/lists/domain_index.cpp
   ${CMAKE_SOURCE_DIR}/src/intercept/dns_tcp_reassembly.cpp
   ${CMAKE_SOURCE_DIR}/src/intercept/intercept_processor.cpp
   ${CMAKE_SOURCE_DIR}/src/intercept/set_element_cache.cpp

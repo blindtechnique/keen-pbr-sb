@@ -4,6 +4,11 @@ import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 
+import {
+  dashboardServiceIntervals,
+  fetchDashboardNfqws,
+  nfqwsServiceKey,
+} from "@/api/dashboard-services"
 import type { TransportStatus } from "@/api/generated/model"
 import {
   getHealthRouting,
@@ -22,6 +27,7 @@ import { getDnsmasqBadgeState } from "@/components/overview/dnsmasq-status"
 import { waitForServiceProcessRestart } from "@/components/overview/service-process-restart"
 import { ServiceRestartError } from "@/components/overview/service-restart-error"
 import { Switch } from "@/components/ui/switch"
+import { Checkbox } from "@/components/ui/checkbox"
 import { SectionCard } from "@/components/shared/section-card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -46,11 +52,6 @@ function badgeVariantForTone(
   if (tone === "healthy") return "success"
   if (tone === "warning") return "warning"
   return "destructive"
-}
-
-type NfqwsStatus = {
-  installed: boolean
-  running: boolean
 }
 
 type ServiceRow = {
@@ -92,23 +93,26 @@ type RestartOutcome = {
   readonly output: string
 }
 
-export function ServicesStatusCard() {
+export function ServicesStatusCard({
+  lightweight,
+  onLightweightChange,
+}: {
+  lightweight?: boolean
+  onLightweightChange?: (enabled: boolean) => void
+}) {
   const { t } = useTranslation()
   const [restartOutcome, setRestartOutcome] = useState<RestartOutcome | null>(
     null
   )
 
+  const intervals = dashboardServiceIntervals(lightweight)
   const transportsQuery = useGetTransports({
-    query: { refetchInterval: 5_000 },
+    query: { refetchInterval: intervals.transports },
   })
-  const nfqwsQuery = useQuery<NfqwsStatus>({
-    queryKey: ["nfqws"],
-    queryFn: async () => {
-      const response = await fetch("/api/nfqws")
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      return response.json()
-    },
-    refetchInterval: 10_000,
+  const nfqwsQuery = useQuery({
+    queryKey: nfqwsServiceKey,
+    queryFn: ({ signal }) => fetchDashboardNfqws(signal),
+    refetchInterval: intervals.nfqws,
   })
 
   const transports: TransportStatus[] =
@@ -468,6 +472,26 @@ export function ServicesStatusCard() {
           </div>
         ))}
       </div>
+      {onLightweightChange ? (
+        <div className="mt-4 border-t pt-4">
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox
+              aria-describedby="dashboard-lightweight-hint"
+              checked={lightweight}
+              onCheckedChange={(checked) =>
+                onLightweightChange(checked === true)
+              }
+            />
+            {t("overview.lightweight")}
+          </label>
+          <p
+            className="mt-1 text-sm text-muted-foreground"
+            id="dashboard-lightweight-hint"
+          >
+            {t("overview.lightweightHint")}
+          </p>
+        </div>
+      ) : null}
       <ServiceRestartOutcomeDialog
         onClose={() => setRestartOutcome(null)}
         outcome={restartOutcome}

@@ -42,6 +42,8 @@ struct UrltestState {
     // keep their existing mark-only circuit-breaker contract.
     std::map<std::string, std::uint32_t> priority_recovery_successes;
     std::string selected_outbound;
+    // A faster healthy alternative must win two consecutive complete rounds.
+    std::string latency_challenger;
     int scheduler_task_id{-1};
     bool probe_inflight{false};
     // The existing probe remains single-flight while its accepted firewall

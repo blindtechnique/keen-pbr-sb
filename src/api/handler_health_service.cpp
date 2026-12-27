@@ -11,13 +11,14 @@
 #include "../update/rescue_integrity.hpp"
 #include "../update/rollback_availability.hpp"
 #include "../update/download_transport.hpp"
+#include "../update/package_process.hpp"
+#include "../util/safe_exec.hpp"
 
 #include <keen-pbr/version.hpp>
 #include <chrono>
 #include <cerrno>
 #include <csignal>
 #include <cstdint>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -98,6 +99,7 @@ std::optional<std::string> process_start_time(pid_t pid) {
     // The substring begins at field 3; starttime is field 22.
     for (int field = 3; field <= 22; ++field) {
         if (!(fields >> value)) return std::nullopt;
+        if (field == 3 && (value == "Z" || value == "X")) return std::nullopt;
     }
     return value;
 }
@@ -164,14 +166,20 @@ bool is_update_process(pid_t pid) {
            cmdline.find("/install.sh") != std::string::npos;
 }
 
-bool update_is_running() {
-    const auto pid = read_pid_file(kUpdatePidFile);
-    if (pid && is_update_process(*pid)) return true;
+PackageProcess& panel_update() {
+    static PackageProcess process(kUpdateStateFile);
+    return process;
+}
 
-    // A PID file is only a hint. Power loss, SIGKILL or PID reuse can leave it
-    // behind, so remove it unless it points to this exact live helper.
-    std::error_code ec;
-    std::filesystem::remove(kUpdatePidFile, ec);
+bool update_is_running(
+    UpdateObservation observation = UpdateObservation::maintenance_busy,
+    pid_t expected = 0) {
+    if (!expected && panel_update().active()) return true;
+    const auto pid = read_pid_file(kUpdatePidFile);
+    if (pid && is_update_process(*pid) && (!expected || expected == *pid)) return true;
+
+    // A stale PID file is not evidence. Never unlink during a GET: another
+    // helper can replace the file between the read and an attempted cleanup.
 
     // The common mkdir lock also covers CLI installs and the small interval
     // before the self-update helper has written its compatibility PID file.
@@ -179,11 +187,11 @@ bool update_is_running() {
     if (regular_nonempty_file(kUpdateLockReady)) {
         std::optional<pid_t> lock_pid;
         std::optional<std::string> expected_start;
+        std::string token;
         if (regular_nonempty_file(kUpdateLockOwner)) {
             std::ifstream owner(kUpdateLockOwner);
             long pid_value = 0;
             std::string start;
-            std::string token;
             std::string extra;
             if ((owner >> pid_value >> start >> token) &&
                 !(owner >> extra) && pid_value > 1 && !token.empty()) {
@@ -195,23 +203,32 @@ bool update_is_running() {
             lock_pid = read_pid_file(kUpdateLockPid);
             expected_start = read_single_line(kUpdateLockStart);
         }
-        if (lock_pid && expected_start &&
+        if (lock_pid && expected_start && (!expected || *lock_pid == expected) &&
             (::kill(*lock_pid, 0) == 0 || errno == EPERM)) {
             const auto actual_start = process_start_time(*lock_pid);
-            if (actual_start && *actual_start == *expected_start) return true;
+            if (actual_start && *actual_start == *expected_start) {
+                return matches_update_observation(
+                    observation, token, expected == *lock_pid || is_update_process(*lock_pid));
+            }
         }
     }
     return false;
 }
 
-bool wait_for_update_start() {
-    constexpr auto kPollInterval = std::chrono::milliseconds(50);
-    constexpr int kPollAttempts = 40;
-    for (int attempt = 0; attempt < kPollAttempts; ++attempt) {
-        if (update_is_running()) return true;
-        std::this_thread::sleep_for(kPollInterval);
+void launch_package_process(std::vector<std::string> args,
+                            std::optional<std::string> outbound = std::nullopt) {
+    const auto ready = [](pid_t child) {
+        return update_is_running(UpdateObservation::package_progress, child);
+    };
+    switch (panel_update().launch(std::move(args), std::move(outbound), ready)) {
+        case PackageProcess::Start::ready: return;
+        case PackageProcess::Start::busy:
+            throw ApiError("keen-pbr-sb update or rollback is already running", 409);
+        case PackageProcess::Start::unconfirmed:
+            throw ApiError("Update helper is still starting; check status before retrying", 503);
+        case PackageProcess::Start::failed:
+            throw ApiError("failed to start keen-pbr-sb update or rollback", 500);
     }
-    return false;
 }
 
 nlohmann::json local_update_status() {
@@ -224,13 +241,30 @@ nlohmann::json local_update_status() {
         status = nlohmann::json::object();
     }
 
-    status["running"] = update_is_running();
+    const bool running = update_is_running(UpdateObservation::package_progress);
+    // A killed helper can leave the terminal report of an earlier request,
+    // or an unfinished report of this one. Neither establishes package state.
+    if (!running && (panel_update().failed_without_report() ||
+                     (status.contains("running") && status.at("running") == true))) {
+        status = {{"phase", "unknown"}, {"success", nullptr}};
+    }
+    status["running"] = running;
     status["log"] = read_file_tail(kUpdateLogFile, 24 * 1024);
-    const bool recovery_blocked = update_recovery_is_blocked();
-    status["package_recovery_pending"] =
-        recovery_marker_present(kPendingUpdate);
-    status["package_recovery_unknown"] =
-        recovery_marker_present(kUnknownUpdate);
+    const bool pending = recovery_marker_present(kPendingUpdate);
+    const bool unknown = recovery_marker_present(kUnknownUpdate);
+    const bool recovery_blocked = pending || unknown;
+    status["package_recovery_pending"] = pending;
+    status["package_recovery_unknown"] = unknown;
+    // A previous terminal file can survive an interrupted new installation.
+    // Keep an explicit failure, but never certify success over a live journal.
+    if (recovery_blocked && !status.at("running").get<bool>() &&
+        ((status.contains("phase") && status.at("phase") == "completed") ||
+         (status.contains("success") && status.at("success") == true))) {
+        status["phase"] = "unknown";
+        status["success"] = nullptr;
+        status.erase("message");
+        status.erase("percent");
+    }
     status["package_rescue_ready"] =
         !recovery_blocked && executable_nonempty_file(kRescueHelper) &&
         rescue_integrity::verified_ipk_file(kCurrentPackage);
@@ -580,14 +614,9 @@ void register_health_service_handler(ApiServer& server, ApiContext& ctx) {
             throw ApiError("Release is no longer installable; downgrades are not supported by the panel", 409);
         (void)request_update_download_binding(outbound);
         create_full_rollback_backup(ctx);
-        // Every token is from validated release metadata, not a caller URL.
-        const std::string command = "KEEN_PBR_UPDATE_OUTBOUND='" + outbound +
-            "' /opt/usr/lib/keen-pbr/self-update.sh --channel " +
-            channel + " --release-tag " + tag + " --expected-version " +
-            version + " >/dev/null 2>&1 &";
-        const int status = std::system(command.c_str());
-        if (status != 0 || !wait_for_update_start())
-            throw ApiError("failed to start keen-pbr-sb update", 500);
+        launch_package_process({helper.string(), "--channel", channel,
+                                "--release-tag", tag, "--expected-version", version},
+                               outbound);
         return R"({"ok":true,"started":true})";
     });
 
@@ -600,19 +629,20 @@ void register_health_service_handler(ApiServer& server, ApiContext& ctx) {
         const auto rollback_state = package_rollback_state();
         if (!package_rollback_is_available(rollback_state))
             throw ApiError(package_rollback_state_message(rollback_state), 409);
-        if (std::system(
-                "/opt/var/lib/keen-pbr/rescue/rescue-update.sh "
-                "can-rollback-previous >/dev/null 2>&1") != 0) {
-            throw ApiError(
-                "previous IPK snapshot is incomplete or corrupted", 409);
-        }
+        constexpr const char* rescue = "/opt/var/lib/keen-pbr/rescue/rescue-update.sh";
+        const int check = safe_exec_with_timeouts(
+            {rescue, "can-rollback-previous"}, true,
+            {std::chrono::seconds(30), std::chrono::seconds(1)},
+            {}, SafeExecFailureLog::DiagnosticOnly);
+        if (check == 2)
+            throw ApiError("previous IPK snapshot is incomplete or corrupted", 409);
+        if (check == 3)
+            throw ApiError("package recovery is pending or unresolved", 409);
+        if (check != 0)
+            throw ApiError("could not verify the previous IPK snapshot; rollback not started", 503);
 
         create_full_rollback_backup(ctx);
-        const int status = std::system(
-            "/opt/var/lib/keen-pbr/rescue/rescue-update.sh "
-            "rollback-previous >/dev/null 2>&1 &");
-        if (status != 0 || !wait_for_update_start())
-            throw ApiError("failed to start keen-pbr-sb package rollback", 500);
+        launch_package_process({rescue, "rollback-previous"});
         return R"({"ok":true,"started":true})";
     });
 }

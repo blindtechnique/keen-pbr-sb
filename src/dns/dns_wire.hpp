@@ -53,6 +53,11 @@ bool parse_response(ByteView dns_message, ParsedResponse& out);
 // Useful for quick early-exit decisions like IPv6-disabled AAAA checks.
 bool parse_question_only(ByteView dns_message, ParsedResponse& out);
 
+// For the local forwarder, bind addresses to the original question and
+// follow only its own CNAME chain, independent of record order.
+bool parse_query(ByteView message, ParsedResponse& out);
+bool parse_routed_response(ByteView message, const ParsedResponse& query, ParsedResponse& out);
+
 // TCP payload begins with a 2-byte length; returns the message only if fully contained.
 std::optional<ByteView> tcp_single_message(ByteView tcp_payload);
 

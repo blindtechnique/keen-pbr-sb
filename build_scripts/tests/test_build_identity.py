@@ -492,7 +492,10 @@ class BuildIdentityTest(unittest.TestCase):
                 self.assertEqual(content.count("Built from source commit"), 2)
 
         main = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-        self.assertEqual(main.count("KEEN_PBR3_VERSION_IDENTITY_STRING"), 3)
+        # --version, both startup log paths and both doctor responses.
+        self.assertEqual(main.count("KEEN_PBR3_VERSION_IDENTITY_STRING"), 5)
+        self.assertIn("doctor::unavailable(KEEN_PBR3_VERSION_IDENTITY_STRING)", main)
+        self.assertRegex(main, r"request_control\([^;]+\),\s*KEEN_PBR3_VERSION_IDENTITY_STRING\);")
 
         for relative_path in (
             "build_scripts/resolve-version.sh",

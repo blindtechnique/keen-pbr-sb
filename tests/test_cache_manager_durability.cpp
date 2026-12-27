@@ -195,6 +195,7 @@ TEST_CASE("cache snapshot reuse fingerprint includes source URL even when bytes 
     REQUIRE(cache.download("remote", kUrl).updated());
     const auto original = cache.capture_generation({"remote", "missing"});
     const auto original_fingerprints = original->fingerprints();
+    CHECK(&original->fingerprints() == &original->fingerprints());
     REQUIRE(original->find("remote") != nullptr);
     CHECK(original_fingerprints.at("remote").size() == 64U);
     CHECK(original_fingerprints.at("missing").empty());

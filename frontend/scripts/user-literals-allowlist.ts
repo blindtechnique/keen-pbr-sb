@@ -29,6 +29,10 @@ export const allowedLiterals: readonly string[] = [
   "vless://… vmess://… trojan://… vpn://…",
   // Название протокола, одинаковое во всех локалях.
   "DNS",
+  "DNS:",
+  "UTC",
+  // Валидный пример пары адресов, независимо от выбранной локали.
+  "192.168.1.10, fd00::10",
   "nfqws2",
   "KeeneticOS",
   "AmneziaWG",

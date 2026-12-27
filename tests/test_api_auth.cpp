@@ -11,6 +11,7 @@
 
 #include "../src/api/auth_runtime.hpp"
 #include "../src/api/handler_remote_access.hpp"
+#include "../src/api/handler_config.hpp"
 #include "../src/api/handler_rule_counters.hpp"
 #include "../src/api/keenetic_auth.hpp"
 #include "../src/api/local_password_hash.hpp"
@@ -522,6 +523,61 @@ TEST_CASE("missing auth file keeps the bootstrap API open") {
     CHECK_FALSE(status.contains("keenetic_endpoint"));
     REQUIRE(protected_response != nullptr);
     CHECK(protected_response->status == 200);
+}
+
+TEST_CASE("observer login admits status but not configuration or actions") {
+    AuthTempDir directory;
+    const auto auth_path = directory.path / "auth.json";
+    write_text(auth_path,
+        R"({"enabled":true,"provider":"local","username":"admin","password":"secret"})");
+    EnvironmentVariableGuard auth_file("KEEN_PBR_AUTH_FILE", auth_path.string());
+    SseBroadcaster broadcaster;
+    ApiContext context{(directory.path / "unused-config.json").string(), broadcaster};
+    context.get_service_health_fn = [] {
+        ServiceHealthState result;
+        result.resolver_config_hash = "not-for-observers";
+        return result;
+    };
+    context.get_runtime_outbounds_fn = [] {
+        api::RuntimeOutboundsResponse data{};
+        auto& item = data.outbounds.emplace_back();
+        item.status = api::ResolverLiveStatus::HEALTHY;
+        item.tag = "not-for-observers";
+        return data;
+    };
+    const auto config = auth_api_config();
+    ApiServer server(config);
+    register_config_handler(server, context);
+    server.start();
+    httplib::Client client("127.0.0.1", configured_port(config));
+    const auto login = client.Post("/api/auth/login",
+        R"({"observer_credentials":{"username":"admin","password":"secret"}})",
+        "application/json");
+    REQUIRE(login != nullptr);
+    REQUIRE(login->status == 200);
+    const httplib::Headers session{{"Cookie", session_cookie(*login)}};
+    const auto status = client.Get("/api/auth/status", session);
+    REQUIRE(status != nullptr);
+    CHECK(nlohmann::json::parse(status->body).at("observer_session") == true);
+    const auto summary = client.Get("/api/observer", session);
+    REQUIRE(summary != nullptr);
+    REQUIRE(summary->status == 200);
+    const auto view = nlohmann::json::parse(summary->body);
+    CHECK(view.at("service") == "stopped");
+    CHECK(view.at("resolver") == "unknown");
+    CHECK(view.at("draft") == false);
+    CHECK(view.at("exits").at("healthy") == 1);
+    CHECK(view.at("exits").at("total") == 1);
+    CHECK(summary->body.find("not-for-observers") == std::string::npos);
+    CHECK_FALSE(view.contains("resolver_config_hash"));
+    for (const auto* path : {"/api/config", "/api/config/history", "/api/health/service"}) {
+        const auto read = client.Get(path, session);
+        REQUIRE(read != nullptr);
+        CHECK(read->status == 403);
+    }
+    const auto save = client.Post("/api/config", session, "{}", "application/json");
+    REQUIRE(save != nullptr);
+    CHECK(save->status == 403);
 }
 
 TEST_CASE("rule counter reads use the existing session without additional credentials") {

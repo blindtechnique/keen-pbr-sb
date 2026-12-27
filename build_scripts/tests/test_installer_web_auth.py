@@ -242,11 +242,11 @@ ensure_release_verifier() {{ echo forbidden-download >> '{self.effects}'; exit 9
         self.assertEqual(self.effect_lines(), [])
 
     def test_update_entrypoint_preserves_existing_auth_without_prompting(self):
-        start = SOURCE.index('\nif [ "$UPDATE_ONLY" = "1" ]; then\n    say "Устанавливаю обновление')
-        tail = SOURCE[start:]
+        tail = SOURCE.split('\nbootstrap_rescue_helpers\n', 1)[1]
         script = ('set -eu\nUPDATE_ONLY=1\nsay() { :; }\n'
                   'install_package_transactionally() { :; }\n'
-                  'configure_web_auth() { exit 91; }\n' + tail)
+                  'configure_web_auth() { exit 91; }\n' +
+                  function("step") + function("done_message") + function("finish_screen") + tail)
         result = subprocess.run([BUSYBOX, "sh", "-c", script], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.auth.read_bytes(), self.original)

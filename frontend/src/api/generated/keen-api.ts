@@ -39,6 +39,8 @@ import type {
   CatalogSetupApplyResponse,
   CatalogSetupPreviewRequest,
   CatalogSetupPreviewResponse,
+  CheckWanIpv6200,
+  CheckWanIpv6Body,
   ConfigObject,
   ConfigStateResponse,
   ConfigUpdateResponse,
@@ -52,7 +54,12 @@ import type {
   GeoLookupResult,
   GetAuthStatusParams,
   GetCatalog200,
+  GetConfigHistory200Item,
+  GetDeviceTraffic200,
   GetLogsParams,
+  GetNfqwsService200,
+  GetObserverSummary200,
+  GetTrafficToday200,
   GrantedResponse,
   HealthResponse,
   InterfaceNames,
@@ -84,6 +91,7 @@ import type {
   NotificationsResponse,
   OkResponse,
   PeriodicTaskMetricsResponse,
+  PostAuthLoginBody,
   PostSingBoxInstallCancel200,
   PostSubscriptionRemove200,
   RecommendedListSetupRequest,
@@ -150,6 +158,242 @@ import { apiFetch } from '../client';
 
 
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
+
+
+
+/**
+ * @summary Limited session dashboard without config, logs or credentials
+ */
+export type getObserverSummaryResponse200 = {
+  data: GetObserverSummary200
+  status: 200
+}
+
+export type getObserverSummaryResponse401 = {
+  data: void
+  status: 401
+}
+
+export type getObserverSummaryResponseSuccess = (getObserverSummaryResponse200) & {
+  headers: Headers;
+};
+export type getObserverSummaryResponseError = (getObserverSummaryResponse401) & {
+  headers: Headers;
+};
+
+export type getObserverSummaryResponse = (getObserverSummaryResponseSuccess | getObserverSummaryResponseError)
+
+export const getGetObserverSummaryUrl = () => {
+
+
+
+
+  return `/api/observer`
+}
+
+export const getObserverSummary = async ( options?: RequestInit): Promise<getObserverSummaryResponse> => {
+
+  return apiFetch<getObserverSummaryResponse>(getGetObserverSummaryUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetObserverSummaryQueryKey = () => {
+    return [
+    `/api/observer`
+    ] as const;
+    }
+
+
+export const getGetObserverSummaryQueryOptions = <TData = Awaited<ReturnType<typeof getObserverSummary>>, TError = void>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getObserverSummary>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetObserverSummaryQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getObserverSummary>>> = ({ signal }) => getObserverSummary({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getObserverSummary>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetObserverSummaryQueryResult = NonNullable<Awaited<ReturnType<typeof getObserverSummary>>>
+export type GetObserverSummaryQueryError = void
+
+
+export function useGetObserverSummary<TData = Awaited<ReturnType<typeof getObserverSummary>>, TError = void>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getObserverSummary>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getObserverSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getObserverSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetObserverSummary<TData = Awaited<ReturnType<typeof getObserverSummary>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getObserverSummary>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getObserverSummary>>,
+          TError,
+          Awaited<ReturnType<typeof getObserverSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetObserverSummary<TData = Awaited<ReturnType<typeof getObserverSummary>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getObserverSummary>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Limited session dashboard without config, logs or credentials
+ */
+
+export function useGetObserverSummary<TData = Awaited<ReturnType<typeof getObserverSummary>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getObserverSummary>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetObserverSummaryQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+/**
+ * @summary Recent successful config changes, newest first, without user names or values
+ */
+export type getConfigHistoryResponse200 = {
+  data: GetConfigHistory200Item[]
+  status: 200
+}
+
+export type getConfigHistoryResponse401 = {
+  data: void
+  status: 401
+}
+
+export type getConfigHistoryResponseSuccess = (getConfigHistoryResponse200) & {
+  headers: Headers;
+};
+export type getConfigHistoryResponseError = (getConfigHistoryResponse401) & {
+  headers: Headers;
+};
+
+export type getConfigHistoryResponse = (getConfigHistoryResponseSuccess | getConfigHistoryResponseError)
+
+export const getGetConfigHistoryUrl = () => {
+
+
+
+
+  return `/api/config/history`
+}
+
+export const getConfigHistory = async ( options?: RequestInit): Promise<getConfigHistoryResponse> => {
+
+  return apiFetch<getConfigHistoryResponse>(getGetConfigHistoryUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetConfigHistoryQueryKey = () => {
+    return [
+    `/api/config/history`
+    ] as const;
+    }
+
+
+export const getGetConfigHistoryQueryOptions = <TData = Awaited<ReturnType<typeof getConfigHistory>>, TError = void>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getConfigHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetConfigHistoryQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getConfigHistory>>> = ({ signal }) => getConfigHistory({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getConfigHistory>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetConfigHistoryQueryResult = NonNullable<Awaited<ReturnType<typeof getConfigHistory>>>
+export type GetConfigHistoryQueryError = void
+
+
+export function useGetConfigHistory<TData = Awaited<ReturnType<typeof getConfigHistory>>, TError = void>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getConfigHistory>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getConfigHistory>>,
+          TError,
+          Awaited<ReturnType<typeof getConfigHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetConfigHistory<TData = Awaited<ReturnType<typeof getConfigHistory>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getConfigHistory>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getConfigHistory>>,
+          TError,
+          Awaited<ReturnType<typeof getConfigHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetConfigHistory<TData = Awaited<ReturnType<typeof getConfigHistory>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getConfigHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Recent successful config changes, newest first, without user names or values
+ */
+
+export function useGetConfigHistory<TData = Awaited<ReturnType<typeof getConfigHistory>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getConfigHistory>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetConfigHistoryQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
 
 
 
@@ -2871,6 +3115,351 @@ export const useUpdateTunnelProbeHost = <TError = ErrorResponse,
       > => {
       return useMutation(getUpdateTunnelProbeHostMutationOptions(options), queryClient);
     }
+
+/**
+ * Manual diagnostic only. Defaults to TCP/443. Optional extended mode checks DNS over HTTPS and HTTP/3 against fixed hosts on this WAN. No caller-supplied destinations, automatic rerouting or config writes.
+
+ * @summary Test IPv6 reachability over a selected live interface
+ */
+export type checkWanIpv6Response200 = {
+  data: CheckWanIpv6200
+  status: 200
+}
+
+export type checkWanIpv6Response400 = {
+  data: void
+  status: 400
+}
+
+export type checkWanIpv6Response409 = {
+  data: void
+  status: 409
+}
+
+export type checkWanIpv6Response429 = {
+  data: void
+  status: 429
+}
+
+export type checkWanIpv6Response503 = {
+  data: void
+  status: 503
+}
+
+export type checkWanIpv6ResponseSuccess = (checkWanIpv6Response200) & {
+  headers: Headers;
+};
+export type checkWanIpv6ResponseError = (checkWanIpv6Response400 | checkWanIpv6Response409 | checkWanIpv6Response429 | checkWanIpv6Response503) & {
+  headers: Headers;
+};
+
+export type checkWanIpv6Response = (checkWanIpv6ResponseSuccess | checkWanIpv6ResponseError)
+
+export const getCheckWanIpv6Url = () => {
+
+
+
+
+  return `/api/runtime/interfaces/ipv6-check`
+}
+
+export const checkWanIpv6 = async (checkWanIpv6Body: CheckWanIpv6Body, options?: RequestInit): Promise<checkWanIpv6Response> => {
+
+  return apiFetch<checkWanIpv6Response>(getCheckWanIpv6Url(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      checkWanIpv6Body,)
+  }
+);}
+
+
+
+
+export const getCheckWanIpv6MutationOptions = <TError = void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkWanIpv6>>, TError,{data: CheckWanIpv6Body}, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof checkWanIpv6>>, TError,{data: CheckWanIpv6Body}, TContext> => {
+
+const mutationKey = ['checkWanIpv6'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof checkWanIpv6>>, {data: CheckWanIpv6Body}> = (props) => {
+          const {data} = props ?? {};
+
+          return  checkWanIpv6(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CheckWanIpv6MutationResult = NonNullable<Awaited<ReturnType<typeof checkWanIpv6>>>
+    export type CheckWanIpv6MutationBody = CheckWanIpv6Body
+    export type CheckWanIpv6MutationError = void
+
+    /**
+ * @summary Test IPv6 reachability over a selected live interface
+ */
+export const useCheckWanIpv6 = <TError = void,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof checkWanIpv6>>, TError,{data: CheckWanIpv6Body}, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof checkWanIpv6>>,
+        TError,
+        {data: CheckWanIpv6Body},
+        TContext
+      > => {
+      return useMutation(getCheckWanIpv6MutationOptions(options), queryClient);
+    }
+
+/**
+ * Bounded, approximate RAM-only totals since the first sample of this day. Reading this endpoint does not trigger a scan or change routing.
+
+ * @summary Observed byte and packet deltas for the current router-local day
+ */
+export type getTrafficTodayResponse200 = {
+  data: GetTrafficToday200
+  status: 200
+}
+
+export type getTrafficTodayResponse503 = {
+  data: void
+  status: 503
+}
+
+export type getTrafficTodayResponseSuccess = (getTrafficTodayResponse200) & {
+  headers: Headers;
+};
+export type getTrafficTodayResponseError = (getTrafficTodayResponse503) & {
+  headers: Headers;
+};
+
+export type getTrafficTodayResponse = (getTrafficTodayResponseSuccess | getTrafficTodayResponseError)
+
+export const getGetTrafficTodayUrl = () => {
+
+
+
+
+  return `/api/connections/traffic/day`
+}
+
+export const getTrafficToday = async ( options?: RequestInit): Promise<getTrafficTodayResponse> => {
+
+  return apiFetch<getTrafficTodayResponse>(getGetTrafficTodayUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTrafficTodayQueryKey = () => {
+    return [
+    `/api/connections/traffic/day`
+    ] as const;
+    }
+
+
+export const getGetTrafficTodayQueryOptions = <TData = Awaited<ReturnType<typeof getTrafficToday>>, TError = void>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficToday>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTrafficTodayQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTrafficToday>>> = ({ signal }) => getTrafficToday({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTrafficToday>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetTrafficTodayQueryResult = NonNullable<Awaited<ReturnType<typeof getTrafficToday>>>
+export type GetTrafficTodayQueryError = void
+
+
+export function useGetTrafficToday<TData = Awaited<ReturnType<typeof getTrafficToday>>, TError = void>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficToday>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTrafficToday>>,
+          TError,
+          Awaited<ReturnType<typeof getTrafficToday>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTrafficToday<TData = Awaited<ReturnType<typeof getTrafficToday>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficToday>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTrafficToday>>,
+          TError,
+          Awaited<ReturnType<typeof getTrafficToday>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTrafficToday<TData = Awaited<ReturnType<typeof getTrafficToday>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficToday>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Observed byte and packet deltas for the current router-local day
+ */
+
+export function useGetTrafficToday<TData = Awaited<ReturnType<typeof getTrafficToday>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTrafficToday>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetTrafficTodayQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+/**
+ * @summary Per-source traffic observed in the current bounded conntrack snapshot
+ */
+export type getDeviceTrafficResponse200 = {
+  data: GetDeviceTraffic200
+  status: 200
+}
+
+export type getDeviceTrafficResponse503 = {
+  data: void
+  status: 503
+}
+
+export type getDeviceTrafficResponseSuccess = (getDeviceTrafficResponse200) & {
+  headers: Headers;
+};
+export type getDeviceTrafficResponseError = (getDeviceTrafficResponse503) & {
+  headers: Headers;
+};
+
+export type getDeviceTrafficResponse = (getDeviceTrafficResponseSuccess | getDeviceTrafficResponseError)
+
+export const getGetDeviceTrafficUrl = () => {
+
+
+
+
+  return `/api/connections/traffic`
+}
+
+export const getDeviceTraffic = async ( options?: RequestInit): Promise<getDeviceTrafficResponse> => {
+
+  return apiFetch<getDeviceTrafficResponse>(getGetDeviceTrafficUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetDeviceTrafficQueryKey = () => {
+    return [
+    `/api/connections/traffic`
+    ] as const;
+    }
+
+
+export const getGetDeviceTrafficQueryOptions = <TData = Awaited<ReturnType<typeof getDeviceTraffic>>, TError = void>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceTraffic>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDeviceTrafficQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDeviceTraffic>>> = ({ signal }) => getDeviceTraffic({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDeviceTraffic>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetDeviceTrafficQueryResult = NonNullable<Awaited<ReturnType<typeof getDeviceTraffic>>>
+export type GetDeviceTrafficQueryError = void
+
+
+export function useGetDeviceTraffic<TData = Awaited<ReturnType<typeof getDeviceTraffic>>, TError = void>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceTraffic>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDeviceTraffic>>,
+          TError,
+          Awaited<ReturnType<typeof getDeviceTraffic>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetDeviceTraffic<TData = Awaited<ReturnType<typeof getDeviceTraffic>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceTraffic>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDeviceTraffic>>,
+          TError,
+          Awaited<ReturnType<typeof getDeviceTraffic>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetDeviceTraffic<TData = Awaited<ReturnType<typeof getDeviceTraffic>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceTraffic>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Per-source traffic observed in the current bounded conntrack snapshot
+ */
+
+export function useGetDeviceTraffic<TData = Awaited<ReturnType<typeof getDeviceTraffic>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDeviceTraffic>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetDeviceTrafficQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
 
 /**
  * Returns the daemon's current system interface inventory derived from live netlink link and address state. This endpoint is interface-centric and is intended for UI selectors and diagnostics rather than outbound health. It includes all detected system interfaces, optional live detail such as carrier and operstate, and best-effort IPv4/IPv6 addresses.
@@ -5844,7 +6433,7 @@ export function useGetTransportConfigExport<TData = Awaited<ReturnType<typeof ge
 
 
 /**
- * Last 200 log lines with stable identities and router-owned dismissals. Dismissing a notice does not delete logs.
+ * Last 200 log lines with stable identities and router-owned dismissals. Includes unread counts of additions by the tunnel probe, grouped by outbound. Dismissing a notice does not delete logs or change routing.
 
  * @summary Current shared notification feed
  */
@@ -7051,6 +7640,119 @@ export function useGetActiveConnections<TData = Awaited<ReturnType<typeof getAct
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetActiveConnectionsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+
+
+
+
+/**
+ * Same process and NFQUEUE checks as GET /api/nfqws. Does not read strategy contents, enumerate blobs, or inspect package metadata.
+
+ * @summary Live nfqws2 service state without editor data
+ */
+export type getNfqwsServiceResponse200 = {
+  data: GetNfqwsService200
+  status: 200
+}
+
+export type getNfqwsServiceResponseSuccess = (getNfqwsServiceResponse200) & {
+  headers: Headers;
+};
+;
+
+export type getNfqwsServiceResponse = (getNfqwsServiceResponseSuccess)
+
+export const getGetNfqwsServiceUrl = () => {
+
+
+
+
+  return `/api/nfqws/service`
+}
+
+export const getNfqwsService = async ( options?: RequestInit): Promise<getNfqwsServiceResponse> => {
+
+  return apiFetch<getNfqwsServiceResponse>(getGetNfqwsServiceUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetNfqwsServiceQueryKey = () => {
+    return [
+    `/api/nfqws/service`
+    ] as const;
+    }
+
+
+export const getGetNfqwsServiceQueryOptions = <TData = Awaited<ReturnType<typeof getNfqwsService>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNfqwsService>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetNfqwsServiceQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getNfqwsService>>> = ({ signal }) => getNfqwsService({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getNfqwsService>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetNfqwsServiceQueryResult = NonNullable<Awaited<ReturnType<typeof getNfqwsService>>>
+export type GetNfqwsServiceQueryError = unknown
+
+
+export function useGetNfqwsService<TData = Awaited<ReturnType<typeof getNfqwsService>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNfqwsService>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getNfqwsService>>,
+          TError,
+          Awaited<ReturnType<typeof getNfqwsService>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetNfqwsService<TData = Awaited<ReturnType<typeof getNfqwsService>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNfqwsService>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getNfqwsService>>,
+          TError,
+          Awaited<ReturnType<typeof getNfqwsService>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetNfqwsService<TData = Awaited<ReturnType<typeof getNfqwsService>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNfqwsService>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Live nfqws2 service state without editor data
+ */
+
+export function useGetNfqwsService<TData = Awaited<ReturnType<typeof getNfqwsService>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getNfqwsService>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetNfqwsServiceQueryOptions(options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -8525,7 +9227,7 @@ export const getPostAuthLoginUrl = () => {
   return `/api/auth/login`
 }
 
-export const postAuthLogin = async (authCredentials: AuthCredentials, options?: RequestInit): Promise<postAuthLoginResponse> => {
+export const postAuthLogin = async (postAuthLoginBody: PostAuthLoginBody, options?: RequestInit): Promise<postAuthLoginResponse> => {
 
   return apiFetch<postAuthLoginResponse>(getPostAuthLoginUrl(),
   {
@@ -8533,7 +9235,7 @@ export const postAuthLogin = async (authCredentials: AuthCredentials, options?: 
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
     body: JSON.stringify(
-      authCredentials,)
+      postAuthLoginBody,)
   }
 );}
 
@@ -8541,8 +9243,8 @@ export const postAuthLogin = async (authCredentials: AuthCredentials, options?: 
 
 
 export const getPostAuthLoginMutationOptions = <TError = ErrorResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postAuthLogin>>, TError,{data: AuthCredentials}, TContext>, request?: SecondParameter<typeof apiFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof postAuthLogin>>, TError,{data: AuthCredentials}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postAuthLogin>>, TError,{data: PostAuthLoginBody}, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postAuthLogin>>, TError,{data: PostAuthLoginBody}, TContext> => {
 
 const mutationKey = ['postAuthLogin'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -8554,7 +9256,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postAuthLogin>>, {data: AuthCredentials}> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postAuthLogin>>, {data: PostAuthLoginBody}> = (props) => {
           const {data} = props ?? {};
 
           return  postAuthLogin(data,requestOptions)
@@ -8568,18 +9270,18 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type PostAuthLoginMutationResult = NonNullable<Awaited<ReturnType<typeof postAuthLogin>>>
-    export type PostAuthLoginMutationBody = AuthCredentials
+    export type PostAuthLoginMutationBody = PostAuthLoginBody
     export type PostAuthLoginMutationError = ErrorResponse
 
     /**
  * @summary Open a session
  */
 export const usePostAuthLogin = <TError = ErrorResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postAuthLogin>>, TError,{data: AuthCredentials}, TContext>, request?: SecondParameter<typeof apiFetch>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postAuthLogin>>, TError,{data: PostAuthLoginBody}, TContext>, request?: SecondParameter<typeof apiFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof postAuthLogin>>,
         TError,
-        {data: AuthCredentials},
+        {data: PostAuthLoginBody},
         TContext
       > => {
       return useMutation(getPostAuthLoginMutationOptions(options), queryClient);

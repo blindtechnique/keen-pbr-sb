@@ -306,6 +306,25 @@ describe("config apply effects", () => {
     ).toBe("routing-and-dns")
   })
 
+  test("DNS address scope changes are significant only when enforced", () => {
+    const sample = (clients?: string[], enabled = true) =>
+      summarizeConfigEffects({
+        ...initial,
+        dns: {
+          ...initial.dns,
+          client_dns_enforcement: { enabled, only_clients: clients },
+        },
+      })
+    expect(compareConfigEffects(sample(), sample(["192.168.1.10"]))).toBe("dns")
+    expect(compareConfigEffects(sample(["fd00::1"]), sample(["fd00::2"]))).toBe(
+      "dns"
+    )
+    expect(sample(["fd00::1", "fd00::2"])).toEqual(
+      sample(["fd00::2", "fd00::1"])
+    )
+    expect(sample(undefined, false)).toEqual(sample(["fd00::2"], false))
+  })
+
   test("disabled rules and their cosmetic edits do not create guidance", () => {
     expect(
       changed((config) => {

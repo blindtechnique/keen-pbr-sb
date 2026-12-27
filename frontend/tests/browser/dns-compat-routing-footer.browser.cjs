@@ -5,7 +5,9 @@ const path = require("node:path")
 const { after, before, test } = require("node:test")
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright")
 
-const dist = path.resolve(__dirname, "../../dist")
+const dist = process.env.KPBR_TEST_DIST
+  ? path.resolve(process.env.KPBR_TEST_DIST)
+  : path.resolve(__dirname, "../../dist")
 const origin = "http://127.0.0.1:12129"
 let browser
 before(async () => {
@@ -17,7 +19,7 @@ after(() => browser?.close())
 
 async function fixture(
   t,
-  { legacy = false, loggedIn = true, mobile = false } = {}
+  { legacy = false, loggedIn = true, mobile = false, assignedDns = false } = {}
 ) {
   const context = await browser.newContext({
     locale: "ru-RU",
@@ -46,7 +48,20 @@ async function fixture(
       ],
     },
     dns: {
-      servers: [{ tag: "primary", address: "192.0.2.53" }],
+      servers: [
+        { tag: "primary", address: assignedDns ? "9.9.9.9" : "192.0.2.53" },
+        ...(assignedDns
+          ? [
+              {
+                tag: "secure",
+                display_name: "Защищённый",
+                type: "doh",
+                address: "https://dns.example/query?account=demo",
+                ips: ["9.9.9.9"],
+              },
+            ]
+          : []),
+      ],
       fallback: ["primary"],
       rules: Array.from({ length: 7 }, (_, i) => ({
         id: "dns_" + i,
@@ -146,6 +161,248 @@ async function fixture(
   })
   return { page, writes, errors }
 }
+
+test("observer session: sign in with reduced access, no private dashboard reads", async (t) => {
+  const { page, errors } = await fixture(t, { mobile: true, loggedIn: false })
+  let logged = false
+  const unexpected = []
+  page.on("request", (req) => {
+    const uri = new URL(req.url()).pathname
+    if (
+      uri.startsWith("/api/") &&
+      !["/api/observer", "/api/auth/status", "/api/auth/login"].includes(uri)
+    )
+      unexpected.push(uri)
+  })
+  await page.route("**/api/auth/status*", (r) =>
+    r.fulfill({
+      json: {
+        enabled: true,
+        provider: "local",
+        authenticated: logged,
+        observer_available: true,
+        observer_session: logged,
+      },
+    })
+  )
+  await page.route("**/api/auth/login", (r) => {
+    logged =
+      Object.keys(r.request().postDataJSON()).join() === "observer_credentials"
+    return r.fulfill({ json: { ok: logged } })
+  })
+  await page.route("**/api/observer", (r) =>
+    r.fulfill({
+      json: { service: "running", resolver: "degraded", draft: true },
+    })
+  )
+  await page.setViewportSize({ width: 320, height: 780 })
+  await page.goto(origin + "/general")
+  await page.locator("input[type=password]").fill("offline-fixture")
+  await page.getByText("Только просмотр состояния сервиса и DNS").click()
+  await page.locator("button[type=submit]").click()
+  await page.getByText("DNS: Работает с ограничениями").waitFor()
+  assert.equal(await page.locator("#client-dns-enforcement").count(), 0)
+  assert.deepEqual(unexpected, [])
+  assert.deepEqual(errors, [])
+})
+
+test("Traffic overview: manual snapshot, no configuration changes", async (t) => {
+  const { page, errors, writes } = await fixture(t)
+  const calls = []
+  await page.route("**/api/connections/traffic", (r) => {
+    calls.push(r.request().method())
+    return r.fulfill({
+      json: {
+        snapshot_at: 1700000000,
+        truncated: false,
+        sources: [
+          {
+            source: "192.168.1.10",
+            flows: 2,
+            counted: 1,
+            rx_bytes: "930",
+            tx_bytes: "102",
+          },
+          { source: "fd00::10", flows: 1, counted: 0 },
+        ],
+      },
+    })
+  })
+  await page.route("**/api/routing/counters", (r) => {
+    calls.push(r.request().method())
+    const side = {
+      scope: "prerouting",
+      status: "not_applicable",
+      snapshot_at: 1700000000,
+      total: 0,
+      truncated: false,
+      rules: [],
+    }
+    const row = {
+      family: "ipv4",
+      table: "raw",
+      chain: "KeenPbrRaw_B",
+      action: "mark",
+      packets: "2",
+    }
+    return r.fulfill({
+      json: {
+        captured_at: 1700000000,
+        truncated: false,
+        unapplied_draft: false,
+        total: 1,
+        rules: [
+          {
+            rule_index: 0,
+            name: "Daily",
+            outbound: "vpn",
+            outbound_name: "VPN",
+            enabled: true,
+            list_names: ["sites", "media"],
+            ipv6: side,
+            ipv4: {
+              ...side,
+              status: "observed",
+              total: 2,
+              rules: [
+                { ...row, position: 1, set_name: "kpbr4S_sites", bytes: "120" },
+                { ...row, position: 2, set_name: "kpbr4d_media", bytes: "111" },
+              ],
+            },
+          },
+        ],
+      },
+    })
+  })
+  await page.goto(origin + "/")
+  await page
+    .locator("summary")
+    .filter({ hasText: "Расширенная диагностика" })
+    .click()
+  assert.deepEqual(calls, [])
+  await page.getByRole("button", { name: "Снять показания" }).click()
+  await page.getByText("↓ 930 Б · ↑ 102 Б", { exact: true }).waitFor()
+  await page.getByText("Нет данных о байтах", { exact: true }).waitFor()
+  const tabs = page.getByRole("tablist", { name: "Статистика трафика" })
+  await tabs.getByRole("tab", { name: "Списки", exact: true }).click()
+  const row = page.locator('[role="tabpanel"] li')
+  await row
+    .filter({ hasText: "sites" })
+    .getByText("120 Б · пакетов: 2", { exact: true })
+    .waitFor()
+  await row
+    .filter({ hasText: "media" })
+    .getByText("111 Б · пакетов: 2", { exact: true })
+    .waitFor()
+  await tabs.getByRole("tab", { name: "Правила", exact: true }).click()
+  await row
+    .filter({ hasText: "Daily" })
+    .getByText("231 Б · пакетов: 4", { exact: true })
+    .waitFor()
+  assert.deepEqual(calls, ["GET", "GET"])
+  await page.route("**/api/connections/traffic/day", (r) => {
+    calls.push(r.request().method())
+    return r.fulfill({
+      json: {
+        date: "2026-01-03",
+        since: 1700000000,
+        updated: 1700000020,
+        rules_at: 1700000000,
+        partial: true,
+        rules_partial: false,
+        devices: [{ source: "fd00::7", rx_bytes: "701", tx_bytes: "301" }],
+        lists: [{ name: "sites", bytes: "23", packets: "2" }],
+        rules: [{ name: "Daily", bytes: "43", packets: "4" }],
+      },
+    })
+  })
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.getByRole("button", { name: "За сегодня", exact: true }).click()
+  await page.getByText("↓ 701 Б · ↑ 301 Б", { exact: true }).waitFor()
+  await page.getByText(/Учтена только часть данных/).waitFor()
+  await tabs.getByRole("tab", { name: "Списки", exact: true }).click()
+  await page.getByText("23 Б · пакетов: 2", { exact: true }).waitFor()
+  const dailyRules = tabs.getByRole("tab", { name: "Правила", exact: true })
+  if (await dailyRules.isVisible()) await dailyRules.click()
+  else {
+    await tabs.getByRole("button", { name: /^Статистика трафика:/ }).click()
+    await page
+      .locator('[data-slot="popover-content"]')
+      .getByRole("tab", { name: "Правила", exact: true })
+      .click()
+  }
+  await page.getByText("43 Б · пакетов: 4", { exact: true }).waitFor()
+  assert.deepEqual(calls, ["GET", "GET", "GET"])
+  assert.deepEqual(writes, [])
+  assert.deepEqual(errors, [])
+})
+
+test("DNS scope and settings history: edit and reload a targeted policy, no unrelated writes", async (t) => {
+  const { page, errors, writes } = await fixture(t, {
+    mobile: true,
+    assignedDns: true,
+  })
+  const history = []
+  await page.route("**/api/config/history", (r) => {
+    history.push(r.request().method())
+    return r.fulfill({ json: [{ at: 1700000000, sections: ["route", "dns"] }] })
+  })
+  await page.setViewportSize({ width: 360, height: 780 })
+  await page.goto(origin + "/general")
+  await page
+    .getByText("Принудительно направлять DNS клиентов через роутер")
+    .click()
+  await page.getByText("Только для указанных IP-адресов").click()
+  await page.locator("#dns-client-addresses").fill("192.168.1.10, fd00::10")
+  const device = page.getByLabel("DNS · 192.168.1.10", { exact: true })
+  await device.click()
+  await page.getByRole("option", { name: /9\.9\.9\.9/ }).click()
+  await page.getByText(/получит запросы без шифрования/).waitFor()
+  assert.match(
+    await page.getByLabel("DNS · fd00::10", { exact: true }).innerText(),
+    /DNS роутера/
+  )
+  const encrypted = page.getByLabel("DNS · fd00::10", { exact: true })
+  await encrypted.click()
+  await page
+    .getByRole("option", { name: "Защищённый · DoH", exact: true })
+    .click()
+  await page.getByText(/от роутера до сервера — по HTTPS/).waitFor()
+  assert.equal(await page.getByText(/account=demo/).count(), 0)
+  const post = page.waitForRequest(
+    (req) =>
+      req.method() === "POST" && new URL(req.url()).pathname === "/api/config"
+  )
+  await page.getByRole("button", { name: "Сохранить", exact: true }).click()
+  assert.deepEqual(
+    (await post).postDataJSON().dns.client_dns_enforcement.only_clients,
+    ["192.168.1.10", "fd00::10"]
+  )
+  assert.deepEqual(
+    (await post).postDataJSON().dns.client_dns_enforcement.device_servers,
+    [
+      { client: "192.168.1.10", server: "primary" },
+      { client: "fd00::10", server: "secure" },
+    ]
+  )
+  await page.reload()
+  const input = page.locator("#dns-client-addresses")
+  await input.waitFor()
+  assert.equal(await input.inputValue(), "192.168.1.10, fd00::10")
+  assert.match(await device.innerText(), /9\.9\.9\.9/)
+  assert.match(await encrypted.innerText(), /Защищённый · DoH/)
+  const bounds = await device.boundingBox()
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 360)
+  const more = page.getByRole("button", { name: /^Разделы настроек:/ })
+  if (await more.isVisible()) await more.click()
+  await page.getByRole("tab", { name: "Обслуживание" }).click()
+  assert.deepEqual(history, [])
+  await page.getByText("История изменений настроек", { exact: true }).click()
+  await page.getByText("Маршрутизация, DNS", { exact: true }).waitFor()
+  assert.deepEqual(history, ["GET"])
+  assert.deepEqual(writes, ["/api/config"])
+  assert.deepEqual(errors, [])
+})
 
 test("login methods clear secrets and post only the chosen local credential", async (t) => {
   const { page, errors } = await fixture(t, { mobile: true, loggedIn: false })
@@ -251,14 +508,34 @@ async function nfqwsSettingsFixture(t, mobile = false) {
     return json({ success: true, output: "" })
   })
   await page.goto(origin + "/nfqws")
-  const tabs = page.locator(".nfqws-tabs")
+  const tabs = page.getByRole("tablist", { name: "Разделы nfqws2" })
   return { page, tabs, source, actions, errors, writes }
 }
 
-test("nfqws settings: WAN check is read-only, undo and save just one blob on mobile", async (t) => {
-  const { page, tabs, source, actions, errors, writes } =
-    await nfqwsSettingsFixture(t, true)
+async function mobileWanSettings(t) {
+  const ui = await nfqwsSettingsFixture(t, true)
+  const { page, tabs } = ui
   await page.setViewportSize({ width: 360, height: 800 })
+  await tabs.waitFor()
+  const settings = tabs.getByRole("tab", { name: "Настройки", exact: true })
+  if (await settings.isVisible()) await settings.click()
+  else {
+    await tabs.getByRole("button", { name: /^Разделы nfqws2:/ }).click()
+    await page
+      .locator('[data-slot="popover-content"]')
+      .getByRole("tab", { name: "Настройки", exact: true })
+      .click()
+  }
+  await page
+    .locator("summary")
+    .filter({ hasText: "Расширенные параметры" })
+    .first()
+    .click()
+  return ui
+}
+
+test("nfqws settings: WAN check is read-only and bound to the selected interface", async (t) => {
+  const { page, errors, writes, actions } = await mobileWanSettings(t)
   await page.route("**/api/runtime/interfaces", (route) =>
     route.fulfill({
       json: {
@@ -269,16 +546,49 @@ test("nfqws settings: WAN check is read-only, undo and save just one blob on mob
       },
     })
   )
-  await tabs.getByText("Настройки", { exact: true }).first().click()
-  await page
-    .locator("summary")
-    .filter({ hasText: "Расширенные параметры" })
-    .first()
-    .click()
+  const probes = []
+  await page.route("**/api/runtime/interfaces/ipv6-check", (r) => {
+    probes.push([r.request().method(), r.request().postDataJSON()])
+    return r.fulfill({
+      json: {
+        interface_name: "eth3",
+        attempts: [
+          {
+            address: "2606:4700:4700::1111",
+            result: "connected",
+            elapsed_ms: 17,
+          },
+          {
+            address: "2001:4860:4860::8888",
+            result: "timeout",
+            elapsed_ms: 1500,
+          },
+        ],
+      },
+    })
+  })
   await page.getByRole("button", { name: "Проверить IPv6 на WAN" }).click()
   await page
     .getByText("eth3: есть глобальный IPv6-адрес", { exact: true })
     .waitFor()
+  assert.deepEqual(probes, [])
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Проверить связь через eth2" })
+      .count(),
+    0
+  )
+  await page.getByRole("button", { name: "Проверить связь через eth3" }).click()
+  await page.getByText(/Соединение установлено · 17 мс/).waitFor()
+  await page.getByText(/Время ожидания истекло · 1500 мс/).waitFor()
+  assert.deepEqual(probes, [["POST", { interface_name: "eth3" }]])
+  assert.deepEqual(actions, [])
+  assert.deepEqual(writes, [])
+  assert.deepEqual(errors, [])
+})
+
+test("nfqws settings: undo and save just one blob on mobile", async (t) => {
+  const { page, errors, writes, actions, source } = await mobileWanSettings(t)
   await page.locator("summary").filter({ hasText: "Активные blob" }).click()
   const file = page.locator("#blob-tls_clienthello")
   assert.equal(await file.innerText(), "tls_clienthello.bin")
@@ -308,6 +618,14 @@ test("nfqws settings: WAN check is read-only, undo and save just one blob on mob
       r.request().postDataJSON().command === "restart"
   )
   await page
+    .getByRole("button", { name: "Сохранить и применить", exact: true })
+    .click()
+  const confirm = page
+    .locator('[role="dialog"], [role="alertdialog"]')
+    .filter({ hasText: "Применить настройки nfqws2?" })
+  await confirm.waitFor()
+  assert.deepEqual(actions, [])
+  await confirm
     .getByRole("button", { name: "Сохранить и применить", exact: true })
     .click()
   await restarted
@@ -349,6 +667,14 @@ test("nfqws settings: registry is the default and the DNS switch only edits the 
     )
   })
   await page
+    .getByRole("button", { name: "Сохранить и применить", exact: true })
+    .click()
+  const confirm = page
+    .locator('[role="dialog"], [role="alertdialog"]')
+    .filter({ hasText: "Применить настройки nfqws2?" })
+  await confirm.waitFor()
+  assert.deepEqual(actions, [])
+  await confirm
     .getByRole("button", { name: "Сохранить и применить", exact: true })
     .click()
   await restart

@@ -55,6 +55,12 @@ using SubscriptionReadTransports =
 nlohmann::json subscription_refresh_metadata(
     const SubscriptionFetchResult& fetched, const SubscriptionImportPlan& plan,
     std::int64_t now);
+struct SubscriptionDelta {
+    std::int64_t added{0}, changed{0}, removed{0}, unchanged{0};
+};
+std::optional<SubscriptionDelta> subscription_inventory_delta(
+    const nlohmann::json& source, const SubscriptionImportPlan& plan);
+
 std::string subscription_candidate_key(const SubscriptionImportPlan& plan,
                                        std::size_t index);
 nlohmann::json subscription_import_bindings(

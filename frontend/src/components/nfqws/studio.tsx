@@ -2,15 +2,28 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 import { nfqwsAction } from "@/api/nfqws"
-import { nfqwsBundle, nfqwsBuiltinTitle } from "@/pages/nfqws-strategy-model"
+import {
+  nfqwsBundle,
+  nfqwsBuiltinTitle,
+  primaryEdition,
+} from "@/pages/nfqws-strategy-model"
 import { Button } from "@/components/ui/button"
-import { parseNfqwsConfig, type NfqwsConfigForm } from "@/lib/nfqws-config"
+import {
+  formatNfqwsConfig,
+  parseNfqwsConfig,
+  type NfqwsConfigForm,
+} from "@/lib/nfqws-config"
 import {
   appendEntries,
+  blockOptions,
+  missingAssets,
+  unlistedDependencies,
+  type FileInventory,
   blocks,
   compose,
   listDifference,
   neededLists,
+  strategyFiles,
   type Block,
   type Comparison,
   type Preset,
@@ -235,20 +248,26 @@ function configPreset(name: string, source: string): Preset {
 }
 
 export function Studio({
-  form,
   source,
-  change,
+  name,
+  busy = false,
+  onSubmit,
+  onCancel,
+  displayName,
   refresh,
-  files,
+  inventory,
   version,
   strategies,
   blockLists,
 }: {
-  form: NfqwsConfigForm
   source: string
-  change: (v: NfqwsConfigForm) => void
+  name?: string
+  busy?: boolean
+  onSubmit: (content: string, action: "save" | "copy" | "apply") => void
+  onCancel: () => void
+  displayName?: (name: string) => string
   refresh: () => void
-  files: string[]
+  inventory: FileInventory
   version: string
   strategies: {
     name: string
@@ -262,7 +281,7 @@ export function Studio({
   const [open, setOpen] = useState(true)
   const [compare, setCompare] = useState(false)
   const [choices, setChoices] = useState<Partial<Record<Block, string>>>({})
-  const [previous, setPrevious] = useState<NfqwsConfigForm>()
+  const form = parseNfqwsConfig(source)
   const catalog = useQuery({
     queryKey: ["nfqws", "catalog"],
     queryFn: async () => (await import("@/data/nfqws/catalog.json")).default,
@@ -282,22 +301,44 @@ export function Studio({
   const updateFields = incoming && parseNfqwsConfig(incoming.incoming)
   const compatible =
     /^v?(?:1\.(?:5\.(?:[1-9]\d*)|[6-9]\d*\.|\d{2,}\.)|[2-9]\d*\.)/.test(version)
+  const [expanded, setExpanded] = useState(false)
+  const edition = primaryEdition(strategies)
   const options: Preset[] = [
     ...(incoming && incoming.current === source
       ? [configPreset("opkg", incoming.incoming)]
       : []),
     ...strategies
-      .filter((s) => s.builtin && !s.overridden && nfqwsBundle(s.name))
+      .filter((s) => {
+        const bundle = nfqwsBundle(s.name)
+        return (
+          s.builtin &&
+          !s.overridden &&
+          bundle &&
+          (!edition || edition === bundle.edition)
+        )
+      })
       .map((s) => configPreset(s.name, s.content)),
     ...(catalog.data
       ? [catalog.data.defaultPreset, ...catalog.data.presets]
       : []),
   ]
+  const rows = new Map(
+    blocks.map(
+      (key) =>
+        [
+          key,
+          blockOptions(options, key, inventory, choices[key], expanded),
+        ] as const
+    )
+  )
+  const hasGroups =
+    expanded ||
+    [...rows.values()].some((list) => list.some((row) => row.alternatives))
   const picks: Partial<Record<Block, Preset>> = {}
   let invalid = false
   for (const key of blocks)
     if (choices[key]) {
-      const p = options.find((o) => o.id === choices[key])
+      const p = rows.get(key)?.find((o) => o.preset.id === choices[key])?.preset
       if (p) picks[key] = p
       else invalid = true
     }
@@ -311,7 +352,14 @@ export function Studio({
   const keys = (Object.keys(candidate) as (keyof NfqwsConfigForm)[]).filter(
     (k) => form[k] !== candidate[k]
   )
-  const missing = neededLists(candidate).filter((n) => !files.includes(n))
+  const missing = neededLists(candidate).filter(
+    (n) => !inventory.available.has("lists/" + n)
+  )
+  const dependencies = strategyFiles(candidate)
+  const requirements = missingAssets(dependencies, inventory)
+  const externalLists = unlistedDependencies(dependencies, inventory)
+  const disabled = busy || !compatible || invalid || !!error || !keys.length
+  const content = formatNfqwsConfig(source, candidate)
   return (
     <>
       <details
@@ -319,7 +367,9 @@ export function Studio({
         open={open}
         onToggle={(e) => setOpen(e.currentTarget.open)}
       >
-        <ToolTitle>{t("nfqws.studio.builder")}</ToolTitle>
+        <ToolTitle>
+          {t("nfqws.studio.builder") + (name ? " · " + name : "")}
+        </ToolTitle>
         <p>{t("nfqws.studio.builderHint")}</p>
         {!compatible && <p>{t("nfqws.studio.requires")}</p>}
         {catalog.error && <p role="alert">{String(catalog.error)}</p>}
@@ -329,26 +379,67 @@ export function Studio({
               {["TCP", "QUIC", "UDP", "Custom"][i]}
               <select
                 className={select}
-                disabled={!compatible}
+                disabled={!compatible || busy}
                 value={choices[key] ?? ""}
                 onChange={(e) =>
                   setChoices({ ...choices, [key]: e.target.value })
                 }
               >
                 <option value="">{t("nfqws.studio.keep")}</option>
-                {options.map((o) => (
-                  <option value={o.id} key={o.id}>
-                    {o.id === "opkg"
-                      ? t("nfqws.studio.incoming")
-                      : o.id === "default"
-                        ? t("nfqws.studio.stock")
-                        : nfqwsBuiltinTitle(o.name)}
-                  </option>
-                ))}
+                {rows
+                  .get(key)
+                  ?.map(({ preset: o, missing: absent, alternatives }) => (
+                    <option value={o.id} key={o.id} disabled={!!absent.length}>
+                      {o.id === "opkg"
+                        ? t("nfqws.studio.incoming")
+                        : o.id === "default"
+                          ? t("nfqws.studio.stockCatalog")
+                          : displayName &&
+                              strategies.some((s) => s.name === o.id)
+                            ? displayName(o.name)
+                            : nfqwsBuiltinTitle(o.name)}
+                      {alternatives ? " (+" + alternatives + ")" : ""}
+                      {absent.length
+                        ? " — " +
+                          t("nfqws.studio.needsFiles", {
+                            files: absent
+                              .map((path) => path.split("/").pop())
+                              .join(", "),
+                          })
+                        : ""}
+                    </option>
+                  ))}
               </select>
             </label>
           ))}
         </div>
+        {hasGroups && (
+          <button
+            type="button"
+            className="text-primary hover:underline"
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded
+              ? t("nfqws.studio.groupAliases")
+              : t("nfqws.studio.showAliases")}
+          </button>
+        )}
+        {!inventory.blobsKnown && <p>{t("nfqws.studio.blobsUnknown")}</p>}
+        {!!requirements.length && (
+          <div role="alert" className="[overflow-wrap:anywhere]">
+            <p>
+              {t("nfqws.studio.needsFiles", { files: requirements.join(", ") })}
+            </p>
+            <button
+              type="button"
+              className="text-primary hover:underline"
+              onClick={() => refresh()}
+            >
+              {t("nfqws.studio.refreshFiles")}
+            </button>
+          </div>
+        )}
+        {invalid && <p role="alert">{t("nfqws.studio.stale")}</p>}
         {error && (
           <p role="alert">
             {t("nfqws.studio.conflict")} {error}
@@ -361,36 +452,75 @@ export function Studio({
             <pre className={pre}>{String(candidate[key])}</pre>
           </details>
         ))}
+        {externalLists.length > 0 && (
+          <p role="status" className="text-sm [overflow-wrap:anywhere]">
+            {t("nfqws.studio.unlisted", { files: externalLists.join(", ") })}
+          </p>
+        )}
         {missing.length > 0 && (
           <p>
             {t("nfqws.studio.missing")} {missing.join(", ")}
           </p>
         )}
+        {keys.length > 0 && !error && !invalid && (
+          <details>
+            <summary>{t("nfqws.studio.configPreview")}</summary>
+            {dependencies.length > 0 && (
+              <div className="space-y-1 text-xs [overflow-wrap:anywhere]">
+                <p>{t("nfqws.studio.dependencies")}</p>
+                {dependencies.map((path) => (
+                  <p key={path}>
+                    {path} —{" "}
+                    {inventory.available.has(path)
+                      ? t("nfqws.studio.found")
+                      : requirements.includes(path)
+                        ? t("nfqws.studio.missingFile")
+                        : missing.includes(path.slice(6)) &&
+                            path.startsWith("lists/")
+                          ? t("nfqws.studio.addOnApply")
+                          : t("nfqws.studio.checkOnApply")}
+                  </p>
+                ))}
+              </div>
+            )}
+            <pre className={pre}>{content}</pre>
+          </details>
+        )}
         <div className="flex flex-wrap gap-2">
           <Button
             type="button"
-            disabled={!compatible || invalid || !!error || !keys.length}
-            onClick={() => {
-              setPrevious(form)
-              change(candidate)
-              setChoices({})
-            }}
+            className="max-sm:w-full"
+            disabled={disabled}
+            onClick={() => onSubmit(content, "save")}
           >
-            {t("nfqws.studio.draft")}
+            {name ? t("nfqws.saveStrategy") : t("nfqws.studio.saveAs")}
           </Button>
+          {name && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => onSubmit(content, "copy")}
+            >
+              {t("nfqws.workspace.copy")}
+            </Button>
+          )}
           <Button
             type="button"
             variant="outline"
-            disabled={!previous}
-            onClick={() => {
-              if (previous) {
-                change(previous)
-                setPrevious(undefined)
-                setChoices({})
-              }
-            }}
+            className="max-sm:w-full"
+            disabled={disabled || !!requirements.length}
+            onClick={() => onSubmit(content, "apply")}
           >
-            {t("nfqws.studio.undo")}
+            {t("nfqws.saveAndRestart")}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            {t("common.cancel")}
           </Button>
         </div>
       </details>
@@ -437,15 +567,29 @@ export function Studio({
                         <pre className={pre}>{String(updateFields[key])}</pre>
                       </div>
                     </div>
-                    {blocks.map(
-                      (block) =>
-                        block === key && (
+                    {blocks.map((block) => {
+                      if (block !== key) return null
+                      const offered = rows
+                        .get(block)
+                        ?.find((row) => row.preset.id === "opkg")
+                      if (!offered) return null
+                      return (
+                        <div key={block}>
+                          {!!offered.missing.length && (
+                            <p className="text-sm [overflow-wrap:anywhere]">
+                              {t("nfqws.studio.needsFiles", {
+                                files: offered.missing.join(", "),
+                              })}
+                            </p>
+                          )}
                           <Button
                             type="button"
-                            key={block}
                             variant="outline"
                             disabled={
-                              !compatible || incoming.current !== source
+                              !compatible ||
+                              busy ||
+                              incoming.current !== source ||
+                              !!offered.missing.length
                             }
                             onClick={() =>
                               setChoices({ ...choices, [block]: "opkg" })
@@ -455,8 +599,9 @@ export function Studio({
                               ? t("nfqws.studio.picked")
                               : t("nfqws.studio.take")}
                           </Button>
-                        )
-                    )}
+                        </div>
+                      )
+                    })}
                   </details>
                 ))}
             <details>

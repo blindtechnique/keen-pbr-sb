@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test"
+import { createInstance } from "i18next"
+import { ruTranslation } from "@/i18n/ru"
+import { enTranslation } from "@/i18n/en"
+import { notificationUpdateIds } from "@/components/layout/subscription-notices"
 
 import { collectNotices } from "@/components/layout/notifications"
 
@@ -6,6 +10,75 @@ const t = (key: string, options?: Record<string, unknown>) =>
   `${key}:${String(options?.version ?? "")}`
 
 describe("notification collector", () => {
+  test("durable probe batches distinguish IPs from domains and replace the old warning", async () => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: "ru",
+      fallbackLng: false,
+      resources: {
+        ru: { translation: ruTranslation },
+        en: { translation: enTranslation },
+      },
+    })
+    const show = (domains: number, ips: number, outbound = "AWG bound") =>
+      collectNotices(
+        [
+          "2026-09-05 12:00:00.000 [W] Tunnel probe routed 3 host(s) through 'vpn': private.test",
+        ],
+        undefined,
+        undefined,
+        undefined,
+        ["log:1"],
+        new Set(),
+        (key, args) => i18n.t(key, args ?? {}),
+        { probeNotices: [{ id: "probe-batch:2:2:1", outbound, domains, ips }] }
+      )
+    expect(show(2, 1)).toMatchObject([
+      {
+        title: "Найдено пробой",
+        text: "Направлено через AWG bound: 2 домена и 1 IP-адрес.",
+        actionLabel: "Подробнее",
+        href: "/nfqws?tab=probe",
+        readOnOpen: true,
+      },
+    ])
+    expect(show(0, 0)).toEqual([])
+    expect(show(0, 2)[0].text).toBe("Направлено через AWG bound: 2 IP-адреса.")
+    expect(show(1, 0)[0].text).toBe("Направлено через AWG bound: 1 домен.")
+    expect(show(11, 21)[0].text).toBe(
+      "Направлено через AWG bound: 11 доменов и 21 IP-адрес."
+    )
+    expect(show(0, 15, "")[0].text).toBe("Направлено в туннель: 15 IP-адресов.")
+    expect(JSON.stringify(show(2, 1))).not.toContain("private.test")
+    await i18n.changeLanguage("en")
+    expect(show(1, 2)[0].text).toBe(
+      "Routed via AWG bound: 1 domain and 2 IP addresses."
+    )
+  })
+
+  test("clear covers the loaded batch, not future notices or only the 20 visible rows", () => {
+    const probeNotices = Array.from({ length: 25 }, (_, n) => ({
+      id: "probe-batch:" + n + ":1:0",
+      outbound: "exit-" + n,
+      domains: 1,
+      ips: 0,
+    }))
+    const visible = collectNotices(
+      [],
+      undefined,
+      undefined,
+      undefined,
+      [],
+      new Set(),
+      t,
+      { probeNotices }
+    )
+    expect(visible).toHaveLength(20)
+    expect(notificationUpdateIds(visible, [], probeNotices)).toEqual(
+      probeNotices.map((n) => n.id)
+    )
+  })
+
   test("IPv4-only mode is not an incident, including old error-level records", () => {
     const routine = [
       "IPv6 disabled in the configuration; running IPv4-only",

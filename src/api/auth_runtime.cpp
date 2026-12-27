@@ -29,14 +29,25 @@ void AuthSessionRegistry::remove_expired_locked(const Clock::time_point now) {
 bool AuthSessionRegistry::insert(const std::string& token,
                                  const std::chrono::seconds ttl,
                                  const Clock::time_point now,
-                                 LoginMethod method) {
+                                 LoginMethod method,
+                                 SessionAccess access) {
     if (token.empty() || ttl <= std::chrono::seconds::zero()) {
         return false;
     }
     std::lock_guard lock(mutex_);
     remove_expired_locked(now);
     if (sessions_.size() >= capacity_) return false;
-    return sessions_.emplace(token, Session{now + ttl, method}).second;
+    return sessions_.emplace(token, Session{now + ttl, method, access}).second;
+}
+
+std::optional<SessionAccess> AuthSessionRegistry::access(
+    const std::string& token, const Clock::time_point now) {
+    if (token.empty()) return std::nullopt;
+    std::lock_guard lock(mutex_);
+    remove_expired_locked(now);
+    const auto found = sessions_.find(token);
+    if (found == sessions_.end()) return std::nullopt;
+    return found->second.access;
 }
 
 bool AuthSessionRegistry::contains(const std::string& token,

@@ -7,8 +7,11 @@
  */
 import type { SubscriptionPreviewCandidate } from './subscriptionPreviewCandidate';
 import type { SubscriptionPreviewResponseDocumentKind } from './subscriptionPreviewResponseDocumentKind';
+import type { SubscriptionPreviewResponseInventoryDelta } from './subscriptionPreviewResponseInventoryDelta';
 
 export interface SubscriptionPreviewResponse {
+  /** Counts versus the last saved provider inventory; omitted without a usable baseline or document. No transport is changed by a preview. */
+  inventory_delta?: SubscriptionPreviewResponseInventoryDelta;
   /** Subscription title supplied by the provider, when available. */
   subscription_name?: string;
   /**

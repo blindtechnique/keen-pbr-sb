@@ -5,14 +5,28 @@
  * REST API for the keen-pbr policy-based routing daemon.
  * OpenAPI spec version: 3.0.0
  */
+import type { ClientDnsEnforcementDeviceServersItem } from './clientDnsEnforcementDeviceServersItem';
 
 /**
- * Forces LAN clients to use the router's DNS. When enabled, plain DNS (port 53) from inbound interfaces is transparently redirected to the local resolver. DNS-over-TLS (port 853) is also blocked unless block_dot is false. This does not prevent DNS-over-HTTPS on port 443 from bypassing domain-based routing; HTTPS cannot be blocked generically.
+ * Redirects plain DNS (port 53) from eligible LAN clients on inbound interfaces to the local resolver, except for explicit device_servers overrides. DNS-over-TLS (port 853) is also blocked unless block_dot is false. This does not prevent DNS-over-HTTPS on port 443 from bypassing domain-based routing; HTTPS cannot be blocked generically.
 
  */
 export interface ClientDnsEnforcement {
   /** Master switch. Default false. */
   enabled?: boolean | null;
+  /**
+     * Explicit per-client port-53 override. Source must be in only_clients. Use a same-family external static server without detour, or a configured DoH endpoint through its own local forwarder on a directly connected LAN. Unassigned clients continue using normal router DNS.
+
+     * @maxItems 32
+     */
+  device_servers?: ClientDnsEnforcementDeviceServersItem[];
+  /**
+     * Optional exact IPv4 or IPv6 source addresses for both DNS redirect and DoT blocking. Omit for all eligible clients. Empty is invalid.
+
+     * @minItems 1
+     * @maxItems 32
+     */
+  only_clients?: string[];
   /** Also block DNS-over-TLS (tcp/udp 853) from inbound interfaces. Default true when enforcement is enabled.
    */
   block_dot?: boolean | null;

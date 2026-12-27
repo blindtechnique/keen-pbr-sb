@@ -208,7 +208,7 @@ void ParsedResponse::clear() {
     addresses.clear();
 }
 
-bool parse_question_only(ByteView dns_message, ParsedResponse& out) {
+static bool parse_question(ByteView dns_message, ParsedResponse& out, bool response) {
     out.clear();
     const uint8_t* m = dns_message.data();
     const std::size_t size = dns_message.size();
@@ -217,7 +217,7 @@ bool parse_question_only(ByteView dns_message, ParsedResponse& out) {
     }
     out.id = load_be16(m);
     out.flags = load_be16(m + 2);
-    if ((out.flags & 0x8000) == 0) {
+    if (((out.flags & 0x8000) != 0) != response) {
         return false;
     }
     out.rcode = static_cast<uint8_t>(out.flags & 0x0F);
@@ -243,39 +243,21 @@ bool parse_question_only(ByteView dns_message, ParsedResponse& out) {
     return true;
 }
 
-bool parse_response(ByteView dns_message, ParsedResponse& out) {
-    out.clear();
-    const uint8_t* m = dns_message.data();
-    const std::size_t size = dns_message.size();
-    if (size < 12) {
-        return false;
-    }
-    out.id = load_be16(m);
-    out.flags = load_be16(m + 2);
-    if ((out.flags & 0x8000) == 0) {
-        return false;
-    }
-    out.rcode = static_cast<uint8_t>(out.flags & 0x0F);
-    out.truncated = (out.flags & 0x0200) != 0;
-    if (load_be16(m + 4) != 1) {
-        return false;
-    }
-    const uint16_t ancount = load_be16(m + 6);
+bool parse_question_only(ByteView message, ParsedResponse& out) {
+    return parse_question(message, out, true);
+}
 
-    std::size_t pos = 12;
-    if (!read_name(m, size, pos, out.qname, pos)) {
-        return false;
-    }
-    if (!is_valid_dns_name(out.qname)) {
-        return false;
-    }
-    if (pos + 4 > size) {
-        return false;
-    }
-    out.qtype = load_be16(m + pos);
-    out.qclass = load_be16(m + pos + 2);
-    pos += 4;
-    out.question_end = pos;
+bool parse_query(ByteView message, ParsedResponse& out) {
+    return parse_question(message, out, false) && (out.flags & 0x7800) == 0 && out.qclass == 1;
+}
+
+static bool parse_answers(ByteView message, ParsedResponse& out, bool routed) {
+    const uint8_t* m = message.data();
+    const auto size = message.size();
+    const uint16_t ancount = load_be16(m + 6);
+    auto pos = out.question_end;
+    std::vector<std::pair<std::string, std::string>> aliases;
+    std::vector<std::string> owners;
 
     std::string owner;
     std::string target;
@@ -294,10 +276,16 @@ bool parse_response(ByteView dns_message, ParsedResponse& out) {
         if (pos + rdlen > size) {
             return false;
         }
-        if (type == 5) {
+        if (type == 5 && cls == 1) {
             std::size_t ignored = 0;
-            if (!read_name(m, size, pos, target, ignored)) {
+            if (!read_name(m, size, pos, target, ignored) || ignored != pos + rdlen) {
                 return false;
+            }
+            if (routed) {
+                if (aliases.size() >= kMaxCnameChain || !is_valid_dns_name(target)) return false;
+                aliases.emplace_back(owner, target);
+                pos += rdlen;
+                continue;
             }
             // A name with non-hostname bytes is never learnable.
             if (out.cname_chain.size() < kMaxCnameChain && is_valid_dns_name(owner)) {
@@ -315,11 +303,35 @@ bool parse_response(ByteView dns_message, ParsedResponse& out) {
             rec.family = (type == 1) ? 4 : 6;
             std::copy(m + pos, m + pos + want, rec.addr.begin());
             rec.ttl = ttl;
+            if (routed) owners.push_back(owner);
             out.addresses.push_back(rec);
         }
         pos += rdlen;
     }
+    if (routed) {
+        auto current = out.qname;
+        for (;;) {
+            const auto next = std::find_if(aliases.begin(), aliases.end(),
+                [&](const auto& alias) { return alias.first == current; });
+            if (next == aliases.end()) break;
+            if (out.cname_chain.size() >= aliases.size()) return false;
+            current = next->second;
+            out.cname_chain.push_back(current);
+        }
+        // Never install (or pass on) unrelated answer-section addresses.
+        for (const auto& name : owners) if (name != current) return false;
+    }
     return true;
+}
+
+bool parse_response(ByteView message, ParsedResponse& out) {
+    return parse_question_only(message, out) && parse_answers(message, out, false);
+}
+
+bool parse_routed_response(ByteView message, const ParsedResponse& query, ParsedResponse& out) {
+    if (!parse_question_only(message, out) || out.id != query.id || (out.flags & 0x7800) != 0 ||
+        out.qname != query.qname || out.qtype != query.qtype || out.qclass != query.qclass) return false;
+    return out.truncated || out.rcode != 0 || parse_answers(message, out, true);
 }
 
 bool is_learnable_address(uint8_t family, const uint8_t* addr) {

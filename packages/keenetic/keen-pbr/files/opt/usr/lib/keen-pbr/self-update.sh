@@ -19,6 +19,8 @@ LOCK_TOKEN=
 WORK_DIR=
 RUN_FILE_OWNED=0
 finished=0
+HTTPS_WGET=
+download_problem=
 REQUESTED_CHANNEL=
 REQUESTED_TAG=
 EXPECTED_VERSION=
@@ -79,7 +81,7 @@ write_state() {
 cleanup() {
     status=$?
     if [ "$status" -ne 0 ] && [ "$finished" -eq 0 ]; then
-        failure_message="Обновление завершилось с ошибкой"
+        failure_message=${download_problem:-"Обновление завершилось с ошибкой"}
         if [ "$status" -eq 28 ]; then
             failure_message=$(space_failure_message) || failure_message="Недостаточно места для обновления. Установленная версия не изменена. Освободите место и повторите обновление."
         fi
@@ -135,6 +137,32 @@ exec >>"$LOG_FILE" 2>&1
 write_state checking 5 "Проверяю опубликованную версию" null true
 printf '[%s] Проверка обновления keen-pbr-sb\n' "$(date '+%Y-%m-%d %H:%M:%S')"
 
+# Both the installer and the updater must work before the other is available.
+# Probe local capabilities only; DNS, trust and HTTP errors belong to the download.
+select_https_wget() {
+    local tool info
+    [ -z "${HTTPS_WGET:-}" ] || return 0
+    for tool in /opt/bin/wget "$(command -v wget 2>/dev/null || true)"; do
+        [ -n "$tool" ] || continue
+        [ "$tool" != /opt/bin/wget ] || [ -x "$tool" ] || continue
+        if info=$(LC_ALL=C "$tool" --version </dev/null 2>/dev/null); then
+            # GNU Wget: match the feature token, not "-https" or a URL.
+            printf '%s\n' "$info" | grep -Eq '(^|[[:space:]])[+]https([[:space:]]|$)' || continue
+        else
+            # BusyBox has no feature list. Its OpenSSL build advertises this
+            # option in help; never pass the option to an actual download.
+            info=$(LC_ALL=C "$tool" --help </dev/null 2>&1 || true)
+            case "$info" in
+                *BusyBox*--no-check-certificate*) command -v openssl >/dev/null 2>&1 || continue ;;
+                *) continue ;;
+            esac
+        fi
+        HTTPS_WGET=$tool
+        return 0
+    done
+    return 1
+}
+
 fetch_url() {
     output=$1
     url=$2
@@ -149,12 +177,11 @@ fetch_url() {
     elif command -v curl >/dev/null 2>&1; then
         curl -fsSL --connect-timeout 15 --max-time 90 \
             --retry 3 -o "$output" "$url"
-    elif [ -x /opt/bin/wget ]; then
-        /opt/bin/wget -T 30 -O "$output" "$url"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -T 30 -O "$output" "$url"
+    elif select_https_wget; then
+        "$HTTPS_WGET" -T 30 -O "$output" "$url"
     else
-        echo "ОШИБКА: для обновления требуется curl или wget с поддержкой HTTPS"
+        download_problem="Нет curl и не найдена версия wget с поддержкой HTTPS. Выполните opkg update, затем opkg install wget-ssl ca-certificates и повторите обновление."
+        echo "ОШИБКА: $download_problem" >&2
         exit 1
     fi
 }

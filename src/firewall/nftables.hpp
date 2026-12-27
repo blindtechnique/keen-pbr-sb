@@ -328,6 +328,7 @@ private:
 
 #ifdef KEEN_PBR3_TESTING
     friend class NftablesBuilderTest;
+    friend class DnsClientScopeTest;
 #endif
 };
 

@@ -18,6 +18,9 @@ struct SetAdd {
     uint8_t family;                 // 4 or 6
     std::array<uint8_t, 16> addr{}; // first 4 bytes used for IPv4
     uint32_t timeout_s{0};          // 0 = permanent element
+    // ipset distinguishes a permanent member of a timed set (timeout 0)
+    // from a set created without the timeout extension (no attribute).
+    bool untimed_set{false};
 };
 
 // Added: the element was written.  add() reports this for every success on the

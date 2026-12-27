@@ -99,6 +99,8 @@ struct DifferentialLeg {
     long status_code{0};
     // What happened, in words fit to show an operator.
     std::string detail;
+    // Stable diagnostic only, never the transport's raw error/URL.
+    std::string failure_kind{};
 };
 
 struct DifferentialProbeReport {

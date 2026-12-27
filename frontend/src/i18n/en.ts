@@ -150,12 +150,72 @@ export const enTranslation = {
         "Choose a different existing VPN or group as the fallback path.",
     },
   },
+  routeWindow: {
+    label: "Rule schedule",
+    days: "Mon Tue Wed Thu Fri Sat Sun",
+    start: "From",
+    end: "Until",
+    offset: "UTC offset",
+    hint: "Outside the interval, subsequent rules apply. An earlier end time means the following day. The UTC offset is fixed. Changes affect new connections and may take a short time.",
+    invalid:
+      "Select at least one day, different start and end times, and a UTC offset.",
+  },
+  trafficDay: {
+    today: "Today",
+    loading: "Reading daily totals…",
+    since: "{{date}} · tracking from {{start}}",
+    updated: "updated at {{time}}",
+    devices:
+      "Received and sent bytes by initiator IP. Sampling every 15 seconds can miss short flows. Resets at router midnight. Data may be incomplete after a restart.",
+    rules:
+      "Firewall counter changes sampled every minute. These are rule matches, not all device traffic. Resets at router midnight. Data may be incomplete after a restart.",
+    partial: "Partial totals due to missed readings or counter resets.",
+    empty:
+      "No measurements yet. Byte accounting and two consecutive samples are required.",
+  },
+  trafficSnapshot: {
+    title: "Traffic statistics",
+    devices: "Devices",
+    lists: "Lists",
+    rules: "Rules",
+    details: "Rule counter details and filters",
+    rxTx: "↓ {{rx}} B · ↑ {{tx}} B",
+    flows: "Connections with byte counts: {{known}} of {{total}}",
+    matches: "{{bytes}} B · packets: {{packets}}",
+    deviceHint:
+      "↓ Received and ↑ sent per originating IP. Only connections still visible to the router, including its own requests. Not daily usage.",
+    ruleHint:
+      "Firewall matches since counters were created or reset. Return traffic is not fully included. Shared counts are not divided between lists.",
+    partial: "Only some rows have readings",
+    noBytes: "No byte counts",
+    truncated: "The connection table is incomplete.",
+    unavailable: "Snapshot unavailable. Try again later.",
+    empty: "No entries in this snapshot.",
+    more: "Show more",
+  },
+  deviceDns: {
+    router: "Router DNS",
+    hint: "Choose a DNS server for each device on a directly connected LAN. Explicit domain and list DNS settings take priority. Domain routing rules still apply.",
+    doh: "Devices send plain DNS to the router. The router uses HTTPS to the selected DoH server with no plaintext fallback on failure.",
+    direct:
+      "The router sends unencrypted queries to the selected server. Plain DNS requires a same-family IP address on port 53 without a tunnel.",
+    missing: "{{server}} — unavailable",
+    invalid: "Check client addresses and their assigned DNS servers.",
+    deleted: "Addresses that will revert to router DNS: {{total}}.",
+  },
   ruleCounters: {
+    device: "Device IP",
+    list: "List",
+    all: "All",
+    none: "No rules match both filters.",
+    shared: "Counter shared by multiple lists",
+    appliedOnly:
+      "Filters show applied rules. Devices include only single-source IP rules. Counts are for the entire rule.",
     ipv4: "IPv4",
     ipv6: "IPv6",
-    title: "Rule counters — partial accounting",
+    title: "Traffic statistics",
     description:
-      "An on-demand snapshot of packets and bytes counted by firewall rules. Not complete site or VPN traffic, and not a connectivity test.",
+      "Read connection volumes and firewall counters on demand. This is not a connectivity test.",
     read: "Read counters",
     pending: "Reading counters. Routing and settings are unchanged…",
     failed:
@@ -429,9 +489,15 @@ export const enTranslation = {
     ipv4: "Enter a valid IPv4 address.",
     ipv6: "Enter a valid IPv6 address.",
     dnsDomain: "Enter a domain, without a URL scheme, path or IP address.",
+    dnsClients:
+      "Enter 1 to 32 unique IPv4 or IPv6 device addresses without network prefixes.",
+    dnsDeviceServer:
+      "Choose DoH or an external static DNS server on port 53. For plain DNS, use the same IP version as the device.",
     urlScheme: "Enter a URL starting with http:// or https://.",
     routeCondition:
       "Add at least one condition: a list, DSCP, address or port.",
+    invalidSchedule:
+      "Check the days, times and time zone in the schedule. Start and end times must be different.",
     fallbackDifferent: "Choose a backup route different from the primary.",
     fallbackRoutable: "Choose an interface or group as the backup route.",
     fallbackMode: "A backup route is only used in fallback mode.",
@@ -652,6 +718,15 @@ export const enTranslation = {
       "The action could not be completed. Check the current panel data before trying again. The technical cause is available in details.",
   },
   subscriptions: {
+    compare: "Compare with provider",
+    comparing: "Comparing…",
+    compareFailed:
+      "Could not fetch the subscription. Check that the provider is reachable.",
+    noBaseline: "Comparison requires both a saved and a new server list.",
+    delta:
+      "Added: {{added}} · Changed: {{changed}} · Removed: {{removed}} · Unchanged: {{unchanged}}",
+    compareHint:
+      "Compared with the last saved inventory. VPNs have not changed. Refresh fetches the list again and keeps VPNs missing from the provider.",
     edit: "Subscription settings",
     autoRefresh: "Automatic refresh",
     autoRefreshOff: "Off",
@@ -717,6 +792,26 @@ export const enTranslation = {
   },
   nfqws: {
     studio: {
+      saveAs: "Save as strategy",
+      configPreview: "Resulting configuration and files",
+      dependencies: "Files referenced by the configuration",
+      found: "available",
+      addOnApply: "added when applied",
+      needsFiles: "Missing files: {{files}}",
+      unlisted:
+        "Not in the file inventory: {{files}}. These lists are not created automatically. Check their paths before applying.",
+      missingFile: "file missing",
+      blobsUnknown:
+        "Blob file list unavailable. The service will check these files when applying.",
+      showAliases: "Show all block names",
+      groupAliases: "Group identical blocks",
+      stockCatalog: "Default nfqws2 (catalog)",
+      refreshFiles: "Refresh file list",
+      checkOnApply: "not listed, service will check",
+      saved:
+        "Saved “{{name}}” to My strategies without restarting the service.",
+      nameHint:
+        "The copy will appear in My strategies. Switching requires confirmation.",
       versions: "Choose nfqws2 version",
       versionHint:
         "Last 10 GitHub releases for this router. A stable version is selected by default. Downgrades are supported.",
@@ -732,6 +827,55 @@ export const enTranslation = {
       failure: "Detector reported failure",
       success: "Detector reported success",
       activity: "Strategy switching history",
+      video: {
+        both: "Both TCP and QUIC showed failures on this IP.",
+        parallel:
+          "On the same device, another IP transferred data over the same protocol in an overlapping window: {{server}}.",
+        title: "YouTube and Shorts: IP diagnostics",
+        hint: "Observes googlevideo.com connections automatically. Does not change routes or strategies.",
+        limit:
+          "15-minute history: up to 64 completed attempts and current connections. Results appear as data arrives. Each connection is observed for up to 90 seconds. Traffic cannot distinguish Shorts, identify a first frame or prove IP blocking.",
+        unavailable:
+          "No recent history. Requires a running nfqws2 with the updated observer and a compatible strategy.",
+        loading: "Loading observations…",
+        error: "Observations unavailable. The panel will retry automatically.",
+        trial: "A manual trial is active. Its test connections are excluded.",
+        empty: "No connections observed yet. Just use YouTube as usual.",
+        all: "All devices",
+        device: "Device",
+        only: "Problems only",
+        nothing: "No failures in these observations.",
+        none: "No observations for this device in the last 15 minutes.",
+        when: "Snapshot",
+        total: "Connections",
+        failures: "Failed",
+        growth: "Data transfer",
+        uncertain: "Inconclusive",
+        failed: "Failed: {{bad}} of {{total}}",
+        repeat: "Repeated failures",
+        mixed: "Mixed results",
+        single: "Single failure",
+        growing: "Data transfer observed",
+        trickle:
+          "TCP: under 4 KiB in 8 s with outbound activity. Still observing.",
+        zero: "No incoming bytes counted",
+        little: "Only small replies: below 16 KiB in at least 12 s",
+        stall: "Transfer nearly stopped after an initial burst",
+        other: "Data was received over {{protocol}} on this IP.",
+        later:
+          "{{seconds}} s after the last failure this device started a new transfer on {{server}} ({{protocol}}). This may be a different request.",
+        tcp: "TCP awaiting SYN response",
+        syn: "Current port 443 attempts for previously observed pairs. The hostname is unknown before TLS, so these do not count as YouTube failures.",
+        partial: "Partial connection snapshot.",
+        duration: "Observed for {{seconds}} s",
+        first: "First +32 KiB: {{seconds}} s",
+        rx: "Received: {{bytes}} B · gain: {{gain}} B · sent: +{{packets}} packets",
+        retry: "ClientHello retries: {{retries}}",
+        nocounter: "No counter data",
+        info: "How to read the results",
+        explain:
+          "Time starts at ClientHello or QUIC Initial. Gains use the first counter sample as baseline. Two 32 KiB advances confirm transfer, not playback, and end observation of that connection.",
+      },
       cdnTitle: "YouTube servers and trials",
       cdnStalled:
         "Requests continued after startup but the transfer nearly stopped",
@@ -789,7 +933,7 @@ export const enTranslation = {
       append: "Append without restarting",
       builder: "Strategy builder",
       builderHint:
-        "Choose each block independently. Custom appends after existing Discord, DNS and YouTube rules. Earlier matches take priority. Expand changed fields to compare. Save settings to write to the router.",
+        "Choose blocks. Custom appends rules after the existing Discord, DNS and YouTube rules. Saving does not switch strategies.",
       requires: "The catalog requires nfqws2-keenetic 1.5.1 or newer.",
       keep: "Keep current",
       incoming: "From update (-opkg)",
@@ -800,9 +944,7 @@ export const enTranslation = {
       picked: "Selected in the builder",
       stock: "Stock nfqws2",
       conflict: "Check options and port ranges:",
-      missing: "Missing lists to add on save:",
-      draft: "Use in draft",
-      undo: "Undo selection",
+      missing: "Lists to add when applying:",
       compare: "Changes after update",
       compareHint:
         "Compare with -opkg files. Lists are saved separately and only on request. Restart the service to apply.",
@@ -942,7 +1084,7 @@ export const enTranslation = {
     applyDescription:
       "The strategy \u201c{{name}}\u201d replaces nfqws2.conf entirely and the service restarts. Along with the bypass arguments this also changes what the Settings tab shows: interface, ports, policy.",
     applyOverCustomDescription:
-      "The strategy \u201c{{name}}\u201d replaces nfqws2.conf entirely. The current configuration is not in the strategy list. Use \u201cSave the current one as a strategy\u201d first so you can return to these settings.",
+      "Confirming replaces nfqws2.conf with “{{name}}” and restarts the service. The current file does not match a saved strategy. Make a separate copy first if needed.",
     strategyHeaders: {
       name: "Strategy",
       origin: "Origin",
@@ -1014,6 +1156,17 @@ export const enTranslation = {
       },
     },
     workspace: {
+      snapshot: "Backup · {{id}}",
+      revision: "{{name}} · before edit on {{time}}",
+      onDisk: "Saved configuration",
+      pending: "Saved, not applied. Restart nfqws2 to load the changes.",
+      applySettings: "Apply nfqws2 settings?",
+      restart:
+        "The service will restart with the saved settings. Connections may be briefly interrupted.",
+      start:
+        "The service is stopped. Applying these settings will start nfqws2.",
+      saveSettingsFirst:
+        "Save or discard your unsaved Settings changes before switching strategies.",
       primary: "Main strategies",
       hint: "Choose a strategy to compare. Switching requires confirmation.",
       compare: "Compare",
@@ -1067,19 +1220,30 @@ export const enTranslation = {
       },
     },
     strategyDisplayNames: {
+      ver1: "Version 1",
+      ver1Alt: "Version 1 — Alternative",
+      ver2: "Version 2",
+      ver2Alt: "Version 2 — Alternative",
+      ver3Safe: "Version 3 — Safe",
+      ver4: "Version 4",
+      ver6Hybrid: "Version 6 — Hybrid",
+      ver9Plus: "Version 9 — Max Plus (E)",
+      ver10Plus: "Version 10 — Hybrid Plus (H2)",
       ver5Aggressive: "Version 5 — Aggressive",
       ver7MoreAggressive: "Version 7 — More aggressive",
       ver8MostAggressive: "Version 8 — Most aggressive",
     },
-    modernShow: "Other built-in strategies ({{count}})",
-    modernHide: "Hide other built-in strategies",
+    stockShow: "Stock nfqws2 ({{count}})",
+    stockHide: "Hide stock nfqws2 strategies",
+    modernShow: "Additional strategies ({{count}})",
+    modernHide: "Hide additional strategies",
     rollbackStrategies:
       "Switching requires confirmation. If you edited the active configuration, save a separate copy first.",
-    customStrategiesTitle: "Custom and edited strategies",
-    legacyShow: "Show legacy presets ({{count}})",
-    legacyHide: "Hide legacy presets",
+    customStrategiesTitle: "My strategies",
+    legacyShow: "History and backups ({{count}})",
+    legacyHide: "Hide history and backups",
     legacyDescription:
-      "Earlier built-in strategies are available for compatibility and rollback. To switch back, select one and click Apply.",
+      "Previous editions and automatic backups. Compare them with the current configuration before restoring.",
     strategyNameDescription:
       "The name is only for you - it changes nothing except how the strategy is listed.",
     strategySaveBeforeApply: "Save the strategy first",
@@ -1217,14 +1381,35 @@ export const enTranslation = {
     settingsTitle: "nfqws2 settings",
     blobs: {
       title: "Active blobs",
-      hint: "Choose a file for each name. The change applies to all listed sections. The files are not overwritten. Saving backs up the configuration and restarts the service if running.",
+      hint: "Choose a file for each name. All listed sections will change. Files stay intact. Only applying restarts the service.",
       empty:
         "No active blob references with a unique file binding under /opt/etc/nfqws2/blobs/.",
       noFiles: "No replacement files available. Check /opt/etc/nfqws2/blobs/.",
     },
     wanIpv6: {
+      scopes:
+        "Global: {{global}} · private (ULA): {{local}} · link-local: {{link}} · other: {{other}}",
       check: "Check WAN IPv6",
-      hint: "Checks interface state and global IPv6 address assignment. Does not test internet connectivity or change settings.",
+      notice:
+        "Both tests use the selected WAN. Cloudflare and Google will see your IPv6 address. The extended test asks for the AAAA record of example.com over HTTPS and HTTP/3.",
+      extended: "Test DoH and HTTP/3",
+      noHttp3: "This build does not support HTTP/3",
+      tlsFailed: "TLS handshake failed",
+      dnsFailed: "TLS succeeded but no valid AAAA answer was received",
+      dnsOk: "TLS succeeded and an AAAA answer was received",
+      external: "Test via {{name}}",
+      pending: "Testing…",
+      busy: "A test is in progress. Try again in a few seconds.",
+      recheck: "WAN status changed. Check the interface again.",
+      elapsed: "{{ms}} ms",
+      connected: "Connected",
+      unreachable: "No usable route or address",
+      refused: "Connection refused",
+      bind: "Could not bind to WAN",
+      unsupported: "IPv6 is unavailable on this system",
+      timeout: "Timed out",
+      failed: "Connection check failed",
+      hint: "Checks interface state and global IPv6 address assignment. Connectivity is a separate manual test. Settings are not changed.",
       choose:
         "Enter the WAN interface name above to check it. No need to save.",
       global: "global IPv6 address present",
@@ -1251,7 +1436,7 @@ export const enTranslation = {
       "Could not finish saving. Check the details and try again.",
     connectivity: {
       savedRestartFailed:
-        "Exclusions were saved, but nfqws2 could not restart. Select “Retry applying”.",
+        "Files were saved but nfqws2 could not restart. Select “Retry applying”.",
       retryApply: "Retry applying",
       label: "Exclude Android connectivity checks from nfqws",
       hint: "Enable if Android reports “Wi-Fi has no Internet” while websites still open. This may help when Keenetic is the gateway for a separate Wi-Fi access point.",
@@ -1260,12 +1445,13 @@ export const enTranslation = {
         "These domains and their subdomains are added to exclude.list. Exclusions take effect in strategies and modes that use this list. It includes all of google.com and two Google advertising domains; VPN routes stay unchanged.",
       preserve:
         "Disabling removes only entries added by this checkbox. Your pre-existing exclusions are kept.",
-      applyRunning: "Saving will restart nfqws2 to apply the exclusions.",
+      applyRunning:
+        "Save writes exclusions without restarting. Save and apply restarts nfqws2.",
       applyStopped:
         "Changes will be saved to the exclusion list and take effect when nfqws2 next starts.",
     },
     settingsDescription:
-      "The form updates /opt/etc/nfqws2/nfqws2.conf while preserving other configuration lines.",
+      "Save writes the configuration without restarting. Save and apply loads the settings after confirmation.",
     strategiesTitle: "Strategies",
     strategiesDescription:
       "Select a bundled strategy, edit it, save a user version or apply it to nfqws2.",
@@ -1343,6 +1529,44 @@ export const enTranslation = {
       "Route “{{missing}}” does not exist. Select one of: {{available}}",
     outboundRequired:
       "Every imported rule must be mapped to an existing route or group.",
+  },
+  configHistory: {
+    title: "Settings history",
+    hint: "Last 32 changes. Counts for rules, lists and outbounds are shown when available. Names and values are never stored.",
+    counts: "Added: {{added}} · Modified: {{modified}} · Removed: {{removed}}",
+    empty: "No saved changes in the history.",
+    error: "Could not load settings history.",
+    route: "Routing",
+    lists: "Lists",
+    daemon: "Service",
+    outbounds: "Outbounds",
+    transports: "VPN and proxies",
+    other: "Other settings",
+  },
+  observer: {
+    invalidNfqws: "Invalid nfqws service status",
+    mode: "Observer · Read only",
+    applying: "Applying settings",
+    broken: "Service error",
+    restart: "Restart required",
+    starting: "Starting",
+    stopping: "Stopping",
+    exits: "Outbounds: {{total}}",
+    exitHealth:
+      "Healthy: {{healthy}} · Degraded: {{degraded}} · Unavailable: {{unavailable}} · Unknown: {{unknown}}",
+    lastChange: "Last settings change: {{time}}",
+    unavailable: "Could not load service status.",
+    service: "Service",
+    running: "Running",
+    stopped: "Stopped",
+    healthy: "Healthy",
+    offline: "Unavailable",
+    degraded: "Degraded",
+    unknown: "No data",
+    draft: "There are unapplied settings.",
+    refresh: "Refresh",
+    logout: "Sign out",
+    logoutFailed: "Could not sign out. Please try again.",
   },
   auth: {
     title: "Sign in to keen-pbr-sb",
@@ -1644,6 +1868,21 @@ export const enTranslation = {
     },
   },
   notifications: {
+    probeTitle: "Found by probe",
+    probeRouted: "Routed via {{outbound}}: {{items}}.",
+    probeOther: "Routed through a tunnel: {{items}}.",
+    probeBoth: "{{domains}} and {{ips}}",
+    probeDomains: "{{count}} domains",
+    probeDomains_one: "{{count}} domain",
+    probeDomains_few: "{{count}} domains",
+    probeDomains_many: "{{count}} domains",
+    probeIps: "{{count}} IP addresses",
+    probeIps_one: "{{count}} IP address",
+    probeIps_few: "{{count}} IP addresses",
+    probeIps_many: "{{count}} IP addresses",
+    probeOpen: "Details",
+    probeRead: "Mark as read",
+    probeReadFailed: "Could not mark the notification as read. Try again.",
     subscriptions: {
       open: "Open subscription",
       chooseServers: "Choose servers",
@@ -2808,6 +3047,9 @@ export const enTranslation = {
     },
   },
   overview: {
+    lightweight: "Lightweight dashboard",
+    lightweightHint:
+      "This browser checks router metrics and service status less often. Actions still refresh the status immediately.",
     runtimeEvents: {
       title: "Switches and recoveries",
       description:
@@ -3199,18 +3441,20 @@ export const enTranslation = {
     diagnosticsDownload: {
       button: "Download diagnostics file",
       modal: {
-        title: "Warning: sensitive data",
-        description: "The diagnostics file includes:",
+        title: "Download diagnostics",
+        description: "The report includes:",
         items: {
-          config: "Your full configuration file (including the lists in use)",
+          config: "Number of rules, lists and outbounds",
           serviceHealth: "Service health",
           routingHealth: "Routing health",
-          outbounds: "Routes and groups status",
-          names: "Names of lists, routes, and interfaces",
+          outbounds: "Outbound counts by status",
+          dns: "DNS check result",
         },
-        trustWarning: "Please share this file only with people you trust.",
-        hideListsOption: "Hide list contents and list URLs",
-        downloadAction: "Download diagnostics file",
+        trustWarning:
+          "The report excludes names, subscription URLs, raw configuration and log lines. Share list entries only with people you trust.",
+        includeListsOption:
+          "Include domains and IP ranges entered in lists for this download",
+        downloadAction: "Download file",
       },
     },
     dnsCheck: {
@@ -3266,6 +3510,8 @@ export const enTranslation = {
         configUnknown: "The forced DNS setting is not available yet.",
         draft:
           "There is a settings draft. The currently applied forced DNS setting is not confirmed here.",
+        enforcementSelected:
+          "Forced DNS is enabled for selected IP addresses only.",
         enforcementOn: "Forced DNS is enabled in the saved configuration.",
         enforcementOff: "Forced DNS is disabled in the saved configuration.",
         helpTitle: "If domain rules do not work everywhere",
@@ -3445,6 +3691,9 @@ export const enTranslation = {
         "The report contains entered URLs, query parameters, IPs and selected outbound names. Review it before sharing. It is not automatically saved in settings or on the server.",
     },
     routingTest: {
+      device: "Device",
+      deviceHint: "Any · choose a device or enter an IP",
+      badSource: "Select a device or enter one IPv4 or IPv6 address.",
       retry: "Check again",
       guidance: {
         deviceOnly:
@@ -3463,10 +3712,64 @@ export const enTranslation = {
       emptyTitle: "No route matched",
       emptyDescription: "Try another domain or IP address.",
     },
+    routingJourney: {
+      familyCounts: "IPv4: {{v4}} · IPv6: {{v6}}",
+      deviceDns: "Device DNS",
+      listDns: "List DNS",
+      domainDns: "Domain DNS",
+      routerDns: "Router DNS",
+      noForcedDns: "DNS is not enforced for this address",
+      sourceScope:
+        "This is the device DNS policy. The router resolves the target for this evaluation. Device answers may differ. Only the selected IP family is shown.",
+      clientFlows:
+        "Connections are filtered by the selected IP. Rule counters are shared. No requests originate from the device.",
+      heading: "How the route was chosen",
+      dns: "Diagnostic DNS",
+      dnsScope:
+        "This is the resolver queried by the router. Its upstream and cache use are unknown.",
+      literal: "IP address entered. No DNS lookup.",
+      dnsFail:
+        "No addresses obtained for {{types}}. This does not establish a network outage.",
+      noIp: "No IP: only the domain name can be checked",
+      lists: "List matches",
+      none: "No matches in loaded lists",
+      probe: "Found by probe",
+      membership: "Listed. The origin of this entry is unknown.",
+      registry:
+        "When added, the site responded via “{{exit}}” but not directly. The registry confirmed the domain.",
+      connectivity:
+        "When added, the site responded only via “{{exit}}”. No registry check was required.",
+      ipRegistry:
+        "The probe succeeded via “{{exit}}” but not directly. The IP was confirmed separately.",
+      plan: "Configured route",
+      applied: "Live rules",
+      rule: "#{{number}} → {{exit}}",
+      priority: "The first matching rule takes priority.",
+      conditional: "#{{number}} → {{exit}}: packet details required.",
+      uncertain: "#{{number}} → {{exit}}: depends on earlier rules.",
+      conflict: "#{{number}} routes via “{{exit}}” but has lower priority.",
+      sameExit: "#{{number}} also matches with the same exit.",
+      member: "Group member by {{family}} mark",
+      same: "Exit matches",
+      differentRule: "Same exit, different rule",
+      differentExit: "Exit differs from the plan",
+      unknown: "Not enough data to compare",
+      flows: "Connections to the IP",
+      transportScope:
+        "Across devices. A connection to the IP does not confirm that site data loaded.",
+      flowCounts:
+        "In snapshot: {{total}}. Matching mark: {{matching}}, different: {{different}}.",
+      unmarked: "In snapshot: {{total}}. Marks cannot be compared.",
+      noFlows: "No connections to this IP in the snapshot.",
+      partial: "Partial snapshot.",
+      noSnapshot: "Snapshot unavailable.",
+      scope:
+        "Rules predict the path, not delivery. Different sites and devices can share an IP.",
+    },
     routingDiagnostics: {
       appliedRoute: "Route / VPN",
       configuredPath: "In the rule:",
-      selectedGroupMember: "Selected in group: {{member}}",
+      selectedGroupMember: "Selected in group: {{member}} (last poll)",
       listNotFound: "No match",
       ruleConditions: "Rule conditions",
       routeMismatch: "Route mismatch",
@@ -3616,7 +3919,7 @@ export const enTranslation = {
       resultListMatch: "List match",
       resultListMatchVia: "{{list}} (via {{via}})",
       expectedOutbound: "Expected outbound",
-      actualOutbound: "Actual outbound",
+      actualOutbound: "Active rule output",
       status: "Status",
       statusUnknown: "Unknown",
       hostLabel: 'Host "{{target}}"',
@@ -3800,6 +4103,8 @@ export const enTranslation = {
         localList: "Local list",
         willAdd: "will be added",
         willReuse: "already added",
+        willUpdate: "will be updated",
+        updateList: "Update list",
         applied: "Catalog setup applied",
         alreadyInstalledTitle: "Already installed",
         alreadyInstalled:
@@ -3926,19 +4231,25 @@ export const enTranslation = {
       remoteAccess: {
         title: "Access from outside",
         description:
-          "Reach the web interface from the internet, not just from the home network.",
+          "This setting controls the panel’s WAN rule. Home and guest network access depends on router policies.",
         enabled: "Allow access from the internet",
         port: "External port",
-        portHint:
-          "The port the panel answers on from outside. Pick something non-obvious.",
-        fixedPortHint:
-          "Only port {{port}} is available until custom-port filtering can be verified without exposing the panel's direct port.",
+        portHint: "Port used by the panel.",
+        fixedPortHint: "Only port {{port}} is supported.",
         warning:
-          "The panel becomes reachable by anyone who knows the address and port, with only the password protecting it. Use this only if you accept that risk.",
+          "The WAN rule is in place. Internet reachability has not been tested. Direct HTTP access is unencrypted.",
+        beforeSave:
+          "Saving will request a WAN rule for the panel. Direct HTTP access is unencrypted.",
+        unexpectedRule:
+          "Access is disabled in settings, but the service still reports an applied WAN rule for the panel. Check the router rules. Internet reachability was not tested.",
+        unconfirmed:
+          "The current WAN rule could not be verified. Check again after the router finishes applying changes.",
+        unavailable:
+          "Could not check login settings. Refresh the page before enabling access.",
         loginDisabled:
-          "Turn on login first. Without it the panel would sit on the internet with no password at all.",
+          "Login is disabled. Enable it before allowing access from the internet.",
         listenLoopback:
-          "The panel listens on {{listen}}, an address that only accepts connections from the router itself, so it cannot be published. Set api.listen to 0.0.0.0:12121 in config.json and restart the service.",
+          "The panel listens on {{listen}}. Only the router itself can connect to this address.",
         keeneticAuthBlocked:
           "Internet access cannot be enabled with Router account login: the router administrator password would cross plaintext WAN HTTP. Use the separate keen-pbr-sb password or keep access local.",
         save: "Save",
@@ -3982,11 +4293,11 @@ export const enTranslation = {
           failed: "Could not collect diagnostics",
           title: "Diagnostics file",
           description:
-            "The file includes technical router and service details, route and tunnel state, and the latest log lines.",
+            "Download a summary of the router, service, network and background tasks.",
           trustWarning:
-            "Nothing is uploaded: the file is downloaded only to this computer. Share it only with someone you trust because logs may contain server addresses and device names.",
+            "The report excludes names, subscription URLs, raw configuration and log lines. Share list entries only with people you trust.",
           includeLists:
-            "Include list contents and subscription URLs (hidden by default)",
+            "Include domains and IP ranges entered in lists for this download",
           confirm: "Download file",
         },
         levels: {
@@ -4089,8 +4400,14 @@ export const enTranslation = {
         firefoxDohCanaryScope:
           "Applies only to automatically enabled DoH in Firefox. It does not change manually selected DoH or Secure DNS in Chrome, Edge or Yandex Browser. It does not block HTTPS DNS providers or websites.",
         clientDnsEnforcementLabel: "Force clients to use router DNS",
+        clientDnsSelected: "Only for specified IP addresses",
+        clientDnsAddresses: "Device addresses",
+        clientDnsTargetsHint:
+          "Enter 1 to 32 addresses separated by commas. Include IPv4 and IPv6 separately. Reserve the addresses for these devices. Other clients are not subject to DNS redirection or port 853 blocking by this service.",
+        clientDnsInvalid:
+          "Enter 1 to 32 distinct IP addresses without prefixes or ranges.",
         clientDnsEnforcementHint:
-          "Sends plain DNS (port 53) to the router for clients processed by the service. By default, also blocks port 853: devices with a custom DNS-over-TLS provider may lose name resolution. Does not redirect DNS-over-HTTPS (port 443) or Private Relay. Check device DNS settings before enabling.",
+          "Sends plain DNS (port 53) to the router or the server assigned to the device. By default, also blocks port 853: devices with a custom DNS-over-TLS provider may lose name resolution. Does not redirect DNS-over-HTTPS (port 443) or Private Relay. Check device DNS settings before enabling.",
         tunnelProbeEnabledLabel:
           "Route hosts nfqws2 cannot fix through a tunnel",
         tunnelProbeEnabledHint:
@@ -4112,7 +4429,17 @@ export const enTranslation = {
         probeIpsTitle: "IP observations",
         probeIpsTarget: "· TCP/443 · {{host}}",
         probeIpsCounts: "Comparisons: {{count}}. Tunnel only: {{matches}}.",
-        probeIpsDirect: "Reachable directly",
+        probeScope:
+          "Same IP and hostname, HTTPS over TCP. An HTTP response, even 403 or 404, means the server replied. Video playback and QUIC are not tested. A difference alone does not prove IP blocking.",
+        probePaths: "Last check: direct — {{direct}}; tunnel — {{tunnel}}.",
+        probeRedirect: "redirect to another site (HTTP {{code}})",
+        probeBind: "could not bind to the network interface",
+        probeTls: "TLS failed",
+        probeResolve: "name resolution failed",
+        probeConnect: "connection failed",
+        probeTimeout: "timed out",
+        probeSilent: "no response",
+        probeIpsDirect: "Server replied directly",
         probeIpsPending: "Insufficient evidence",
         probeIpsWatching: "Observing, route unchanged",
         probeIpsNoProof: "No separate IP confirmation, not routed",

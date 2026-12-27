@@ -351,6 +351,24 @@ bool UrltestManager::commit_probe_results(const std::string& urltest_tag,
         }
 
         new_selected = select_outbound_from_state(candidate_state);
+        candidate_state.latency_challenger.clear();
+        // Debounce only a speed rebalance, never initial selection, failover
+        // or a priority decision. Stale results cannot confirm a challenger.
+        if (!priority_mode && !previous_selected.empty() &&
+            !new_selected.empty() && new_selected != previous_selected) {
+            const auto prior = candidate_state.last_results.find(previous_selected);
+            const auto breaker = candidate_state.circuit_breakers.find(previous_selected);
+            if (prior != candidate_state.last_results.end() && prior->second.success &&
+                breaker != candidate_state.circuit_breakers.end() &&
+                breaker->second.state(previous_selected) == CircuitState::closed) {
+                if (!results.count(previous_selected) || !results.count(new_selected)) {
+                    new_selected = previous_selected;
+                } else if (state.latency_challenger != new_selected) {
+                    candidate_state.latency_challenger = new_selected;
+                    new_selected = previous_selected;
+                }
+            }
+        }
         if (new_selected != previous_selected) {
             UrltestSelectionChangeReason reason =
                 UrltestSelectionChangeReason::initial;
@@ -398,6 +416,7 @@ bool UrltestManager::commit_probe_results(const std::string& urltest_tag,
         state.circuit_breakers.swap(candidate_state.circuit_breakers);
         state.priority_recovery_successes.swap(
             candidate_state.priority_recovery_successes);
+        state.latency_challenger.swap(candidate_state.latency_challenger);
         state.selected_outbound.swap(candidate_state.selected_outbound);
         // A changed selection remains single-flight until the controller
         // accepts the ordered transition below. This prevents another probe
@@ -796,6 +815,8 @@ bool UrltestManager::synchronize_selected(
             it->second.circuit_breakers.end()) {
         return false;
     }
+    if (it->second.selected_outbound != selected_outbound)
+        it->second.latency_challenger.clear();
     it->second.selected_outbound = selected_outbound;
     return true;
 }
@@ -815,6 +836,8 @@ bool UrltestManager::synchronize_selected_if_generation(
             it->second.circuit_breakers.end()) {
         return false;
     }
+    if (it->second.selected_outbound != selected_outbound)
+        it->second.latency_challenger.clear();
     it->second.selected_outbound = selected_outbound;
     return true;
 }

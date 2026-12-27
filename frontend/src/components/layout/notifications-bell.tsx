@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState, useMemo } from "react"
-import { BellIcon, CheckCheckIcon } from "lucide-react"
+import { BellIcon, CheckCheckIcon, CheckIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { toast } from "sonner"
 import { Link } from "wouter"
@@ -34,8 +34,7 @@ import { cn } from "@/lib/utils"
 
 /**
  * The feed combines the log with current subscription and update notices.
- * Only bounded dismissal identities
- * live on the router, shared across browsers without touching routing state.
+ * The router owns dismissal identities and bounded probe totals across browsers.
  */
 export function NotificationsBell() {
   const { t } = useTranslation()
@@ -78,6 +77,7 @@ export function NotificationsBell() {
   // давно обновились, а колокольчик про них кричал — потому что читал журнал,
   // а не состояние.
   const configQuery = useGetConfig()
+  const probeNotices = stateQuery.data?.probe_notices
   const listRefreshState = selectListRefreshState(configQuery.data)
   const dismissedIds = useMemo(
     () =>
@@ -103,6 +103,7 @@ export function NotificationsBell() {
         dismissedIds,
         t,
         {
+          probeNotices,
           service:
             serviceHealthQuery.data?.status === 200
               ? serviceHealthQuery.data.data
@@ -117,21 +118,27 @@ export function NotificationsBell() {
       listRefreshState,
       dismissedIds,
       serviceHealthQuery.data,
+      probeNotices,
       t,
     ]
   )
 
   const clearMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (only: string | undefined) => {
       // Include the whole loaded warning/error window, not just the visible
       // twenty. New entries arriving during this request are not dismissed.
-      const logIds = (logsQuery.data?.line_ids ?? []).filter((_, index) =>
-        /^\S+ \S+\s+\[[EW]\]\s+/.test(logsQuery.data?.lines[index] ?? "")
-      )
-      const updateIds = notificationUpdateIds(
-        notices,
-        logsQuery.data?.subscription_notices ?? []
-      )
+      const logIds = only
+        ? []
+        : (logsQuery.data?.line_ids ?? []).filter((_, index) =>
+            /^\S+ \S+\s+\[[EW]\]\s+/.test(logsQuery.data?.lines[index] ?? "")
+          )
+      const updateIds = only
+        ? [only]
+        : notificationUpdateIds(
+            notices,
+            logsQuery.data?.subscription_notices ?? [],
+            probeNotices
+          )
       const response = await dismissNotifications({
         log_ids: logIds,
         update_ids: updateIds,
@@ -139,8 +146,15 @@ export function NotificationsBell() {
       if (response.status !== 200) throw new Error(`HTTP ${response.status}`)
       applyNotificationState(queryClient, response.data)
     },
-    onSuccess: () => setOpen(false),
-    onError: () => toast.error(t("notifications.clearFailed")),
+    onSuccess: (_, only) => {
+      if (!only) setOpen(false)
+    },
+    onError: (_, only) =>
+      toast.error(
+        only
+          ? t("notifications.probeReadFailed")
+          : t("notifications.clearFailed")
+      ),
   })
 
   return (
@@ -179,7 +193,7 @@ export function NotificationsBell() {
               disabled={
                 clearMutation.isPending || !stateQuery.data || !logsQuery.data
               }
-              onClick={() => clearMutation.mutate()}
+              onClick={() => clearMutation.mutate(undefined)}
               size="sm"
               variant="ghost"
             >
@@ -230,12 +244,25 @@ export function NotificationsBell() {
                     )}
                   />
                   <div className="min-w-0">
+                    {notice.title && (
+                      <p className="text-sm font-medium">{notice.title}</p>
+                    )}
                     <p className="text-sm break-words">{notice.text}</p>
                     {notice.href && notice.actionLabel ? (
                       <Link
                         className="mt-1 inline-block text-sm text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2"
                         href={notice.href}
-                        onClick={() => setOpen(false)}
+                        onClick={(event) => {
+                          if (
+                            event.ctrlKey ||
+                            event.metaKey ||
+                            event.shiftKey ||
+                            event.altKey
+                          )
+                            return
+                          if (notice.readOnOpen) clearMutation.mutate(notice.id)
+                          setOpen(false)
+                        }}
                       >
                         {notice.actionLabel}
                       </Link>
@@ -256,6 +283,20 @@ export function NotificationsBell() {
                       </p>
                     ) : null}
                   </div>
+                  {notice.readOnOpen && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="ml-auto shrink-0"
+                      aria-label={t("notifications.probeRead")}
+                      title={t("notifications.probeRead")}
+                      disabled={clearMutation.isPending}
+                      onClick={() => clearMutation.mutate(notice.id)}
+                    >
+                      <CheckIcon className="size-4" />
+                    </Button>
+                  )}
                 </div>
               </li>
             ))}

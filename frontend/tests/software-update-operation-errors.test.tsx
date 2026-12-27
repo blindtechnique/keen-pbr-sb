@@ -131,7 +131,15 @@ describe("software update error presentation", () => {
     expect(source).toContain(
       't("pages.settings.softwareUpdate.stopMonitoring")'
     )
-    expect(source).toContain("if (body.running && observeRunning)")
+    expect(source).toContain("if (body.running === true && observeRunning)")
+    expect(source).toContain("const [open, setOpen] = useState(false)")
+    expect(source).not.toContain("useState(attempt !== null)")
+    const refresh = source
+      .split("const refresh = useCallback(")[1]
+      .split("void refresh()")[0]
+    expect(refresh).not.toContain("setOpen(true)")
+    expect(source).toContain("if (progress.running && autoOpen.current)")
+    expect(source).toContain("if (current.watchOnly && !progress.running)")
     expect(source).toContain("void refresh(false, false)")
     expect(source).toContain(
       "throw softwareUpdateResponseError(response.status, body)"

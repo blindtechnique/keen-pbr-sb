@@ -407,7 +407,7 @@ nlohmann::json load_catalog_snapshot_locked() {
         // The overlay runs even when the package copy is the source, and that
         // is not the no-op it looks like: merge_domain_supplements folds
         // domainSupplements into engines.dns.domains and then erases the key.
-        // Skipping it left kinopub short of 21 domains and leaked package-only
+        // Skipping it lost kinopub's extra domains and leaked package-only
         // merge metadata into the public response.
         try {
             const auto bundled_payload = read_file(bundled_path());

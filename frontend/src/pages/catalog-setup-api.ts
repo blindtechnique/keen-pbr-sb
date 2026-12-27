@@ -24,6 +24,7 @@ export function getCatalogSetupInstallState(
     (list) => !list.already_installed
   )
   const allInstalled = installed.length > 0 && pending.length === 0
+  const noChanges = preview.base_revision === preview.candidate_revision
   return {
     installed,
     pending,
@@ -31,7 +32,19 @@ export function getCatalogSetupInstallState(
     // Existing lists can still receive source/inline updates without new
     // route or DNS summaries. Only the authoritative candidate identifies a
     // no-op; the summaries describe what to display, not whether to apply.
-    noChanges: preview.base_revision === preview.candidate_revision,
+    noChanges,
+    // A changed revision in a one-list, lists-only plan belongs to that
+    // list. A route change or a batch doesn't tell us which list changed.
+    singleListUpdate:
+      !noChanges &&
+      allInstalled &&
+      installed.length === 1 &&
+      preview.summary.mode === "none" &&
+      !preview.summary.dns_server &&
+      !preview.summary.dns_rule &&
+      !preview.summary.dns_rules?.length &&
+      !preview.summary.route_rule &&
+      !preview.summary.route_rules?.length,
   } as const
 }
 

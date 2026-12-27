@@ -4,7 +4,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright")
 const path = require("node:path"),
   fs = require("node:fs"),
   assert = require("node:assert/strict")
-const assets = path.join(__dirname, "../../dist/assets")
+const assets =
+  process.env.FIXTURE_ASSETS || path.join(__dirname, "../../dist/assets")
 const css = fs.readdirSync(assets).find((n) => n.endsWith(".css"))
 async function run() {
   const browser = await chromium.launch({
@@ -38,6 +39,44 @@ async function run() {
         endpoints: [endpoint],
         trial: null,
       }
+      const observed = {
+        ...endpoint,
+        id: 1,
+        started: cdn.time - 14,
+        sample: cdn.time,
+        hostname: "r1.googlevideo.com",
+        base: 900,
+        packets: 4,
+        retries: 0,
+        first32: -1,
+      }
+      const passive = {
+        ...cdn,
+        observations: [
+          observed,
+          { ...observed, id: 2 },
+          {
+            ...observed,
+            id: 3,
+            protocol: "udp",
+            pool: "yt_quic",
+            reason: "growth",
+            first32: 6,
+            bytes: 1084331,
+          },
+          {
+            ...observed,
+            id: 4,
+            client: "fd00::152",
+            server: "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",
+            reason: "waiting",
+            sample: 0,
+            base: 0,
+            bytes: 0,
+          },
+        ],
+        tcp_context: { time: cdn.time, partial: false, pending: [endpoint] },
+      }
       const commands = []
       page.on("pageerror", (e) => errors.push(e.message))
       await page.route("**/*", (route) => {
@@ -58,7 +97,9 @@ async function run() {
         if (url.pathname !== "/api/nfqws") return route.abort()
         const body = req.postDataJSON()
         if (body.action === "cdn_status")
-          return route.fulfill({ json: { ok: true, cdn } })
+          return route.fulfill({
+            json: { ok: true, cdn: body.passive ? passive : cdn },
+          })
         if (body.action === "cdn_trial") {
           commands.push(body)
           assert.equal(body.ack, cdn.ack)
@@ -133,6 +174,48 @@ async function run() {
         return route.fulfill({ json: { ok: true } })
       })
       await page.goto("http://127.0.0.1/")
+      const observer = page
+        .locator("summary")
+        .filter({ hasText: "YouTube и Shorts:" })
+      await observer.click()
+      const panel = observer.locator("..")
+      await panel
+        .getByText("Повторные сбои", { exact: false })
+        .first()
+        .waitFor()
+      const metrics = panel.locator("dl")
+      assert.deepEqual(await metrics.locator("dt").allTextContents(), [
+        "Соединений:",
+        "Со сбоем:",
+        "С ростом данных:",
+        "Без оценки:",
+      ])
+      const counts = () => metrics.locator("dd").allTextContents()
+      assert.deepEqual(await counts(), ["4", "2", "1", "1"])
+      const verdict = (text) =>
+        panel.locator("summary").filter({ hasText: text })
+      await verdict("Данные поступали").waitFor()
+      await verdict("Ждём счётчики соединения").waitFor()
+      await panel.getByText(/TCP без ответа на SYN/).waitFor()
+      await verdict("84.47.178.12 · TCP").press("Enter")
+      await panel.getByText(/были данные по QUIC/).waitFor()
+      assert(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      await panel.getByText("Только со сбоями").click()
+      assert.deepEqual(await counts(), ["4", "2", "1", "1"])
+      assert.equal(await verdict("Данные поступали").count(), 0)
+      assert.equal(await verdict("Повторные сбои").count(), 1)
+      assert.equal(
+        await panel.locator("summary").filter({ hasText: "2001:db8" }).count(),
+        0
+      )
+      await panel.getByRole("combobox").click()
+      await page.getByRole("option", { name: "fd00::152" }).click()
+      await panel.getByText("По этим данным сбоев не видно.").waitFor()
+      assert.deepEqual(await counts(), ["1", "0", "0", "1"])
+      assert.equal(await panel.getByText(/TCP без ответа на SYN/).count(), 0)
+      assert.deepEqual(commands, [])
+      assert.deepEqual(writes, [])
+      await observer.click()
       for (const name of [
         "Выбрать версию nfqws2",
         "История переключения стратегий",
@@ -154,7 +237,7 @@ async function run() {
             return (
               box.borderWidth === "0px" &&
               box.boxShadow === "none" &&
-              getComputedStyle(el.querySelector("svg")).rotate === "90deg"
+              getComputedStyle(el, "::before").transform !== "none"
             )
           }),
           name + " should expand without a frame"
@@ -163,15 +246,66 @@ async function run() {
       await page.getByText("Выбрать для установки").click()
       assert.equal(await page.locator("#choice").textContent(), "1.5.1")
       assert.match(await page.locator("ol").first().innerText(), /#1 → #2/)
-      const tcp = page.locator("label select").first()
-      await tcp.locator("option").nth(29).waitFor({ state: "attached" })
+      const tcp = page
+        .locator("label")
+        .filter({ hasText: /^TCP/ })
+        .locator("select")
+      const quic = page
+        .locator("label")
+        .filter({ hasText: /^QUIC/ })
+        .locator("select")
+      const udp = page
+        .locator("label")
+        .filter({ hasText: /^UDP/ })
+        .locator("select")
+      const toggle = page.getByText("Показать все названия блоков")
+      await toggle.waitFor()
+      const compact = await udp.locator("option").count()
+      await toggle.click()
+      assert.ok((await udp.locator("option").count()) > compact)
+      await udp.selectOption("alt7")
+      await page.getByText("Объединить одинаковые блоки").click()
+      assert.equal(await udp.inputValue(), "alt7")
+      await udp.selectOption("")
+      await toggle.click()
+      const upgrade = quic.locator('option[value="alt7"]')
+      assert.equal(
+        await tcp.locator('option[value="alt7"]').evaluate((o) => o.disabled),
+        false
+      )
+      assert.equal(
+        await upgrade.evaluate((o) => o.disabled),
+        true,
+        await upgrade.textContent()
+      )
+      assert.match(await upgrade.textContent(), /quic-upgrade\.lua/)
+      await page.locator("#simulate-upgrade").click()
+      assert.equal(await upgrade.evaluate((o) => o.disabled), false)
+      await quic.selectOption("alt7")
+      const apply = page.getByRole("button", {
+        name: "Сохранить и применить",
+        exact: true,
+      })
+      assert.equal(await apply.isEnabled(), true)
+      await page.locator("#simulate-upgrade").click()
+      assert.equal(await apply.isDisabled(), true)
+      assert.equal(
+        await page.getByText("Сохранить как стратегию").isEnabled(),
+        true
+      )
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth
+        )
+      )
+      await quic.selectOption("")
       const before = await page.locator("#draft").innerText()
       await tcp.selectOption({ index: 1 })
-      await page.getByText("Перенести в черновик").click()
+      await page.getByText("Сохранить как стратегию").click()
       const after = await page.locator("#draft").innerText()
       assert.notEqual(before, after)
       assert.match(after, /853 --new=discord_udp/)
-      await page.getByText("Отменить подбор").click()
+      await page.getByRole("button", { name: "Отмена", exact: true }).click()
       assert.equal(await page.locator("#draft").innerText(), before)
       await page.locator("summary").filter({ hasText: "user.list" }).click()
       await page.getByText("add.two", { exact: true }).click()

@@ -12,7 +12,7 @@ export function NfqwsPresetGroup({
   columnClassNames,
   renderRow,
 }: {
-  kind: "modern" | "legacy"
+  kind: "modern" | "legacy" | "stock"
   names: readonly string[]
   activeName: string
   headers: string[]
@@ -38,18 +38,22 @@ export function NfqwsPresetGroup({
         <details className="group/presets space-y-2">
           <summary className="rounded-[4px] hover:bg-accent">
             <span className="group-open/presets:hidden">
-              {kind === "modern"
-                ? t("nfqws.modernShow", { count: inactive.length })
-                : t("nfqws.legacyShow", { count: inactive.length })}
+              {kind === "stock"
+                ? t("nfqws.stockShow", { count: inactive.length })
+                : kind === "modern"
+                  ? t("nfqws.modernShow", { count: inactive.length })
+                  : t("nfqws.legacyShow", { count: inactive.length })}
             </span>
             <span className="hidden group-open/presets:inline">
-              {kind === "modern"
-                ? t("nfqws.modernHide")
-                : t("nfqws.legacyHide")}
+              {kind === "stock"
+                ? t("nfqws.stockHide")
+                : kind === "modern"
+                  ? t("nfqws.modernHide")
+                  : t("nfqws.legacyHide")}
             </span>
           </summary>
           <p className="text-xs text-muted-foreground">
-            {kind === "modern"
+            {kind !== "legacy"
               ? t("nfqws.rollbackStrategies")
               : t("nfqws.legacyDescription")}
           </p>

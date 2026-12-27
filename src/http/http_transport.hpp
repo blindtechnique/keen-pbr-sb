@@ -73,6 +73,7 @@ struct HttpTransportRequest {
     // limit still applies. Throwing aborts the transfer, never crosses curl.
     std::function<void(const char*, size_t)> body_sink;
     bool https_only{false};
+    bool http3_only{false}; // Explicit diagnostic; never negotiate a TCP fallback.
 };
 
 struct HttpTransportResponse {
@@ -122,5 +123,6 @@ public:
 };
 
 std::shared_ptr<HttpTransport> default_http_transport();
+bool http3_diagnostic_supported() noexcept;
 
 } // namespace keen_pbr3

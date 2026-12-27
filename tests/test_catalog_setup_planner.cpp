@@ -256,6 +256,7 @@ nlohmann::json telegram_preset() {
     };
 }
 
+// The list shipped before KinoWatch added these poster hosts.
 const std::vector<std::string>& kinopub_core_domains() {
     static const std::vector<std::string> domains{
         "ahc.ovh",
@@ -504,6 +505,77 @@ TEST_CASE("KinoPub no-CDN variant keeps lightweight dependencies inline") {
     REQUIRE(core.summary.lists.size() == 1U);
     CHECK(core.summary.lists[0].technical_id == "kinopub_core");
     CHECK_FALSE(core.summary.lists[0].url_backed);
+}
+
+TEST_CASE("KinoWatch adds only poster hosts on explicit packaged re-selection") {
+    for (const bool full : {false, true}) {
+        const std::string id = full ? "kinopub" : "kinopub-core";
+        CAPTURE(id);
+        auto preset = full ? kinopub_full_preset() : kinopub_core_preset();
+        auto& domains = preset["engines"]["dns"]["domains"];
+        domains = kinopub_core_domains();
+        if (full) domains.push_back("cdn2cdn.com");
+        nlohmann::json catalog = {
+            {"catalog_id", "test:kinopub-variants"},
+            {"source", "bundled"},
+            {"presets", nlohmann::json::array({preset})},
+        };
+        if (full) catalog["presets"].push_back(kinopub_core_preset());
+        auto intent = outbound_intent();
+        intent.selections = {{id, std::nullopt}};
+        auto old = plan_catalog_setup(intent, catalog, base_config()).candidate;
+        auto& existing = old.lists->begin()->second;
+        existing.domains->push_back("operator.example");
+        existing.domains->push_back("m.staticpop.net");
+        for (const auto* host :
+             {"m.staticpop.net", "m.teleos.club", "media.srvkp.com"}) {
+            domains.push_back(host);
+        }
+        const std::string new_name = full ? "KinoWatch" : "KinoWatch (без CDN)";
+        preset["name"] = new_name;
+        catalog["presets"][0] = preset;
+
+        // The user selects "Lists only" after the original routed install.
+        intent = CatalogSetupIntent{};
+        intent.selections = {{id, std::nullopt}};
+        auto expected = old;
+        expected.lists->begin()->second.display_name = new_name;
+        auto& updated = *expected.lists->begin()->second.domains;
+        updated.push_back("m.teleos.club");
+        updated.push_back("media.srvkp.com");
+        const auto plan = plan_catalog_setup(intent, catalog, old);
+        REQUIRE(plan.summary.lists.size() == 1U);
+        CHECK(plan.summary.lists.front().already_installed);
+        CHECK(plan.summary.route_rules.empty());
+        CHECK(plan.summary.dns_rules.empty());
+        CHECK(nlohmann::json(plan.candidate) == nlohmann::json(expected));
+        const auto again = plan_catalog_setup(intent, catalog, plan.candidate);
+        CHECK(nlohmann::json(again.candidate) == nlohmann::json(expected));
+
+        existing.display_name = "My TV";
+        expected.lists->begin()->second.display_name = "My TV";
+        const auto custom = plan_catalog_setup(intent, catalog, old);
+        CHECK(nlohmann::json(custom.candidate) == nlohmann::json(expected));
+
+        const auto unchanged = [&] {
+            const auto retry = plan_catalog_setup(intent, catalog, old);
+            CHECK(nlohmann::json(retry.candidate) == nlohmann::json(old));
+        };
+        catalog["source"] = "cache";
+        unchanged();
+        catalog["source"] = "bundled";
+        const auto url = existing.url;
+        existing.url = "https://example.org/custom.srs";
+        unchanged();
+        existing.url = url;
+        existing.domains->push_back("teleos.club");
+        existing.domains->push_back("srvkp.com");
+        unchanged();
+        existing.domains->pop_back();
+        existing.domains->pop_back();
+        existing.domains->erase(existing.domains->begin());
+        unchanged();
+    }
 }
 
 TEST_CASE(

@@ -19,6 +19,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_error(400)
             return
         query[2] |= 0x80
+        if query[12:] == b"\x05video\x07example\x00\x00\x01\x00\x01":
+            query[7] = 1
+            query.extend(bytes.fromhex("c00c000100010000003c0004c000020a"))
         self.send_response(200)
         self.send_header("Content-Type", "application/dns-message")
         self.send_header("Content-Length", str(len(query)))

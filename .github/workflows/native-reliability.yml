@@ -1,0 +1,45 @@
+name: Native reliability
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "include/**"
+      - "tests/**"
+      - "CMakeLists.txt"
+      - "Makefile"
+      - ".github/workflows/**"
+      - "build_scripts/tests/test_workflow_permissions.py"
+  schedule:
+    - cron: "27 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-reliability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [sanitize, fuzz]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check workflow permissions and pins
+        run: python3 -m unittest build_scripts.tests.test_workflow_permissions
+      - name: Install native build dependencies
+        run: >-
+          sh build_scripts/ci-install-ubuntu-deps.sh
+          clang libclang-rt-dev ninja-build libcurl4-openssl-dev libssl-dev
+          libsodium-dev libcrypt-dev libnl-3-dev libnl-route-3-dev libunwind-dev
+          busybox-static lua5.3 libxtables-dev pkg-config zlib1g-dev
+      - name: Run existing ASan/UBSan or bounded parser checks
+        run: make ${{ matrix.check }} BUILD_JOBS=2 FUZZ_TIME=30

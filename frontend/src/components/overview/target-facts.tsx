@@ -68,7 +68,7 @@ export function TargetFacts({
   const registryState = registry ? registryVerdict(registry) : null
 
   return (
-    <div className="space-y-3 rounded-md border bg-muted/20 p-3">
+    <div className="space-y-3 border-t pt-3">
       <div className="space-y-1">
         <div className="text-xs font-medium">
           {t("overview.targetFacts.availabilityTitle")}

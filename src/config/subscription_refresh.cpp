@@ -70,6 +70,38 @@ std::string subscription_candidate_key(const SubscriptionImportPlan& plan, std::
     return "exact:" + subscription_link_fingerprint(plan.links.at(index));
 }
 
+std::optional<SubscriptionDelta> subscription_inventory_delta(
+    const json& source, const SubscriptionImportPlan& plan) {
+    if (!source.contains("_inventory") || !source.at("_inventory").is_array() ||
+        (plan.kind != SubscriptionDocumentKind::link_list &&
+         plan.kind != SubscriptionDocumentKind::base64_link_list)) return std::nullopt;
+    // Use the very same identities as refresh. Never guess a rename by position,
+    // disclose a fingerprint, or report a broken document as mass removals.
+    std::map<std::string, std::string> before;
+    for (const auto& entry : source.at("_inventory")) {
+        if (!entry.is_object() || !entry.contains("key") || !entry.at("key").is_string() ||
+            !entry.contains("fingerprint") || !entry.at("fingerprint").is_string() ||
+            !before.emplace(entry.at("key").get<std::string>(),
+                            entry.at("fingerprint").get<std::string>()).second)
+            return std::nullopt;
+    }
+    const auto after = inventory(plan);
+    if (after.empty()) return std::nullopt;
+    SubscriptionDelta delta;
+    for (const auto& item : after) {
+        const auto found = before.find(item.at("key").get<std::string>());
+        if (found == before.end()) {
+            ++delta.added;
+        } else {
+            if (item.at("fingerprint") == found->second) ++delta.unchanged;
+            else ++delta.changed;
+            before.erase(found);
+        }
+    }
+    delta.removed = static_cast<std::int64_t>(before.size());
+    return delta;
+}
+
 json subscription_refresh_metadata(const SubscriptionFetchResult& fetched,
                                    const SubscriptionImportPlan& plan, std::int64_t now) {
     if (plan.kind != SubscriptionDocumentKind::link_list &&

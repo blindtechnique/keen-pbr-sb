@@ -74,7 +74,7 @@ void register_api_handlers(ApiServer& server, ApiContext& ctx) {
     register_logs_handler(server, ctx.status_stream, ctx.config_path,
         [service = ctx.subscription_refresh_service]() {
             return service ? service->store()->list() : nlohmann::json::array();
-        });
+        }, ctx.notifications);
     register_router_info_handler(server, ctx);
     register_catalog_handler(server, ctx);
     register_catalog_setup_handler(server, ctx);

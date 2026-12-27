@@ -1,5 +1,7 @@
 #include "config.hpp"
 #include "config_migration.hpp"
+#include "dns_clients.hpp"
+#include "device_dns.hpp"
 #include "json_validation.hpp"
 #include "addr_spec.hpp"
 #include "routing_state.hpp"
@@ -762,6 +764,14 @@ void validate_route_rule_specs(const json& root, std::vector<ConfigValidationIss
         }
 
         const std::string rule_path = "route.rules[" + std::to_string(index) + "]";
+        const auto schedule = rule.find("active_window");
+        if (schedule != rule.end() && !schedule->is_null() &&
+            (!schedule->is_string() ||
+             !RouteWindow::parse(schedule->get_ref<const std::string&>()))) {
+            add_issue(issues, rule_path + ".active_window",
+                      "Invalid weekly schedule. Use weekdays@HH:MM-HH:MM+HH:MM with distinct times.",
+                      "config.route.invalid_schedule");
+        }
         const bool has_any_condition =
             rule_has_list_condition(rule) ||
             rule_has_present_condition(rule, "dscp") ||
@@ -2385,6 +2395,20 @@ void validate_config(const Config& cfg) {
     }
 
     if (cfg.dns.has_value()) {
+        const auto& enforcement = cfg.dns->client_dns_enforcement;
+        if (enforcement && !dns_clients::valid(enforcement->only_clients)) {
+            add_issue(issues, "dns.client_dns_enforcement.only_clients",
+                      "Specify 1 to 32 unique IPv4 or IPv6 device addresses without prefixes",
+                      "config.dns.clients");
+        } else if (enforcement && enforcement->device_servers) {
+            try {
+                (void)dns_clients::make_policy(*cfg.dns);
+            } catch (const std::exception&) {
+                add_issue(issues, "dns.client_dns_enforcement.device_servers",
+                          "Choose DoH or an external static DNS server on port 53 matching the client address family",
+                          "config.dns.device_server");
+            }
+        }
         const SystemInfo system_info = cached_system_info();
         const auto& dns_servers = cfg.dns->servers.value_or(std::vector<DnsServer>{});
         std::set<std::string> dns_server_tags;

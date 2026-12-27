@@ -12,6 +12,9 @@ export type UpdateProgress = {
 }
 
 export type UpdateAttempt = {
+  // Only a command submitted by this tab needs protection across remounts.
+  // A lock seen on a GET can be rediscovered and may belong to a CLI install.
+  watchOnly?: true
   id: string
   kind: "update" | "rollback"
   target: string
@@ -57,7 +60,7 @@ export function saveUpdateAttempt(
   attempt: UpdateAttempt | null
 ) {
   try {
-    if (!attempt) {
+    if (!attempt || attempt.watchOnly) {
       storage?.removeItem(UPDATE_SESSION_KEY)
       return
     }
@@ -149,6 +152,28 @@ export function browserUpdateStorage(): SessionStorage | null {
   }
 }
 
+export function resumeUpdateAttempt(
+  saved: UpdateAttempt | null,
+  now = Date.now()
+): UpdateAttempt | null {
+  if (!saved || saved.pollUntil <= now) return null
+  // Older cards saved even a lock paired with the previous terminal file.
+  // A POST has no lastUpdatedAt until it sees fresh running progress.
+  if (saved.accepted && !saved.observedRunning && saved.lastUpdatedAt !== null)
+    return null
+  return saved
+}
+
+export function hasTerminalUpdateFile(
+  progress: Pick<UpdateProgress, "phase" | "success">
+) {
+  return (
+    progress.phase === "completed" ||
+    progress.phase === "failed" ||
+    typeof progress.success === "boolean"
+  )
+}
+
 export function parseUpdateProgress(value: unknown): UpdateProgress | null {
   if (!value || typeof value !== "object") return null
   const item = value as Record<string, unknown>
@@ -197,12 +222,7 @@ export function observeUpdateProgress(
   const stamp = progress.updated_at
   // `running` comes from a lock independently of the helper's state file.
   // A new lock can still accompany the previous operation's terminal file.
-  if (
-    progress.running &&
-    (progress.phase === "completed" ||
-      progress.phase === "failed" ||
-      typeof progress.success === "boolean")
-  ) {
+  if (progress.running && hasTerminalUpdateFile(progress)) {
     return { attempt, apply: false, terminal: false }
   }
   const newerThanBaseline =

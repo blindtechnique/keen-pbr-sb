@@ -3,6 +3,7 @@
 #ifdef WITH_API
 
 #include "generated/api_types.hpp"
+#include "config_history.hpp"
 
 #include "../cmd/test_routing.hpp"
 #include "../config/config.hpp"
@@ -76,6 +77,10 @@ struct ListRefreshOperationResult {
 
 // Context struct holding thread-safe accessors to daemon runtime state.
 class SubscriptionRefreshService;
+class TrafficDay;
+class DiagnosticsCheckpoint;
+class NotificationStateStore;
+
 struct ApiContext {
     // Own the path. Tests and embedders often construct the context from a
     // temporary path string; retaining a reference here would leave the API
@@ -553,6 +558,11 @@ struct ApiContext {
         RuntimeMutationAdmission::Lease&)>
         enqueue_apply_validated_config_with_draft_rebase_fn;
     std::function<Config()> get_active_config_fn;
+    std::shared_ptr<ConfigHistory> config_history{std::make_shared<ConfigHistory>()};
+    std::shared_ptr<TrafficDay> traffic_day{};
+    std::shared_ptr<DiagnosticsCheckpoint> checkpoint{};
+    std::function<TestRoutingResult(const std::string&, const std::string&)> compute_device_route_fn{};
+    std::shared_ptr<NotificationStateStore> notifications{};
 };
 
 // Request-scoped compatibility wrapper.  Production owns an unforgeable

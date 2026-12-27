@@ -416,6 +416,11 @@ std::string read_cdn_publication(const std::string& directory) {
     return files.empty() ? std::string{} : files.front();
 }
 
+std::string read_video_history(const std::string& directory) {
+    const auto files = read_publications(directory, {"video-history-v1"});
+    return files.empty() ? std::string{} : files.front();
+}
+
 namespace {
 std::string canonical_ip(const std::string& ip) {
     unsigned char addr[16]{};

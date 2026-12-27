@@ -14,6 +14,8 @@
 
 namespace keen_pbr3 {
 
+struct DeviceDnsPolicyBuilder;
+
 enum class ResolverType {
     DNSMASQ_IPSET,
     DNSMASQ_NFTSET,
@@ -44,7 +46,7 @@ public:
 
     // Compute MD5 hash over canonical user-controlled resolver records.
     // Returns 32-char lowercase hex string.
-    std::string compute_config_hash();
+    std::string compute_config_hash(std::shared_ptr<const DeviceDnsPolicy>* devices = nullptr);
 
     // Static overload: construct a temporary DnsmasqGenerator and compute hash.
     static std::string compute_config_hash(
@@ -72,7 +74,8 @@ private:
     // hash payload via the optional callback in the same pass over the lists.
     void generate_directives(
         std::ostream* out,
-        const std::function<void(const std::string&)>& hash_record_callback = {});
+        const std::function<void(const std::string&)>& hash_record_callback = {},
+        DeviceDnsPolicyBuilder* devices = nullptr);
 
     // Strip wildcard prefix from domain (*.example.com -> example.com).
     static std::string strip_wildcard(const std::string& domain);

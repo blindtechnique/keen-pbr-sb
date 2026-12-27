@@ -4,17 +4,49 @@
 #include "../crypto/sha256.hpp"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <array>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <nlohmann/json.hpp>
+#include <sstream>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
 
 namespace keen_pbr3 {
+
+std::string UnreadProbeBatch::id() const {
+    return "probe-batch:" + std::to_string(generation) + ":" +
+           std::to_string(domains) + ":" + std::to_string(ips);
+}
+
 namespace {
+
+constexpr std::uint64_t kMaxSafeCount = 9007199254740991ULL;
+
+// A late acknowledgement only advances the counters that were actually
+// visible to that reader. A fully read exit gets a fresh generation next time.
+bool acknowledge(std::vector<UnreadProbeBatch>& batches, const std::string& id) {
+    std::istringstream input(id.substr(sizeof("probe-batch:") - 1));
+    std::uint64_t generation{}, domains{}, ips{};
+    char a{}, b{};
+    if (!(input >> generation >> a >> domains >> b >> ips) ||
+        a != ':' || b != ':' || !input.eof()) return false;
+    const auto it = std::find_if(batches.begin(), batches.end(),
+        [generation](const auto& entry) { return entry.generation == generation; });
+    if (it == batches.end() || domains > it->domains || ips > it->ips ||
+        domains < it->read_domains || ips < it->read_ips ||
+        (domains == it->read_domains && ips == it->read_ips)) return false;
+    if (domains == it->domains && ips == it->ips) {
+        batches.erase(it);
+    } else {
+        it->read_domains = domains;
+        it->read_ips = ips;
+    }
+    return true;
+}
 
 bool valid_id(const std::string& id) {
     return !id.empty() && id.size() <= kNotificationIdLengthLimit &&
@@ -74,6 +106,29 @@ NotificationDismissalState read_state(const std::string& path, std::string& erro
         state.revision = revision.get<std::uint64_t>();
         state.log_ids = read_ids(document.at("log_ids"), kNotificationLogIdLimit);
         state.update_ids = read_ids(document.at("update_ids"), kNotificationUpdateIdLimit);
+        if (document.contains("probe_batches")) {
+            const auto& rows = document.at("probe_batches");
+            if (!rows.is_array() || rows.size() > kProbeNoticeRouteLimit + 1)
+                throw std::runtime_error("Invalid probe notice collection");
+            for (const auto& row : rows) {
+                if (!row.is_array() || row.size()!=6 ||
+                    !std::all_of(row.begin()+1, row.end(), [](const auto& v) { return v.is_number_unsigned(); }))
+                    throw std::runtime_error("Invalid probe notice");
+                UnreadProbeBatch item{row[0].get<std::string>(), row[1].get<std::uint64_t>(),
+                    row[2].get<std::uint64_t>(), row[3].get<std::uint64_t>(),
+                    row[4].get<std::uint64_t>(), row[5].get<std::uint64_t>()};
+                if ((!item.outbound.empty() && !valid_id(item.outbound)) ||
+                    !item.generation || item.generation > state.revision ||
+                    item.domains > kMaxSafeCount || item.ips > kMaxSafeCount ||
+                    item.read_domains > item.domains || item.read_ips > item.ips ||
+                    (item.read_domains == item.domains && item.read_ips == item.ips) ||
+                    std::any_of(state.probe_batches.begin(), state.probe_batches.end(),
+                        [&](const auto& prior) {
+                            return prior.generation == item.generation || prior.outbound == item.outbound;
+                        })) throw std::runtime_error("Invalid probe notice counters");
+                state.probe_batches.push_back(std::move(item));
+            }
+        }
         return state;
     } catch (const std::exception&) {
         error = "Could not read notification dismissal state";
@@ -93,8 +148,12 @@ void merge_ids(std::vector<std::string>& current,
 }
 
 std::string encode(const NotificationDismissalState& state) {
-    return nlohmann::json{{"version", 1}, {"revision", state.revision},
-                          {"log_ids", state.log_ids}, {"update_ids", state.update_ids}}.dump();
+    nlohmann::json body{{"version", 1}, {"revision", state.revision},
+                        {"log_ids", state.log_ids}, {"update_ids", state.update_ids}};
+    for (const auto& item : state.probe_batches)
+        body["probe_batches"].push_back({item.outbound, item.generation,
+            item.domains, item.ips, item.read_domains, item.read_ips});
+    return body.dump();
 }
 
 } // namespace
@@ -118,6 +177,51 @@ NotificationDismissalState NotificationStateStore::snapshot() const {
     return state_;
 }
 
+bool NotificationStateStore::record_probe(std::string outbound,
+                                          const std::vector<std::string>& appended,
+                                          std::string& error) {
+    error.clear();
+    if (appended.empty()) return true;
+    std::uint64_t domains = 0, ips = 0;
+    for (const auto& address : appended) {
+        unsigned char bytes[16]{};
+        if (address.empty()) continue;
+        if (::inet_pton(AF_INET, address.c_str(), bytes) == 1 ||
+            ::inet_pton(AF_INET6, address.c_str(), bytes) == 1) ++ips;
+        else ++domains;
+    }
+    if (!domains && !ips) return true;
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto candidate = state_;
+    auto& rows = candidate.probe_batches;
+    // Keep storage bounded even when the operator continually replaces exits.
+    // Never evict an unread batch to make room for a different destination.
+    const auto find = [&] {
+        return std::find_if(rows.begin(), rows.end(),
+            [&](const auto& row) { return row.outbound == outbound; });
+    };
+    if (!valid_id(outbound)) outbound.clear();
+    auto it = find();
+    if (it == rows.end() && rows.size() >= kProbeNoticeRouteLimit) {
+        outbound.clear();
+        it = find();
+    }
+    UnreadProbeBatch next{outbound, candidate.revision + 1};
+    if (it != rows.end()) {
+        next = *it;
+        rows.erase(it);
+    }
+    if (next.domains > kMaxSafeCount - domains || next.ips > kMaxSafeCount - ips ||
+        candidate.revision >= kMaxSafeCount) {
+        error = "Probe notification counter overflow";
+        return false;
+    }
+    next.domains += domains;
+    next.ips += ips;
+    rows.insert(rows.begin(), std::move(next));
+    return commit_locked(std::move(candidate), error);
+}
+
 bool NotificationStateStore::dismiss(const std::vector<std::string>& log_ids,
                                      const std::vector<std::string>& update_ids,
                                      std::string& error) {
@@ -127,11 +231,23 @@ bool NotificationStateStore::dismiss(const std::vector<std::string>& log_ids,
         return false;
     }
     std::lock_guard<std::mutex> lock(mutex_);
+    auto candidate = state_;
+    std::vector<std::string> ordinary;
+    bool changed = false;
+    for (const auto& id : update_ids) {
+        if (id.rfind("probe-batch:", 0) == 0) {
+            if (acknowledge(candidate.probe_batches, id)) changed = true;
+        } else ordinary.push_back(id);
+    }
+    merge_ids(candidate.log_ids, log_ids, kNotificationLogIdLimit);
+    merge_ids(candidate.update_ids, ordinary, kNotificationUpdateIdLimit);
+    if (!changed && candidate.log_ids == state_.log_ids && candidate.update_ids == state_.update_ids)
+        return true;
+    return commit_locked(std::move(candidate), error);
+}
+
+bool NotificationStateStore::commit_locked(NotificationDismissalState candidate, std::string& error) {
     try {
-        auto candidate = state_;
-        merge_ids(candidate.log_ids, log_ids, kNotificationLogIdLimit);
-        merge_ids(candidate.update_ids, update_ids, kNotificationUpdateIdLimit);
-        if (candidate.log_ids == state_.log_ids && candidate.update_ids == state_.update_ids) return true;
         if (candidate.revision < std::numeric_limits<std::uint64_t>::max()) ++candidate.revision;
         auto body = encode(candidate);
         // Escaped/UTF-8 opaque IDs may cost more JSON bytes than their length.
@@ -149,13 +265,13 @@ bool NotificationStateStore::dismiss(const std::vector<std::string>& log_ids,
         } catch (const AtomicFileWriteError& failure) {
             if (!failure.committed()) throw;
             state_ = std::move(candidate);
-            error = "Notification dismissal applied, but directory sync was not confirmed";
+            error = "Notification state applied, but directory sync was not confirmed";
             return true;
         }
         state_ = std::move(candidate);
         return true;
     } catch (const std::exception&) {
-        error = "Could not save notification dismissal state";
+        error = "Could not save notification state";
         return false;
     }
 }

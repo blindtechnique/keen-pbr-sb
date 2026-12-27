@@ -176,6 +176,15 @@ export function summarizeConfigEffects(
     firefox_doh_canary: getFirefoxDohCanaryEnabled(config.dns),
     client_dns_enforcement: {
       enabled: enforcement?.enabled ?? false,
+      only_clients:
+        enforcement?.enabled && enforcement.only_clients
+          ? setMembers(enforcement.only_clients)
+          : undefined,
+      device_servers: enforcement?.enabled
+        ? (enforcement.device_servers ?? [])
+            .map(({ client, server }) => JSON.stringify([client, server]))
+            .sort()
+        : [],
       block_dot: enforcement?.enabled ? (enforcement.block_dot ?? true) : false,
     },
   }

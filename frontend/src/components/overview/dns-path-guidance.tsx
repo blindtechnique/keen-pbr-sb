@@ -22,7 +22,9 @@ export function DnsPathGuidance({
           : configIsDraft
             ? t("overview.dnsCheck.path.draft")
             : configuration.enabled
-              ? t("overview.dnsCheck.path.enforcementOn")
+              ? configuration.only_clients
+                ? t("overview.dnsCheck.path.enforcementSelected")
+                : t("overview.dnsCheck.path.enforcementOn")
               : t("overview.dnsCheck.path.enforcementOff")}
       </p>
       <details>

@@ -25,6 +25,18 @@ describe("optional internal panel login", () => {
     internal_login_available: true,
   }
 
+  test("observer is a session flag and not implied by availability", () => {
+    const status = { ...wire, observer_available: true, authenticated: true }
+    expect(parseAuthStatus(status)?.observerAvailable).toBe(true)
+    expect(parseAuthStatus(status)?.observerSession).toBeUndefined()
+    expect(
+      parseAuthStatus({ ...status, observer_session: true })?.observerSession
+    ).toBe(true)
+    expect(
+      parseAuthStatus({ ...wire, observer_session: true })?.observerSession
+    ).toBeUndefined()
+  })
+
   test("Entware is separately opted in and bound to the session and trusted transport", () => {
     const status = parseAuthStatus(
       {

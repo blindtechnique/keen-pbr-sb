@@ -140,6 +140,7 @@ private:
     IpObservations ips_;
     // With a one-probe budget and both queues ready, alternate their turns.
     bool single_probe_review_turn_{true};
+    bool single_probe_ip_turn_{false};
     // Where the last pass stopped reading nfqws2's log.
     //
     // This is what makes the queue advance. Feeding the whole file again every

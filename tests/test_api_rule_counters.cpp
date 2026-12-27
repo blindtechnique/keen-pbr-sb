@@ -49,6 +49,8 @@ FirewallClassifierEvidence counts(const FirewallClassifierQuery& query) {
 TEST_CASE("rule counters snapshot uses applied labels and one lookup for enabled rules") {
     auto config = counter_config();
     config.route->rules->at(1).enabled = false;
+    config.route->rules->at(0).src_addr = "192.0.2.1/32";
+    config.route->rules->at(0).list = std::vector<std::string>{"music", "videos"};
     config.route->rules->at(2).display_name.reset();
     config.route->rules->at(2).outbound = "missing";
     int calls = 0;
@@ -68,6 +70,8 @@ TEST_CASE("rule counters snapshot uses applied labels and one lookup for enabled
     CHECK(calls == 1);
     CHECK(json["captured_at"].get<std::int64_t>() > 0);
     CHECK(json["unapplied_draft"] == true);
+    CHECK(json["rules"][0]["source_match"] == "192.0.2.1/32");
+    CHECK(json["rules"][0]["list_names"] == nlohmann::json::array({"music", "videos"}));
     CHECK(json["total"] == 3);
     CHECK(json["truncated"] == false);
     const auto& rows = json["rules"];

@@ -15,10 +15,15 @@
 
 #include "../health/differential_probe.hpp"
 #include "../health/nfqws_scan_source.hpp"
+#include "../health/probe_ip_registry.hpp"
 #include "../health/tunnel_probe_report.hpp"
 #include "../health/tunnel_probe_review.hpp"
 #include "../http/http_transport.hpp"
 #include "../log/logger.hpp"
+#include "../log/notification_state.hpp"
+#ifdef WITH_API
+#include "../api/handler_logs.hpp"
+#endif
 
 #include <chrono>
 #include <cerrno>
@@ -34,6 +39,7 @@ TunnelProbeSetupResult RuntimeStateStore::tunnel_probe_setup(const Config& confi
 }
 
 void Daemon::schedule_tunnel_probe() {
+    configure_probe_evidence("/opt/var/lib/keen-pbr/probe-additions.json");
     // The interval belongs to the configuration, so the timer cannot simply be
     // armed with it: both the interval and the switch may change while the
     // daemon runs. Ticking once a minute and letting the pass decide whether
@@ -116,6 +122,14 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
                 return observed_https_target(lines, flows, now);
             };
             io.confirm_ip = independently_confirmed_ip;
+#ifdef KEEN_PBR_PROBE_IP_PUBLIC_KEY
+            auto ip_index = std::make_shared<ProbeIpRegistry>(cache_dir, io.clock_unix_ms);
+            if (ip_index->enabled()) {
+                io.confirm_ip = [ip_index](const std::string& ip, std::uint64_t now) {
+                    return ip_index->confirms(ip, now) || independently_confirmed_ip(ip, now);
+                };
+            }
+#endif
             io.load_review = load_tunnel_probe_review;
             auto registry = std::make_shared<ProbeRegistry>(cache_dir, io.clock_unix_ms);
             io.use_local_registry(registry);
@@ -189,10 +203,23 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
             tunnel_probe_task_ =
                 std::make_unique<TunnelProbeTask>(std::move(io));
             tunnel_probe_registry_ = std::move(registry);
+#ifdef KEEN_PBR_PROBE_IP_PUBLIC_KEY
+            tunnel_probe_ip_registry_ = std::move(ip_index);
+#endif
             tunnel_probe_cache_dir_ = cache_dir;
         }
 
         const auto resolved = runtime_state_store_.tunnel_probe_setup(config);
+#ifdef KEEN_PBR_PROBE_IP_PUBLIC_KEY
+        // Independent of the Antifilter setting. Never download for observers.
+        if (resolved.setup && resolved.setup->ip_enabled && !resolved.setup->ip_observe_only &&
+            tunnel_probe_ip_registry_->enabled()) {
+            blocking_executor_.try_post("probe-ip-registry", [index = tunnel_probe_ip_registry_]() {
+                if (!index->maintain(*default_http_transport()))
+                    Logger::instance().warn("IP registry refresh failed; only fresh evidence is accepted");
+            });
+        }
+#endif
         if (resolved.setup && resolved.setup->require_registry_confirmation) {
             // Never wait on a feed transfer in the control loop or a probe.
             blocking_executor_.try_post("probe-registry", [registry = tunnel_probe_registry_]() {
@@ -213,6 +240,12 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
         report.probed = outcome.probed;
         report.remaining = outcome.remaining;
         report.routed = outcome.appended;
+        if (!report.routed.empty() && resolved.setup) {
+            report.list_name = resolved.setup->list_name;
+            report.list_file = resolved.setup->list_file;
+            report.outbound = resolved.setup->outbound_tag;
+            report.registry_required = resolved.setup->require_registry_confirmation;
+        }
         report.ip_observations = outcome.ip_observations;
         report.held_back = outcome.unconfirmed;
         report.registry_status = outcome.registry.state;
@@ -223,7 +256,28 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch())
                 .count());
-        publish_tunnel_probe_report(std::move(report));
+        if (!publish_tunnel_probe_report(std::move(report)))
+            Logger::instance().warn("Could not save tunnel probe diagnostics; routing is unchanged");
+
+        // Only a successful list write yields appended entries. Never turn
+        // evidence, an observation or a held-back address into a notification.
+        if (!outcome.appended.empty() && resolved.setup && notification_store_) {
+            const auto& setup = *resolved.setup;
+            const auto& label = setup.notice_route.empty() ? setup.outbound_tag : setup.notice_route;
+            std::string error;
+            if (!notification_store_->record_probe(label, outcome.appended, error)) {
+                log.warn("Could not save the probe notification; list entries are unchanged");
+            } else {
+                if (!error.empty()) log.warn("{}", error);
+#ifdef WITH_API
+                // Use the existing stream. The next GET is also sufficient if
+                // there is no control loop or the panel is currently closed.
+                post_control_task([this]() {
+                    if (status_stream_) publish_notification_snapshot(*status_stream_, *notification_store_);
+                }, "tunnel-probe-notification");
+#endif
+            }
+        }
 
         // A pass that refused because the automation is off is the ordinary
         // case and says nothing worth a line; everything else does.

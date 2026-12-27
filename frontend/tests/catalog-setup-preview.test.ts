@@ -97,6 +97,21 @@ describe("catalog setup preview install state", () => {
     expect(state.noChanges).toBe(false)
   })
 
+  test("recognizes a KinoWatch update without mistaking rerouting for it", () => {
+    const result = preview([true])
+    result.summary.mode = "none"
+    result.summary.lists[0].preset_id = "kinopub-core"
+    expect(getCatalogSetupInstallState(result).singleListUpdate).toBe(false)
+    result.candidate_revision = "b".repeat(64)
+    expect(getCatalogSetupInstallState(result).singleListUpdate).toBe(true)
+    expect(
+      getCatalogSetupInstallState(preview([true], true)).singleListUpdate
+    ).toBe(false)
+    expect(getCatalogSetupInstallState(preview([false])).singleListUpdate).toBe(
+      false
+    )
+  })
+
   test("uses equal authoritative revisions for an unchanged candidate", () => {
     const result = preview([true, true])
     expect(getCatalogSetupInstallState(result).noChanges).toBe(true)

@@ -4,6 +4,7 @@ import {
   newUpdateAttempt,
   observeUpdateProgress,
   parseUpdateProgress,
+  resumeUpdateAttempt,
   saveUpdateAttempt,
   updateAttemptNotice,
   updateHttpStatus,
@@ -41,6 +42,37 @@ const running = (updated_at?: number): UpdateProgress => ({
 })
 
 describe("software update attempt lifecycle", () => {
+  test("a CLI lock with the previous web result must not resume a 0% dialog", () => {
+    const saved = storage()
+    const old = {
+      ...newUpdateAttempt("update", "v3.5.0-20261213104530", 1796478553, 1000),
+      accepted: true,
+      lastUpdatedAt: 1796478553,
+    }
+    saveUpdateAttempt(saved, old)
+    expect(resumeUpdateAttempt(loadUpdateAttempt(saved), 2000)).toBeNull()
+    const passive = { ...old, watchOnly: true as const }
+    saveUpdateAttempt(saved, passive)
+    expect(loadUpdateAttempt(saved)).toBeNull()
+    const fresh = observeUpdateProgress(passive, running(1796478554))
+    expect(fresh.apply).toBe(true)
+    saveUpdateAttempt(saved, fresh.attempt)
+    expect(loadUpdateAttempt(saved)).toBeNull()
+  })
+
+  test("keep a pending POST across login but rediscover expired operations", () => {
+    for (const kind of ["update", "rollback"] as const) {
+      const request = newUpdateAttempt(kind, "", 100, 1000)
+      for (const accepted of [true, false]) {
+        const pending = { ...request, accepted }
+        expect(resumeUpdateAttempt(pending, 2000)).toEqual(pending)
+        const active = observeUpdateProgress(pending, running(101)).attempt
+        expect(resumeUpdateAttempt(active, 2000)).toEqual(active)
+        expect(resumeUpdateAttempt(active, active.pollUntil)).toBeNull()
+      }
+    }
+  })
+
   test("accepted → 40% → connection loss → auth remount → verified completion", () => {
     const saved = storage()
     const original = {

@@ -5,6 +5,7 @@ import react from "@vitejs/plugin-react"
 import viteCompression from "vite-plugin-compression"
 import { constants } from "zlib"
 import { defineConfig } from "vite"
+import { panelBudget } from "./scripts/panel-budget"
 
 const textAssetPattern =
   /\.(html?|css|js|mjs|cjs|jsx|ts|tsx|json|svg|txt|xml|wasm|map)$/i
@@ -52,6 +53,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     tailwindcss(),
+    panelBudget(),
     viteCompression({
       algorithm: "gzip",
       ext: ".gz",
@@ -85,7 +87,8 @@ export default defineConfig(({ mode }) => ({
           if (id.includes("i18next")) {
             return "vendor-i18n"
           }
-          return "vendor"
+          // Let Vite keep editor- and dashboard-only libraries off the login path.
+          return undefined
         },
       },
     },

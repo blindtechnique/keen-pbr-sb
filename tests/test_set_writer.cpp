@@ -859,6 +859,16 @@ TEST_CASE("set_writer: ipset add v6 permanent-timeout field present") {
     CHECK(to_vec(b) == expected);
 }
 
+TEST_CASE("set_writer: ipset without timeout extension omits the timeout attribute") {
+    for (auto item : {v4_add(0), v6_add(0)}) {
+        MsgBuilder permanent, untimed;
+        build_ipset_add(permanent, 7, item, false);
+        item.untimed_set = true;
+        build_ipset_add(untimed, 7, item, false);
+        CHECK(to_vec(untimed).size() + 8 == to_vec(permanent).size());
+    }
+}
+
 TEST_CASE("set_writer: ipset add timeout 0 is still sent") {
     MsgBuilder b;
     build_ipset_add(b, 7, v4_add(0), true);

@@ -1,5 +1,8 @@
 #include "../src/health/tunnel_probe_task.hpp"
 #include "../src/daemon/tunnel_probe_route.hpp"
+#include "../src/health/tunnel_probe_report.hpp"
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <doctest/doctest.h>
 
@@ -363,6 +366,7 @@ TEST_CASE("probe follows applied list rule, never the stale provisioning outboun
     Outbound group;
     group.type = OutboundType::URLTEST;
     group.tag = "awg_bound";
+    group.display_name = "AWG bound";
     config.outbounds->push_back(group);
     for (const auto* tag : {"primary", "reserve"}) {
         Outbound member;
@@ -391,7 +395,38 @@ TEST_CASE("probe follows applied list rule, never the stale provisioning outboun
     auto resolve = [&] { return resolve_applied_tunnel_probe_setup(config, runtime); };
     REQUIRE(resolve().setup);
     CHECK(resolve().setup->interface == "dev_primary");
+    CHECK(resolve().setup->notice_route == "AWG bound");
     CHECK(config.tunnel_probe->outbound.value() == "tr_9786265a");
+
+    SUBCASE("day and night share the probe list, wait for the published switch") {
+        constexpr std::time_t boundary = 4 * 86400 + 15 * 3600;
+        config.route->rules->front().active_window = "1234567@09:00-18:00+03:00";
+        rule.active_window = "1234567@18:00-09:00+03:00";
+        rule.outbound = "reserve";
+        config.route->rules->push_back(rule);
+        auto night = state;
+        night.rule_index = 1;
+        night.outbound_tag = "reserve";
+        night.action_type = RuleActionType::Skip;
+        night.fwmark = 0;
+        fw.set_rules({state, night});
+        auto at = [&](auto when) { return resolve_applied_tunnel_probe_setup(config, runtime, when); };
+        REQUIRE(at(boundary - 1).setup);
+        CHECK(at(boundary - 1).setup->interface == "dev_primary");
+        CHECK(at(boundary).refusal == TunnelProbeRefusal::route_unavailable);
+        state.action_type = RuleActionType::Skip;
+        state.fwmark = 0;
+        fw.set_rules({state, night});
+        CHECK(at(boundary).refusal == TunnelProbeRefusal::route_unavailable);
+        night.action_type = RuleActionType::Mark;
+        night.fwmark = 12;
+        fw.set_rules({state, night});
+        REQUIRE(at(boundary).setup);
+        CHECK(at(boundary).setup->interface == "dev_reserve");
+        config.route->rules->pop_back();
+        fw.set_rules({state});
+        CHECK(at(boundary).refusal == TunnelProbeRefusal::no_active_list_route);
+    }
 
     SUBCASE("selected device changes in flight") {
         World world;
@@ -482,6 +517,68 @@ TEST_CASE("pass: stops on nfqws2's configuration rather than guessing") {
     CHECK_FALSE(outcome.ran);
     CHECK(outcome.source_error == NfqwsScanSourceError::config_unreadable);
     CHECK(world.probed.empty());
+}
+
+TEST_CASE("diagnostic responses do not turn HTTP errors into routing evidence") {
+    IpObservation item{};
+    DifferentialProbeReport report;
+    report.direct = {PathOutcome::unreachable, 0, "private text", "timeout"};
+    report.tunnel = {PathOutcome::reachable, 404, ""};
+    for (int i = 0; i < 2; ++i)
+        CHECK_FALSE(IpObservations::record(item, report, false, true, 100+i));
+    CHECK(item.direct_result == "timeout");
+    CHECK(item.tunnel_http == 404);
+    CHECK(item.differences == 0);
+    report.tunnel = {PathOutcome::unattributed, 0, ""};
+    CHECK_FALSE(IpObservations::record(item, report, false, true, 102));
+    CHECK_FALSE(item.tunnel_http);
+    CHECK(item.tunnel_result == "unknown");
+    for (const auto* failure : {"bind", "tls", "resolve"}) {
+        report.tunnel.failure_kind = failure;
+        CHECK_FALSE(IpObservations::record(item, report, false, true, 105));
+        CHECK(item.tunnel_result == failure);
+        CHECK(item.differences == 0);
+    }
+    report.tunnel = {PathOutcome::reachable, 200, ""};
+    for (int i = 0; i < 2; ++i)
+        CHECK_FALSE(IpObservations::record(item, report, true, true, 200+i));
+    CHECK(item.status == "observing");
+}
+
+TEST_CASE("probe provenance survives restart but never crosses lists or revives removed entries") {
+    char path[] = "/tmp/kpbr-probe-proof-XXXXXX";
+    const auto fd = ::mkstemp(path);
+    REQUIRE(fd >= 0);
+    ::close(fd);
+    configure_probe_evidence(path);
+    TunnelProbeReport report;
+    report.list_name = "auto";
+    report.list_file = "/test/auto";
+    report.outbound = "group1";
+    report.registry_required = false;
+    for (int i = 0; i < 300; ++i) report.routed.push_back(std::to_string(i) + ".example");
+    CHECK(publish_tunnel_probe_report(report));
+    configure_probe_evidence("");
+    CHECK(recent_probe_additions("auto", "/test/auto").empty());
+    configure_probe_evidence(path);
+    auto rows = recent_probe_additions("auto", "/test/auto");
+    REQUIRE(rows.size() == 300);
+    CHECK(rows.front().outbound == "group1");
+    CHECK_FALSE(rows.front().registry_required);
+    CHECK(recent_probe_additions("new", "/test/auto").empty());
+    CHECK(recent_probe_additions("auto", "/test/new").empty());
+    CHECK(forget_probe_evidence("auto", "/test/auto", "0.example"));
+    configure_probe_evidence(path);
+    CHECK(recent_probe_additions("auto", "/test/auto").size() == 299);
+    struct stat mode{};
+    REQUIRE(::stat(path, &mode) == 0);
+    CHECK((mode.st_mode & 0777) == 0600);
+    std::ofstream(path) << "partial";
+    configure_probe_evidence(path);
+    CHECK(recent_probe_additions("auto", "/test/auto").empty());
+    configure_probe_evidence("");
+    publish_tunnel_probe_report({});
+    ::unlink(path);
 }
 
 TEST_CASE("IP observation: require a recent unambiguous original TCP tuple") {
@@ -594,6 +691,38 @@ TEST_CASE("IP comparisons: strict independent evidence, observation only, exclus
     world.now += 60001;
     CHECK(task.run(config).target_changed);
     CHECK(world.list_changed_calls == (append ? 1 : 0));
+}
+
+TEST_CASE("IP queue shares the fixed budget even behind a busy domain queue") {
+    World world;
+    world.with_nfqws_config();
+    for (int i = 0; i < 10; ++i)
+        world.files[kLogFile] += log_for("edge" + std::to_string(i) + ".example");
+    auto config = enabled_config();
+    config.tunnel_probe->ip_enabled = true;
+    config.tunnel_probe->ip_observe_only = true;
+    auto io = world.io(true);
+    io.observe_flow = [](const auto&, auto) -> std::optional<IpProbeTarget> {
+        return IpProbeTarget{"edge0.example", "8.8.8.8"};
+    };
+    TunnelProbeTask task(io);
+    SUBCASE("one slot alternates") {
+        config.tunnel_probe->max_probes_per_pass = 1;
+        CHECK(task.run(config).probed == 1);
+        CHECK(task.run(config).probed == 1);
+        REQUIRE(world.requests.size() == 2);
+        CHECK(world.requests[0].pinned_ip.empty());
+        CHECK(world.requests[1].pinned_ip == "8.8.8.8");
+    }
+    SUBCASE("reserve one slot only when a comparison is due") {
+        config.tunnel_probe->max_probes_per_pass = 3;
+        CHECK(task.run(config).probed == 3);
+        CHECK(task.run(config).probed == 3);
+        REQUIRE(world.requests.size() == 6);
+        for (std::size_t i = 0; i < world.requests.size(); ++i)
+            CHECK(world.requests[i].pinned_ip == (i == 2 ? "8.8.8.8" : ""));
+    }
+    CHECK(world.written.empty());
 }
 
 TEST_CASE("pass: an empty log is a reason to wait, not to act") {

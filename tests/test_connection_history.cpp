@@ -86,6 +86,27 @@ std::vector<api::ConnectionRecord> query_history(
 
 } // namespace
 
+TEST_CASE("traffic uses the current conntrack tuples, not duplicates or closed history") {
+    connection_detail::History history;
+    const std::string udp = "ipv6 10 udp 17 58 src=fd00::10 dst=2001:db8::1 sport=5678 dport=443 "
+        "packets=5 bytes=1800 src=2001:db8::1 dst=fd00::10 sport=443 dport=5678 "
+        "packets=20 bytes=28122 [ASSURED] mark=0 use=1\n";
+    std::istringstream first(udp + udp + tcp_line(3333, "ESTABLISHED", true));
+    connection_detail::update_history(history, first, {}, 0, 1000);
+    const auto sources = connection_detail::traffic_sources(history);
+    REQUIRE(sources.size() == 2);
+    CHECK(sources[0].at("counted") == 0);
+    CHECK_FALSE(sources[0].contains("tx_bytes"));
+    CHECK(sources[1].at("source") == "fd00::10");
+    CHECK(sources[1].at("flows") == 1);
+    CHECK(sources[1].at("tx_bytes") == "1800");
+    CHECK(sources[1].at("rx_bytes") == "28122");
+    std::istringstream next("");
+    connection_detail::update_history(history, next, {}, 0, 1001);
+    CHECK_FALSE(history.empty());
+    CHECK(connection_detail::traffic_sources(history).empty());
+}
+
 TEST_CASE("connection history classifies retained TCP shutdown states as inactive") {
     connection_detail::History history;
     const std::vector<std::string> terminal{
@@ -219,6 +240,11 @@ TEST_CASE("routing connections match canonical exact original destinations and p
     CHECK(selected.snapshot_available);
     CHECK(selected.snapshot_at == 100);
     CHECK(selected.total == 2);
+    const auto one = connection_detail::select_routing_connections(
+        history, observation, {"203.0.113.8", "2001:db8::8"}, "2001:DB8:0::2");
+    REQUIRE(one.total == 1);
+    REQUIRE(one.rows.size() == 1);
+    CHECK(one.rows.front().source == "2001:db8::2");
     REQUIRE(selected.rows.size() == 2);
     CHECK_FALSE(selected.truncated);
     const auto tcp = std::find_if(selected.rows.begin(), selected.rows.end(),
@@ -231,6 +257,10 @@ TEST_CASE("routing connections match canonical exact original destinations and p
     CHECK(tcp->state == "ESTABLISHED");
     CHECK(tcp->mark == 0x40001);
     CHECK(tcp->last_seen == 100);
+    CHECK(connection_detail::same_routing_address("2001:DB8:0:0:0:0:0:8", "2001:db8::8"));
+    CHECK_FALSE(connection_detail::same_routing_address("2001:db8::80", "2001:db8::8"));
+    CHECK_FALSE(connection_detail::same_routing_address("203.0.113.8", "::ffff:203.0.113.8"));
+    CHECK_FALSE(connection_detail::same_routing_address("unknown", "unknown"));
     CHECK(connection_detail::select_routing_connections(history, observation,
         {"203.0.113.80", "203.0.113.8/32", "192.168.1.2", "2001:db8::2",
          "::ffff:203.0.113.8", "2001:db8::80", std::string("203.0.113.8\0ignored", 19)})

@@ -454,6 +454,15 @@ void register_subscriptions_handler_impl(
 
             api::SubscriptionPreviewResponse response;
             response.document_kind = response_kind(plan.kind);
+            if (has_source) {
+                if (const auto delta = subscription_inventory_delta(source, plan)) {
+                    auto& counts = response.inventory_delta.emplace();
+                    counts.added = delta->added;
+                    counts.changed = delta->changed;
+                    counts.removed = delta->removed;
+                    counts.unchanged = delta->unchanged;
+                }
+            }
             response.expires_in_seconds = kPreviewTtl.count();
             response.preview_id = random_preview_token();
             const auto title_header = fetched.headers.find("profile-title");

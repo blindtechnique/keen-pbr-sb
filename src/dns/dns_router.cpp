@@ -1,5 +1,6 @@
 #include "dns_router.hpp"
 #include "doh_plan.hpp"
+#include "device_dns_plan.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -155,6 +156,9 @@ DnsServerRegistry::DnsServerRegistry(
         if (server.domains && !server.domains->empty()) direct_tags.insert(server.tag);
     for (const auto& tag : direct_tags)
         direct_targets_[tag] = make_targets({tag}, reserve_port);
+
+    const auto devices = dns_clients::make_policy(dns_config);
+    append_device_dns(proxy_groups_, doh_plan, devices, dns_clients::device_relays(devices));
 }
 
 std::vector<DnsServerConfig> DnsServerRegistry::make_targets(

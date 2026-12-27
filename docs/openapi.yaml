@@ -9,6 +9,69 @@ servers:
     description: Example local API address. Runtime default listen is `0.0.0.0:12121`.
 
 paths:
+  /api/observer:
+    get:
+      operationId: getObserverSummary
+      summary: Limited session dashboard without config, logs or credentials
+      responses:
+        "200":
+          description: Observer status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, resolver, draft]
+                properties:
+                  service: { type: string, enum: [running, stopped] }
+                  resolver:
+                    $ref: "#/components/schemas/RuntimeOutboundStatus"
+                  draft: { type: boolean }
+                  version: { type: string }
+                  runtime: { type: string }
+                  last_change: { type: integer, format: int64 }
+                  exits:
+                    type: object
+                    required: [total, healthy, degraded, unavailable]
+                    properties:
+                      total: { type: integer, minimum: 0 }
+                      healthy: { type: integer, minimum: 0 }
+                      degraded: { type: integer, minimum: 0 }
+                      unavailable: { type: integer, minimum: 0 }
+        "401":
+          description: Login required
+  /api/config/history:
+    get:
+      operationId: getConfigHistory
+      summary: Recent successful config changes, newest first, without user names or values
+      responses:
+        "200":
+          description: Last 32 changed saves
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [at, sections]
+                  properties:
+                    at: { type: integer, format: int64 }
+                    sections:
+                      type: array
+                      items:
+                        type: string
+                        enum: [route, dns, lists, daemon, outbounds, transports, other]
+                    details:
+                      type: array
+                      items:
+                        type: object
+                        required: [section, added, removed, modified]
+                        properties:
+                          section: { type: string }
+                          added: { type: integer, minimum: 0 }
+                          removed: { type: integer, minimum: 0 }
+                          modified: { type: integer, minimum: 0 }
+        "401":
+          description: Login required
   /api/health/service:
     get:
       summary: Service health and outbound status
@@ -791,6 +854,127 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+
+  /api/runtime/interfaces/ipv6-check:
+    post:
+      operationId: checkWanIpv6
+      summary: Test IPv6 reachability over a selected live interface
+      description: >
+        Manual diagnostic only. Defaults to TCP/443. Optional extended mode
+        checks DNS over HTTPS and HTTP/3 against fixed hosts on this WAN.
+        No caller-supplied destinations, automatic rerouting or config writes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [interface_name]
+              properties:
+                interface_name: { type: string, minLength: 1, maxLength: 15 }
+                extended: { type: boolean }
+      responses:
+        "200":
+          description: Separate results by protocol. Unsupported HTTP/3 is not a WAN failure.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [interface_name, attempts]
+                properties:
+                  interface_name: { type: string }
+                  attempts:
+                    type: array
+                    items:
+                      type: object
+                      required: [address, result, elapsed_ms]
+                      properties:
+                        address: { type: string }
+                        result:
+                          type: string
+                          enum: [connected, timeout, unreachable, bind_failed, unsupported, refused, failed]
+                        protocol: { type: string, enum: [tcp, doh, http3] }
+                        tls: { type: boolean }
+                        dns: { type: boolean }
+                        elapsed_ms: { type: integer, minimum: 0 }
+        "400":
+          description: Invalid or absent interface
+        "409":
+          description: Interface down or no global IPv6 address
+        "429":
+          description: An IPv6 check is already running or too recent
+        "503":
+          description: Interface inventory unavailable
+
+  /api/connections/traffic/day:
+    get:
+      operationId: getTrafficToday
+      summary: Observed byte and packet deltas for the current router-local day
+      description: >
+        Bounded, approximate RAM-only totals since the first sample of this day.
+        Reading this endpoint does not trigger a scan or change routing.
+      responses:
+        "200":
+          description: Counts are decimal strings, groups with no measured intervals are absent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, since, updated, rules_at, partial, rules_partial, devices, lists, rules]
+                properties:
+                  date: { type: string, example: "2026-01-02" }
+                  since: { type: integer, format: int64 }
+                  updated: { type: integer, format: int64 }
+                  rules_at: { type: integer, format: int64 }
+                  partial: { type: boolean }
+                  rules_partial: { type: boolean }
+                  devices:
+                    type: array
+                    items:
+                      type: object
+                      required: [source, tx_bytes, rx_bytes]
+                      properties:
+                        source: { type: string }
+                        tx_bytes: { type: string }
+                        rx_bytes: { type: string }
+                  lists:
+                    type: array
+                    items: { $ref: "#/components/schemas/TrafficDayCounter" }
+                  rules:
+                    type: array
+                    items: { $ref: "#/components/schemas/TrafficDayCounter" }
+        "503":
+          description: Sampler has not started yet
+
+  /api/connections/traffic:
+    get:
+      operationId: getDeviceTraffic
+      summary: Per-source traffic observed in the current bounded conntrack snapshot
+      responses:
+        "200":
+          description: Byte counts as decimal strings, missing accounting is not zero
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [snapshot_at, truncated, sources]
+                properties:
+                  snapshot_at: { type: integer, format: int64 }
+                  truncated: { type: boolean }
+                  sources:
+                    type: array
+                    items:
+                      type: object
+                      required: [source, flows, counted]
+                      properties:
+                        source: { type: string }
+                        flows: { type: integer, minimum: 1 }
+                        counted: { type: integer, minimum: 0 }
+                        tx_bytes: { type: string, pattern: '^[0-9]+$' }
+                        rx_bytes: { type: string, pattern: '^[0-9]+$' }
+        "503":
+          description: No current connection snapshot
 
   /api/runtime/interfaces:
     get:
@@ -2071,7 +2255,8 @@ paths:
       summary: Current shared notification feed
       description: >
         Last 200 log lines with stable identities and router-owned dismissals.
-        Dismissing a notice does not delete logs.
+        Includes unread counts of additions by the tunnel probe, grouped by
+        outbound. Dismissing a notice does not delete logs or change routing.
       operationId: getNotifications
       responses:
         "200":
@@ -2321,6 +2506,27 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ConnectionEntry"
+
+  /api/nfqws/service:
+    get:
+      summary: Live nfqws2 service state without editor data
+      description: >
+        Same process and NFQUEUE checks as GET /api/nfqws. Does not read
+        strategy contents, enumerate blobs, or inspect package metadata.
+      operationId: getNfqwsService
+      responses:
+        "200":
+          description: A running service requires both a process and an active queue.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [installed, running, process_running, queue_active]
+                properties:
+                  installed: { type: boolean }
+                  running: { type: boolean }
+                  process_running: { type: boolean }
+                  queue_active: { type: boolean }
 
   /api/nfqws:
     get:
@@ -2851,7 +3057,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/AuthCredentials"
+              oneOf:
+                - $ref: "#/components/schemas/AuthCredentials"
+                - type: object
+                  additionalProperties: false
+                  required: [observer_credentials]
+                  properties:
+                    observer_credentials:
+                      $ref: "#/components/schemas/AuthCredentials"
       responses:
         "200":
           description: >
@@ -4947,6 +5160,12 @@ components:
       type: object
       required: [enabled, provider, authenticated, trusted_local_connection]
       properties:
+        observer_available:
+          type: boolean
+          description: Supports opt-in read-only sessions at login.
+        observer_session:
+          type: boolean
+          description: Session restricted to observer summary and logout.
         enabled:
           type: boolean
           description: Authentication is required at all.
@@ -5446,10 +5665,36 @@ components:
                 Why the remote check failed while a cached release was still
                 returned. Empty when the check succeeded.
 
+    ProbeNotice:
+      type: object
+      required: [id, outbound, domains, ips]
+      properties:
+        id:
+          type: string
+          maxLength: 128
+          description: Acknowledge this exact batch via update_ids. Later additions are not included.
+        outbound:
+          type: string
+          description: Name of the selected route at the time of the additions, or empty for overflow.
+        domains:
+          type: integer
+          format: int64
+          minimum: 0
+        ips:
+          type: integer
+          format: int64
+          minimum: 0
+
     NotificationDismissalState:
       type: object
       required: [revision, log_ids, update_ids]
       properties:
+        probe_notices:
+          type: array
+          maxItems: 65
+          description: Unread additions across passes and restarts. No host names or IP addresses.
+          items:
+            $ref: "#/components/schemas/ProbeNotice"
         revision:
           type: integer
           format: int64
@@ -6038,6 +6283,15 @@ components:
       type: object
       required: [preview_id, document_kind, expires_in_seconds, candidates]
       properties:
+        inventory_delta:
+          type: object
+          description: Counts versus the last saved provider inventory; omitted without a usable baseline or document. No transport is changed by a preview.
+          required: [added, changed, removed, unchanged]
+          properties:
+            added: { type: integer, minimum: 0 }
+            changed: { type: integer, minimum: 0 }
+            removed: { type: integer, minimum: 0 }
+            unchanged: { type: integer, minimum: 0 }
         subscription_name:
           type: string
           description: Subscription title supplied by the provider, when available.
@@ -7219,9 +7473,9 @@ components:
     ClientDnsEnforcement:
       type: object
       description: >
-        Forces LAN clients to use the router's DNS. When enabled, plain DNS
-        (port 53) from inbound interfaces is transparently redirected to the
-        local resolver. DNS-over-TLS (port 853) is also blocked unless block_dot
+        Redirects plain DNS (port 53) from eligible LAN clients on inbound
+        interfaces to the local resolver, except for explicit device_servers
+        overrides. DNS-over-TLS (port 853) is also blocked unless block_dot
         is false. This does not prevent DNS-over-HTTPS on port 443 from bypassing
         domain-based routing; HTTPS cannot be blocked generically.
       properties:
@@ -7230,6 +7484,32 @@ components:
           nullable: true
           description: Master switch. Default false.
           example: true
+        device_servers:
+          type: array
+          maxItems: 32
+          description: >
+            Explicit per-client port-53 override. Source must be in only_clients.
+            Use a same-family external static server without detour, or a configured
+            DoH endpoint through its own local forwarder on a directly connected LAN.
+            Unassigned clients continue using normal router DNS.
+          items:
+            type: object
+            required: [client, server]
+            additionalProperties: false
+            properties:
+              client: { type: string, maxLength: 45 }
+              server: { type: string, maxLength: 24 }
+        only_clients:
+          type: array
+          description: >
+            Optional exact IPv4 or IPv6 source addresses for both DNS redirect
+            and DoT blocking. Omit for all eligible clients. Empty is invalid.
+          minItems: 1
+          maxItems: 32
+          uniqueItems: true
+          items:
+            type: string
+            maxLength: 45
         block_dot:
           type: boolean
           nullable: true
@@ -7242,6 +7522,16 @@ components:
       type: object
       required: [outbound]
       properties:
+        active_window:
+          type: string
+          description: >
+            Optional weekly window, ISO weekdays (Monday=1) and a fixed UTC
+            offset. Start inclusive, end exclusive. Overnight windows belong to
+            their starting day. Outside the window skip this rule. Time-based
+            routing is not a wall-clock access control or a client disconnect.
+          example: "12345@09:00-18:00+03:00"
+          maxLength: 25
+          pattern: '^[1-7]{1,7}@[0-2][0-9]:[0-5][0-9]-[0-2][0-9]:[0-5][0-9][+-][01][0-9]:[0-5][0-9]$'
         id:
           type: string
           pattern: "^[a-z][a-z0-9_]*$"
@@ -7665,6 +7955,18 @@ components:
         status:
           type: string
           description: pending, direct, inconclusive, observing, unconfirmed, or confirmed
+        direct_http:
+          type: integer
+          description: Last HTTPS response code on the direct path, omitted without a response.
+        tunnel_http:
+          type: integer
+          description: Last HTTPS response code on the selected tunnel, omitted without a response.
+        direct_result:
+          type: string
+          description: Last TCP HTTPS observation (response, redirect, timeout, connect, bind, tls, resolve, no_response, unknown).
+        tunnel_result:
+          type: string
+          description: Last TCP HTTPS observation (response, redirect, timeout, connect, bind, tls, resolve, no_response, unknown).
         observed_at_ms:
           type: integer
           format: int64
@@ -7996,6 +8298,9 @@ components:
       type: object
       required: [target]
       properties:
+        source_ip:
+          type: string
+          description: Optional literal client address for source-rule evaluation and observed connection filtering. Does not originate traffic as the client. Exclusive with active HTTP probes.
         target:
           type: string
           description: IP address or domain name to test routing for.
@@ -8305,8 +8610,8 @@ components:
       type: object
       required: [status, snapshot_at, scope, total, truncated, rules]
       description: >
-        Request-local read-only evidence for the actual realized rule and address
-        family. No periodic collection, counter reset, routing mutation or
+        Read-only evidence for the actual realized rule and address
+        family. No counter reset, routing mutation or
         traffic generation. An unreadable or ambiguous association is not zero
         traffic. This is not a per-site measurement or proof of connectivity.
       properties:
@@ -8337,6 +8642,13 @@ components:
       type: object
       required: [rule_index, name, outbound, outbound_name, enabled, ipv4, ipv6]
       properties:
+        source_match:
+          type: string
+          description: Source address expression from this applied rule. Not evidence of traffic from any specific client.
+        list_names:
+          type: array
+          items: { type: string }
+          description: Applied list identifiers; a shared counter cannot be attributed to a single list.
         rule_index:
           type: integer
           format: int64
@@ -8357,6 +8669,14 @@ components:
           $ref: "#/components/schemas/RoutingTestFirewallCounters"
         ipv6:
           $ref: "#/components/schemas/RoutingTestFirewallCounters"
+
+    TrafficDayCounter:
+      type: object
+      required: [name, packets, bytes]
+      properties:
+        name: { type: string }
+        packets: { type: string }
+        bytes: { type: string }
 
     RuleCountersResponse:
       type: object
@@ -8399,6 +8719,15 @@ components:
           items:
             $ref: "#/components/schemas/RoutingTestListMatch"
           description: Matches in locally available configured lists, including lists not attached to any route. Does not imply VPN routing.
+        group_member:
+          type: string
+          description: Leaf identified by the published family mark of the matched group, not a later URLTest selection or a client observation.
+        probe_reason:
+          type: string
+          description: For membership in probe_list only. membership means no recorded addition; registry, connectivity or ip_registry describes a recorded addition in this daemon session, not a new check.
+        probe_outbound:
+          type: string
+          description: Exit used at the time of the recorded probe, not necessarily today's selected group member.
         expected_rule_index:
           type: integer
           minimum: 0
@@ -8427,7 +8756,7 @@ components:
           example: "vpn"
         ok:
           type: boolean
-          description: true when expected_outbound equals actual_outbound.
+          description: Configured and realized exits agree, including a verified family member of the same group. Compare rule indices separately. Not proof of client connectivity.
           example: true
         evaluation:
           $ref: "#/components/schemas/RoutingTestEvaluation"
@@ -8556,6 +8885,17 @@ components:
       type: object
       required: [target, is_domain, config_scope, unapplied_draft, resolved_ips, warnings, results, rule_diagnostics, no_matching_rule]
       properties:
+        source_ip:
+          type: string
+          description: Client address used for this evaluation; only matching address-family targets are evaluated.
+        client_dns_scope:
+          type: string
+          description: Configured DNS policy (domain, list, device, router or unmanaged), not evidence of an actual client DNS request.
+        client_dns_servers:
+          type: array
+          items:
+            type: string
+          description: Server tags only. Never includes upstream URLs or credentials.
         http_probe:
           $ref: "#/components/schemas/RoutingTestHttpProbe"
         target:
@@ -8566,6 +8906,14 @@ components:
           type: boolean
           description: true when the target was interpreted as a domain name.
           example: true
+        probe_list:
+          type: string
+          description: Target list ID of the active tunnel probe configuration when a local match was found.
+        dns_unresolved:
+          type: array
+          items:
+            type: string
+          description: Record types (A or AAAA) for which the diagnostic resolver could not complete the query. Not evidence of an IPv6 outage.
         dns_source:
           type: string
           description: >
@@ -8574,7 +8922,7 @@ components:
             This does not identify a downstream dnsmasq upstream server or cache hit.
         dns_server:
           type: string
-          description: Explicit resolver address actually used by this check; absent for system resolution or invalid configuration.
+          description: Explicit resolver address actually used by this check; absent for system resolution or invalid configuration. Independent of client DNS policy.
         fwmark_mask:
           type: integer
           format: int64

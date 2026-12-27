@@ -96,6 +96,10 @@ struct TestRoutingEntry {
     // Optional WebUI-only observation, tied to the captured realized rule.
     // These are classifier totals, not traffic counters for this IP/site.
     std::optional<FirewallClassifierEvidence> firewall_counters;
+    // Family-specific leaf of the matched group, from the published mark.
+    std::optional<std::string> group_member;
+    std::optional<std::string> probe_reason;
+    std::optional<std::string> probe_outbound;
 };
 
 struct RuleIpDiagnostic {
@@ -132,10 +136,16 @@ struct TestRoutingResult {
     // The explicitly queried resolver, not an upstream behind local dnsmasq.
     std::optional<std::string> dns_server;
     std::uint32_t fwmark_mask{0};
-    // Explicit WebUI-only one-address HTTP observation. Default/CLI requests
-    // do not perform it; it remains visible if DNS no longer returns that IP.
+    // Explicit one-address router observation, never part of a device lookup.
     std::optional<RoutingHttpProbe> http_probe;
+    std::vector<std::string> dns_unresolved;
+    std::optional<std::string> probe_list;
+    std::optional<std::string> client_dns_scope;
+    std::vector<std::string> client_dns_servers;
 };
+
+// Keep the CLI's read-only snapshot small. No raw config or client addresses.
+nlohmann::json routing_cli_payload(const TestRoutingResult& result);
 
 // Compute expected (config+cache) and actual (kernel ipset/nftset) routing for
 // target. Daemon callers pass the backend captured with realized_rule_states;
@@ -146,7 +156,9 @@ TestRoutingResult compute_test_routing(const Config& config,
                                         const std::vector<RuleState>* realized_rule_states = nullptr,
                                         std::optional<RoutingTestDeadline> deadline = std::nullopt,
                                         std::optional<FirewallBackend> realized_firewall_backend = std::nullopt,
-                                        RoutingFibLookup fib_lookup = {});
+                                        RoutingFibLookup fib_lookup = {},
+                                        const OutboundMarkMap* realized_marks = nullptr,
+                                        const std::string& source_ip = {});
 
 #ifdef KEEN_PBR3_TESTING
 // Deterministic failure seams for exception-safety regressions. Each injected

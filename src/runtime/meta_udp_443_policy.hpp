@@ -41,9 +41,7 @@ struct MetaUdp443CleanupCandidates {
 
 inline bool meta_udp_443_messages_first_enabled(
     const Config& config) noexcept {
-    const auto daemon = config.daemon.value_or(DaemonConfig{});
-    return daemon.meta_udp443_policy.value_or(
-               api::MetaUdp443Policy::BALANCED) ==
+    return config.daemon && config.daemon->meta_udp443_policy ==
            api::MetaUdp443Policy::MESSAGES_FIRST;
 }
 
@@ -88,10 +86,11 @@ inline MetaUdp443PolicySelection resolve_meta_udp_443_policy_selection(
     }
 
     std::set<std::string> authoritative_lists;
-    for (const auto& [list_name, list] :
-         config.lists.value_or(std::map<std::string, ListConfig>{})) {
-        if (list.catalog_identity == kWhatsappIpCatalogIdentity) {
-            authoritative_lists.insert(list_name);
+    if (config.lists) {
+        for (const auto& [list_name, list] : *config.lists) {
+            if (list.catalog_identity == kWhatsappIpCatalogIdentity) {
+                authoritative_lists.insert(list_name);
+            }
         }
     }
 

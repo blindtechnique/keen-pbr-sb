@@ -199,7 +199,7 @@ export function ListSourcePreviewResult({
         ))}
       </dl>
       {result.entries.length > 0 ? (
-        <details className="rounded-md border border-border p-2">
+        <details className="min-w-0 space-y-2">
           <summary className="cursor-pointer text-sm font-medium">
             {t("listSourcePreview.entries", {
               count: Math.min(result.entries.length, 50),
@@ -232,7 +232,7 @@ export function ListSourcePreviewResult({
         </p>
       )}
       {result.errors.length > 0 ? (
-        <details className="rounded-md border border-border p-2">
+        <details className="min-w-0 space-y-2">
           <summary className="cursor-pointer text-sm font-medium">
             {t("listSourcePreview.errorsTitle", {
               count: result.invalid_entries,
@@ -279,7 +279,7 @@ export function CatalogSourcePreviews({
   if (sources.length === 0) return null
   return (
     <details
-      className="rounded-md border border-border p-3"
+      className="min-w-0 space-y-2"
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >

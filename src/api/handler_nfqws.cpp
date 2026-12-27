@@ -1,8 +1,10 @@
 #ifdef WITH_API
 
 #include "handler_nfqws.hpp"
+#include "nfqws_catalog.hpp"
 #include "config_validation_json.hpp"
 #include "handler_backup.hpp"
+#include "handler_connections.hpp"
 #include "maintenance_api.hpp"
 #include "../update/component_capture.hpp"
 #include "../update/nfqws_script_effects.hpp"
@@ -21,6 +23,7 @@
 #include "../util/network_routes.hpp"
 #include "../util/nfqws_config.hpp"
 #include "../util/nfqws_file_writer.hpp"
+#include "../util/nfqws_edit_state.hpp"
 #include "../util/nfqws_rotator_state.hpp"
 #include "../util/nfqws_cdn.hpp"
 #include "../util/nfqws_strategy_assets.hpp"
@@ -59,6 +62,10 @@ namespace keen_pbr3 {
 namespace {
 
 namespace fs = std::filesystem;
+using nfqws_catalog::active_strategy_name;
+using nfqws_catalog::append_files;
+using nfqws_catalog::generated_default_strategy;
+using nfqws_catalog::natural_less;
 constexpr const char* kBinary = "/opt/usr/bin/nfqws2";
 constexpr const char* kInit = "/opt/etc/init.d/S51nfqws2";
 // Where a scripted install renames the init script to while the package's
@@ -260,16 +267,14 @@ NfqwsFileWriteResult save_nfqws_file(
     }
 }
 
-std::string rollback_strategy_name(const std::string& content) {
-    return "before-edit-" + Sha256::hex(content).substr(0, 16);
-}
-
 // A rollback is a regular user strategy, not a rotating package restore
 // point. Never replace an edited copy, follow a link or expose private
 // parameters from the live configuration through a world-readable file.
 std::string preserve_active_strategy(const std::string& previous,
-                                     const fs::path& directory = kUserStrategies) {
-    const auto name = rollback_strategy_name(previous);
+                                     const fs::path& directory = kUserStrategies,
+                                     const std::string& source = {}) {
+    const auto name = source.empty() ? nfqws_edits::rollback_name(previous)
+                                    : nfqws_edits::revision_id(source, previous, std::time(nullptr));
     const auto path = directory / (name + ".conf");
     const auto status = fs::symlink_status(path);
     if (fs::exists(status)) {
@@ -359,9 +364,6 @@ NfqwsStrategyDeleteOutcome delete_nfqws_strategy(
     return outcome;
 }
 
-bool generated_default_strategy(const std::string& name) {
-    return name.rfind("default (", 0) == 0;
-}
 
 bool automatic_wan_strategy(const std::string& name) {
     std::error_code ec;
@@ -473,38 +475,6 @@ std::string read_file(const fs::path& path, std::size_t limit) {
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
-bool natural_less(const std::string& lhs, const std::string& rhs) {
-    std::size_t left = 0;
-    std::size_t right = 0;
-    while (left < lhs.size() && right < rhs.size()) {
-        const auto lch = static_cast<unsigned char>(lhs[left]);
-        const auto rch = static_cast<unsigned char>(rhs[right]);
-        if (std::isdigit(lch) && std::isdigit(rch)) {
-            std::size_t lend = left;
-            std::size_t rend = right;
-            while (lend < lhs.size() && std::isdigit(static_cast<unsigned char>(lhs[lend]))) ++lend;
-            while (rend < rhs.size() && std::isdigit(static_cast<unsigned char>(rhs[rend]))) ++rend;
-            auto lsignificant = left;
-            auto rsignificant = right;
-            while (lsignificant + 1 < lend && lhs[lsignificant] == '0') ++lsignificant;
-            while (rsignificant + 1 < rend && rhs[rsignificant] == '0') ++rsignificant;
-            const auto ldigits = lend - lsignificant;
-            const auto rdigits = rend - rsignificant;
-            if (ldigits != rdigits) return ldigits < rdigits;
-            const auto numeric_compare = lhs.compare(lsignificant, ldigits, rhs, rsignificant, rdigits);
-            if (numeric_compare != 0) return numeric_compare < 0;
-            left = lend;
-            right = rend;
-            continue;
-        }
-        const auto lower_left = static_cast<unsigned char>(std::tolower(lch));
-        const auto lower_right = static_cast<unsigned char>(std::tolower(rch));
-        if (lower_left != lower_right) return lower_left < lower_right;
-        ++left;
-        ++right;
-    }
-    return lhs.size() < rhs.size();
-}
 
 std::pair<fs::path, std::string> file_path(const std::string& category,
                                            const std::string& name) {
@@ -1630,7 +1600,7 @@ nlohmann::json nfqws_upgrade_capability(
     };
 }
 
-std::vector<pid_t> nfqws_processes();
+std::vector<pid_t> nfqws_processes(bool first_only = false);
 
 std::optional<std::string> hash_nfqws_process_image(pid_t pid) {
     // /proc/<pid>/exe is intentionally a kernel-owned symlink. The generic
@@ -1857,7 +1827,7 @@ void describe_package_change(std::string& output,
     output += "\n";
 }
 
-std::vector<pid_t> nfqws_processes() {
+std::vector<pid_t> nfqws_processes(bool first_only) {
     std::vector<pid_t> result;
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator("/proc", ec)) {
@@ -1875,10 +1845,22 @@ std::vector<pid_t> nfqws_processes() {
 
         try {
             result.push_back(static_cast<pid_t>(std::stol(name)));
+            if (first_only) break;
         } catch (const std::exception&) {
         }
     }
     return result;
+}
+
+// active_strategy identifies the file on disk, not necessarily the argv
+// of an already running process. Keep that distinction across page reloads.
+nfqws_edits::Pending& pending_config() {
+    static nfqws_edits::Pending marker("/var/run/keen-pbr-nfqws-pending");
+    return marker;
+}
+
+void mark_config_pending() {
+    pending_config().mark(nfqws_processes());
 }
 
 // nfqws2.conf carries the queue the daemon binds to. Hardcoding 300 makes the
@@ -2228,99 +2210,6 @@ bool restore_nfqws_capture_after_failed_upgrade(
     return runtime_restored;
 }
 
-void append_files(nlohmann::json& files, const fs::path& directory,
-                  const std::string& category, const std::string& suffix,
-                  bool removable) {
-    std::error_code ec;
-    if (!fs::is_directory(directory, ec)) return;
-    for (const auto& entry : fs::directory_iterator(directory, ec)) {
-        if (!entry.is_regular_file(ec)) continue;
-        const auto name = entry.path().filename().string();
-        if (name.size() < suffix.size() || name.substr(name.size() - suffix.size()) != suffix) continue;
-        if (category == "log" && name.rfind("nfqws", 0) != 0) continue;
-        files.push_back({{"name", name}, {"category", category},
-                         {"removable", removable}, {"size", entry.file_size(ec)}});
-    }
-}
-
-std::set<std::string> deleted_strategies() {
-    std::set<std::string> result;
-    std::error_code ec;
-    const auto directory = fs::path(kUserStrategies) / ".deleted";
-    if (!fs::is_directory(directory, ec)) return result;
-    for (const auto& entry : fs::directory_iterator(directory, ec))
-        if (entry.is_regular_file(ec)) result.insert(entry.path().filename().string());
-    return result;
-}
-
-nlohmann::json list_strategies() {
-    nlohmann::json result = nlohmann::json::array();
-    const auto deleted = deleted_strategies();
-    std::set<std::string> names;
-    std::error_code ec;
-    if (fs::is_directory(kBuiltinStrategies, ec)) {
-        for (const auto& entry : fs::directory_iterator(kBuiltinStrategies, ec)) {
-            if (!entry.is_directory(ec)) continue;
-            const auto name = entry.path().filename().string();
-            const auto config = entry.path() / "nfqws2.conf";
-            if (!valid_name(name, true) || deleted.count(name) || !fs::is_regular_file(config, ec)) continue;
-            const auto override_path = fs::path(kUserStrategies) / (name + ".conf");
-            const bool overridden = fs::is_regular_file(override_path, ec);
-            const auto packaged_content = read_file(config);
-            const auto content =
-                overridden ? read_file(override_path) : packaged_content;
-            // Applying a built-in creates an override that may differ only by
-            // the generated WAN list or our owned telemetry arguments. Keep
-            // that exact semantic copy canonical, but never let a copied
-            // marker hide a real user edit as an approved profile.
-            bool canonical = true;
-            if (overridden) {
-                const auto expected = render_wan_interfaces(packaged_content);
-                canonical = nfqws_config_matches_packaged_strategy(
-                    nfqws_config_without_version_metadata(content),
-                    nfqws_config_without_version_metadata(packaged_content),
-                    nfqws_config_without_version_metadata(expected));
-            }
-            result.push_back({{"name", name}, {"builtin", true}, {"overridden", overridden},
-                              {"canonical", canonical}, {"content", content}});
-            names.insert(name);
-        }
-    }
-    if (fs::is_directory(kUserStrategies, ec)) {
-        for (const auto& entry : fs::directory_iterator(kUserStrategies, ec)) {
-            if (!entry.is_regular_file(ec) || entry.path().extension() != ".conf") continue;
-            const auto name = entry.path().stem().string();
-            if (!valid_name(name, true) || names.count(name) || deleted.count(name)) continue;
-            result.push_back({{"name", name}, {"builtin", false}, {"overridden", false},
-                              {"canonical", false},
-                              {"content", read_file(entry.path())}});
-        }
-    }
-    std::sort(result.begin(), result.end(), [](const auto& lhs, const auto& rhs) {
-        return natural_less(lhs.at("name").template get<std::string>(),
-                            rhs.at("name").template get<std::string>());
-    });
-    return result;
-}
-
-std::string active_strategy_name(const std::string& active,
-                                 const nlohmann::json& strategies) {
-    std::string fallback;
-    for (const auto& strategy : strategies) {
-        const auto& name = strategy.at("name").get_ref<const std::string&>();
-        const auto& saved = strategy.at("content").get_ref<const std::string&>();
-        const auto expected = automatic_wan_strategy(name)
-                                  ? render_wan_interfaces(saved) : saved;
-        if (!nfqws_config_matches_packaged_strategy(active, saved, expected)) continue;
-
-        // Keep the normal display order for ties. Only an unmodified automatic
-        // copy is a fallback; a user can also name or edit a before-edit-* file.
-        if (name.rfind("before-edit-", 0) != 0 || name != rollback_strategy_name(saved))
-            return name;
-        if (fallback.empty()) fallback = name;
-    }
-    return fallback;
-}
 
 fs::path strategy_source(const std::string& name) {
     if (!valid_name(name, true)) throw ApiError("invalid strategy name", 400);
@@ -3494,21 +3383,1231 @@ NfqwsRetentionBackfillResult run_nfqws_retention_backfill(
     }
 }
 
+namespace {
+struct NfqwsLiveState {
+    bool installed;
+    std::vector<pid_t> processes;
+    bool queue_active;
+
+    bool running() const { return !processes.empty() && queue_active; }
+};
+
+NfqwsLiveState read_nfqws_live_state(bool first_only = false) {
+    std::error_code ec;
+    const bool installed = fs::is_regular_file(kBinary, ec);
+    return {installed, installed ? nfqws_processes(first_only) : std::vector<pid_t>{},
+            installed && nfqueue_active(configured_nfqueue_num())};
+}
+
+// Keep a single lock order across package operations: maintenance lease
+// first, process-local mutex second. Both live until the action returns,
+// including all compensating work in the action's exception handlers.
+class NfqwsPackageGuard {
+public:
+    NfqwsPackageGuard(ApiContext& ctx, const char* operation)
+        : lease_(acquire(ctx, operation)), lock_(nfqws_operation_mutex()) {}
+
+private:
+    static std::unique_ptr<MaintenanceLease> acquire(ApiContext& ctx, const char* operation) {
+        try {
+            return ctx.acquire_maintenance_lease(operation);
+        } catch (const MaintenanceLockError& error) {
+            throw_maintenance_api_error(error);
+        }
+    }
+
+    std::unique_ptr<MaintenanceLease> lease_;
+    std::lock_guard<std::mutex> lock_;
+};
+
+std::string nfqws_package_install(ApiContext& ctx, const std::optional<SelectedNfqws>& selected) {
+    // Capture only a genuinely fresh postinst default, never relabel
+    // an operator's pre-existing configuration as the stock strategy.
+    std::error_code initial_config_error;
+    const auto initial_config_status = fs::symlink_status(
+        fs::path(kConfigDir) / "nfqws2.conf", initial_config_error);
+    const bool remember_initial_default =
+        initial_config_status.type() == fs::file_type::not_found &&
+        (!initial_config_error || initial_config_error == std::errc::no_such_file_or_directory);
+    // A fresh installation for a router that does not have the
+    // package: the same lease, the same lock order and the same
+    // verified download path as the upgrade. What it does not have
+    // is a pre-mutation world to capture - nothing is installed -
+    // so the honest rollback of a failed fresh install is removal,
+    // back to the nothing that was there.
+    const NfqwsPackageGuard guard(ctx, "nfqws-install");
+    std::error_code presence_error;
+    if (fs::is_regular_file(kBinary, presence_error) ||
+        fs::is_regular_file(kOpkgPackageFileList, presence_error)) {
+        // The opkg file list alone also refuses: it means opkg
+        // still holds a record of this package, and installing over
+        // a record is the package manager's decision to make
+        // through upgrade, not this action's.
+        throw ApiError(
+            "nfqws2 is already installed, or opkg still holds its "
+            "package record; use the upgrade action, or repair the "
+            "package record manually",
+            409);
+    }
+    const auto journal = read_component_transaction(kNfqwsJournal);
+    if (journal.state != ComponentTransactionState::none) {
+        throw ApiError(
+            std::string("a previous nfqws2 package operation did not "
+                        "finish (") +
+                component_transaction_state_name(journal.state) +
+                "); inspect the component before installing",
+            409);
+    }
+    TransactionProgress progress(ctx, "install");
+    ComponentTransactionRecord record;
+    record.component = kNfqwsPackage;
+    record.operation = "install";
+    record.phase = ComponentTransactionPhase::started;
+    record.started_at = static_cast<std::int64_t>(std::time(nullptr));
+    record.owner_is_operation_process = false;
+    write_nfqws_transaction(record);
+
+    // The install ends with the service started - by this action
+    // after verification when the install ran scripted, by the
+    // package's own postinst on the plain fallback - so the
+    // firewall graph must be reconciled whatever happens past this
+    // point.
+    NfqwsNetfilterRefreshGuard refresh_guard(ctx);
+    progress.step("install");
+    const auto result = run_bounded_nfqws_opkg_install(
+        run_nfqws_package_command, {}, kNfqwsFeedConf,
+        [&](const BoundedOpkgUpgradeResult& prepared) {
+            // Verified and staged; nothing mutated yet. The journal
+            // must say "mutating" durably before opkg install may
+            // run - a mutation nobody can later read about is what
+            // this path exists to prevent.
+            record.target_version = prepared.target_version;
+            record.phase = ComponentTransactionPhase::mutating;
+            try {
+                write_nfqws_transaction(record);
+            } catch (...) {
+                return false;
+            }
+            return true;
+        }, selected);
+    std::string output = result.output;
+    bool journal_cleared = false;
+
+    if (result.termination_uncertain) {
+        output +=
+            "\nThe package-manager process tree could not be proven "
+            "stopped. The durable transaction record was retained; "
+            "stop/inspect the process tree and repair the package "
+            "state manually.\n";
+        progress.finish("termination_uncertain");
+        return nlohmann::json{{"ok", false},
+                              {"output", output},
+                              {"installed", false},
+                              {"journal_cleared", false}}
+            .dump();
+    }
+    if (!result.install_started) {
+        // Prerequisites or verification refused; the component was
+        // never touched and the journal has nothing to guard.
+        journal_cleared = clear_nfqws_transaction();
+        if (!journal_cleared) {
+            output += "\nThe transaction record could not be "
+                      "cleared; the next package operation will "
+                      "refuse until it is inspected.\n";
+        }
+        progress.finish("failed");
+        return nlohmann::json{{"ok", false},
+                              {"output", output},
+                              {"installed", false},
+                              {"journal_cleared", journal_cleared}}
+            .dump();
+    }
+
+    progress.step("verify");
+    record.phase = ComponentTransactionPhase::verifying;
+    try {
+        write_nfqws_transaction(record);
+    } catch (const std::exception& error) {
+        output += std::string("\nThe verifying phase could not be "
+                              "journaled: ") +
+                  error.what() + "\n";
+    }
+    std::string installed_now;
+    try {
+        installed_now = installed_version();
+    } catch (...) {
+    }
+    const bool component_broken =
+        result.status != 0 || installed_now.empty() ||
+        (!result.target_version.empty() &&
+         installed_now != result.target_version);
+
+    if (!component_broken) {
+        if (remember_initial_default) {
+            try {
+                bool durable = true;
+                const auto name = save_default_strategy_content(
+                    read_file(fs::path(kConfigDir) / "nfqws2.conf"), durable);
+                output += "Initial nfqws2 configuration saved as " + name + ".\n";
+            } catch (const std::exception& error) {
+                // Catalog bookkeeping must not undo a working install.
+                output += std::string("Could not save the initial strategy: ") + error.what() + "\n";
+            }
+        }
+        record.phase = ComponentTransactionPhase::verified;
+        try {
+            write_nfqws_transaction(record);
+        } catch (const std::exception& error) {
+            output += std::string("\nThe verified phase could not "
+                                  "be journaled: ") +
+                      error.what() + "\n";
+        }
+        // A scripted install suppressed the package's own start; a
+        // fresh install ends with the service running, so start it
+        // now that the package is verified. A start that fails does
+        // not un-install a verified package - the package's own
+        // postinst ignores its start's outcome the same way - it is
+        // reported and left to the operator, with the component
+        // installed and stopped.
+        if (result.scripted) {
+            progress.step("start");
+            int start_status = 0;
+            output += "\nStarting nfqws2 under the transaction (the "
+                      "package's own start was suppressed).\n";
+            output += run_nfqws_service_command("start",
+                                                start_status);
+            output += start_status == 0
+                          ? "nfqws2 started.\n"
+                          : "nfqws2 did not start cleanly; check "
+                            "its configuration and logs.\n";
+        }
+        // The file just installed becomes the exact copy of the
+        // installed version - retention from day one, while the
+        // feed still serves these bytes.
+        try {
+            ComponentIpkStore store(kComponentStoreRoot,
+                                    kNfqwsPackage);
+            store.promote_candidate();
+            output += "Exact copy of " + installed_now +
+                      " retained for future rollback.\n";
+        } catch (const std::exception& error) {
+            output += std::string("The installed package's exact "
+                                  "copy could not be retained: ") +
+                      error.what() + "\n";
+        }
+        (void)cached_exact_previous_ipk(installed_now,
+                                        /*force=*/true);
+        journal_cleared = clear_nfqws_transaction();
+        output +=
+            "\nInstalled nfqws2 version: " + installed_now + "\n";
+        if (!journal_cleared) {
+            output += "The transaction record could not be cleared; "
+                      "package operations stay blocked until it is "
+                      "inspected.\n";
+        }
+        progress.finish(journal_cleared ? "completed"
+                                        : "journal_retained");
+        return nlohmann::json{{"ok", journal_cleared},
+                              {"output", output},
+                              {"installed", true},
+                              {"installed_version", installed_now},
+                              {"journal_cleared", journal_cleared}}
+            .dump();
+    }
+
+    // The rollback of a fresh install is removal: the pre-install
+    // state was "not installed", and that is a state this router is
+    // known to work in. Its own step name, because the page's
+    // "rollback" wording talks about restoring saved files, and
+    // nothing is being restored here.
+    progress.step("remove");
+    output += "\nThe installation did not verify; removing the "
+              "package to return to the pre-install state.\n";
+    int remove_status = -1;
+    bool remove_timed_out = false;
+    bool remove_uncertain = false;
+    (void)run_annotated_package_command(
+        run_nfqws_package_command,
+        {nfqws_package_options({}).opkg, "remove", kNfqwsPackage},
+        nfqws_package_options({}).timeouts, {}, output,
+        remove_status, remove_timed_out, remove_uncertain);
+    bool removed = false;
+    if (!remove_uncertain && !remove_timed_out) {
+        std::string after;
+        try {
+            after = installed_version();
+        } catch (...) {
+        }
+        // The proof is the post-state, not opkg's exit code: a
+        // remove of a package opkg never registered answers
+        // non-zero while the state may still be clean. All three
+        // traces must be gone - the status entry, the binary, and
+        // opkg's file list, which is written during unpack and is
+        // exactly what a crashed install leaves behind. A leftover
+        // list would make every retry refuse as "already
+        // installed", so "removed" must not be claimed over it.
+        std::error_code trace_error;
+        removed = after.empty() &&
+                  !fs::is_regular_file(kBinary, trace_error) &&
+                  !fs::is_regular_file(kOpkgPackageFileList,
+                                       trace_error);
+    }
+    try {
+        ComponentIpkStore store(kComponentStoreRoot, kNfqwsPackage);
+        store.discard(IpkSlot::candidate);
+    } catch (...) {
+    }
+    if (removed) {
+        // opkg removes only registered paths; the held-aside init
+        // script copy a failed scripted install can leave is ours
+        // to clean. It must not survive the journal below: with no
+        // journal, boot recovery would later read a stale held name
+        // as evidence of an interrupted install that never was.
+        std::error_code held_error;
+        if (fs::remove(kInitHeld, held_error)) {
+            output += "Removed the held-aside init script copy the "
+                      "failed scripted install left behind.\n";
+        }
+        journal_cleared = clear_nfqws_transaction();
+        output += journal_cleared
+                      ? "Removed; the router is back to the "
+                        "pre-install state.\n"
+                      : "Removed, but the transaction record could "
+                        "not be cleared; it stays until inspected.\n";
+    } else {
+        output += "The package could not be verified removed; the "
+                  "transaction record was retained for manual "
+                  "repair.\n";
+    }
+    progress.finish(removed && journal_cleared ? "rolled_back"
+                                               : "failed");
+    return nlohmann::json{{"ok", false},
+                          {"output", output},
+                          {"installed", !removed},
+                          {"journal_cleared", journal_cleared}}
+        .dump();
+}
+
+std::string nfqws_package_upgrade(ApiContext& ctx, const std::optional<SelectedNfqws>& selected) {
+    // The only nfqws action that mutates installed packages, and until
+    // now the only package mutation in the process that took no
+    // cross-process lease. An in-process mutex bounds nothing outside
+    // this daemon: `opkg upgrade nfqws2-keenetic` could run while
+    // S80 was stopping the service for its own lifecycle operation,
+    // while keen-pbr's self-update was replacing its own package, or
+    // while rescue recovery was restoring configuration.
+    //
+    // Acquired before the in-process mutex, not after. Config save and
+    // transports take the lease first and then do their work; taking
+    // them in the other order here would give two lock orders in one
+    // process, which is how a deadlock is built.
+    //
+    // Acquired before create_full_rollback_backup as well: a refusal
+    // must cost the operator nothing. If somebody else holds the
+    // lease, this writes no snapshot and runs no opkg.
+    const NfqwsPackageGuard guard(ctx, "nfqws-upgrade");
+    std::error_code ec2;
+    const auto active_config = fs::path(kConfigDir) / "nfqws2.conf";
+    const auto previous = fs::is_regular_file(active_config, ec2)
+                              ? read_file(active_config)
+                              : std::string{};
+    const auto candidates_before_upgrade = read_candidate_configs();
+    // This is the same validated rollback bundle used by the main
+    // keen-pbr-sb updater. It includes all nfqws2 configuration,
+    // lists, Lua files and user strategies before opkg touches them.
+    // Refuse on top of an unfinished transaction. The previous run
+    // did not report an end, so what is installed is unknown, and
+    // running a package manager over an unknown state is how one
+    // interrupted upgrade becomes an unrecoverable one.
+    const auto journal = read_component_transaction(kNfqwsJournal);
+    if (journal.state != ComponentTransactionState::none) {
+        throw ApiError(
+            std::string("a previous nfqws2 package operation did not "
+                        "finish (") +
+                component_transaction_state_name(journal.state) +
+                "); inspect the component before upgrading again",
+            409);
+    }
+    TransactionProgress progress(ctx, "upgrade");
+    progress.step("backup");
+    create_full_rollback_backup(ctx);
+    const auto footprint_before = require_nfqws_footprint();
+    const auto config_before = observe_nfqws_config();
+    const auto runtime_before = observe_nfqws_runtime();
+    // What opkg says is installed right now. This is the version an
+    // exact rollback must reinstall, and the version whose IPK is
+    // retained while the feed still serves it. Read before the
+    // journal exists: a timeout here refuses the upgrade with
+    // nothing written and nothing touched.
+    const auto version_before = installed_version();
+
+    ComponentTransactionRecord record;
+    record.component = "nfqws2-keenetic";
+    record.operation = "upgrade";
+    // `started`, not `mutating`: nothing on this router has been
+    // touched yet, and the capture below only reads. An interruption
+    // between here and opkg leaves the component exactly as it was,
+    // and recording it as "the package manager may have run" would
+    // make a harmless interruption look like a dangerous one - the
+    // same overstatement the rest of this work exists to remove.
+    record.phase = ComponentTransactionPhase::started;
+    record.started_at = static_cast<std::int64_t>(std::time(nullptr));
+    record.binary_sha256 = installed_binary_digest(footprint_before);
+    record.config_sha256 = config_before.active_sha256;
+    record.runtime_was_running = runtime_before.process_present;
+    record.previous_version = version_before;
+    // Known now, not only after the download: a crash during the
+    // feed refresh must leave a journal that lets recovery consult
+    // the store rather than fall through to a file-only restore.
+    // Preparation cannot change it - retaining the installed
+    // version and staging a newer one are mutually exclusive.
+    record.exact_previous_ipk =
+        cached_exact_previous_ipk(version_before, /*force=*/true);
+    record.owner_is_operation_process = false;
+    write_nfqws_transaction(record);
+
+    // Taken before opkg, because these bytes stop existing the moment
+    // it runs and cannot be reconstructed afterwards.
+    std::string output = "Rollback backup created.\n";
+    progress.step("capture");
+    const auto capture =
+        capture_component_files(footprint_before, kNfqwsCapture);
+    const auto capture_state =
+        cached_restore_point_state(/*force=*/true);
+    output += capture.complete
+                  ? std::string("Component restore point captured (") +
+                        std::to_string(capture.captured) +
+                        " files).\n"
+                  : std::string("Component restore point is "
+                                "incomplete; ") +
+                        std::to_string(capture.failed.size()) +
+                        " file(s) could not be captured, so there is "
+                                "nothing complete to restore from.\n";
+    if (!capture.complete ||
+        capture_state != ComponentCaptureState::usable) {
+        const bool journal_cleared =
+            clear_nfqws_transaction();
+        progress.finish("capture_incomplete");
+        throw ApiError(
+            journal_cleared
+                ? "nfqws2 upgrade refused: no complete usable "
+                  "pre-mutation capture"
+                : "nfqws2 upgrade refused: capture is incomplete and "
+                  "the transaction journal could not be cleared",
+            409);
+    }
+
+    // Promoted immediately before the package manager runs, and not a
+    // line earlier: from here on anything on disk may have changed.
+    record.phase = ComponentTransactionPhase::mutating;
+    write_nfqws_transaction(record);
+    progress.step("install");
+    // opkg may stop/start nfqws2 and replace the process image or its
+    // NFQUEUE contract. Arm only at the mutation boundary: every exit
+    // after this point asks the existing control-loop writer to
+    // reconcile PPE/netfilter state, while preflight refusals remain
+    // free of firewall side effects.
+    NfqwsNetfilterRefreshGuard refresh_guard(ctx);
+    int status = -1;
+    bool durable = true;
+    PackageBinaryOutcome binary_outcome =
+        PackageBinaryOutcome::indeterminate;
+    bool footprint_verified = false;
+    std::string config_outcome_name = "unknown";
+    bool config_migrated = false;
+    bool rotator_config_preserved = false;
+    std::string preserved_config_sha256;
+    std::optional<std::string> migrated_package_defaults;
+    std::string runtime_outcome_name = "unknown";
+    std::string created;
+    bool package_mutation_started = false;
+    bool package_command_returned = false;
+    bool termination_uncertain = false;
+    bool recovery_safe = false;
+    bool previous_exact = false;
+    bool package_metadata_restored = false;
+    std::string target_version;
+
+    // This is the single exception boundary after the durable journal
+    // says opkg may mutate the component. Every command, observation,
+    // description and post-upgrade config write is inside it. A throw
+    // therefore becomes the same captured-file recovery decision as a
+    // non-zero opkg exit or a failed runtime check, rather than escaping
+    // with a mutated package and only the firewall guard left to run.
+    const auto post_mutation = guard_nfqws_post_mutation(
+        [&]() {
+            const auto opkg = run_bounded_nfqws_opkg_upgrade(
+                version_before,
+                [&](BoundedOpkgUpgradeResult& prepared) {
+                    // Reject conflicting raw-socket identities before stopping the
+                    // old service. USER= is a legacy setting, not a CLI override.
+                    if (::access("/bin/ndmc", X_OK) == 0 &&
+                        !natural_less(prepared.target_version, "1.6.1") &&
+                        nfqws_overrides_identity(previous)) {
+                        output += "Remove explicit --uid/--user from the active strategy "
+                                  "before upgrading: nfqws2 now assigns its own UID.\n";
+                        return false;
+                    }
+                    if (!capture_nfqws_upgrade_payload(
+                            footprint_before, output,
+                            prepared.termination_uncertain)) {
+                        return false;
+                    }
+                    // Still nothing mutated. Record which versions
+                    // the install is about to move between and
+                    // whether the previous one is held byte-exact,
+                    // so a reboot from here on leaves a journal a
+                    // recovery can act on rather than guess from.
+                    record.target_version = prepared.target_version;
+                    record.exact_previous_ipk = prepared.previous_exact;
+                    try {
+                        write_nfqws_transaction(record);
+                    } catch (const std::exception& error) {
+                        output += std::string(
+                                      "Journal write failed: ") +
+                                  error.what() + "\n";
+                        return false;
+                    }
+                    return true;
+                },
+                // The scripted flow suppresses every stop the
+                // package's own scripts used to perform, so the
+                // transaction stops the service itself - in the old
+                // prerm's slot, with the stragglers-killing verified
+                // stop - and the controlled start below brings it
+                // back on the new binary.
+                [&](const ScriptedNoteSink& note) {
+                    if (!runtime_before.process_present) {
+                        return true;
+                    }
+                    note("Stopping nfqws2 under the transaction "
+                         "before its files are replaced.");
+                    int stop_status = 0;
+                    const auto stopped =
+                        run_nfqws_service_command("stop",
+                                                  stop_status);
+                    if (!stopped.empty()) note(stopped);
+                    return stop_status == 0;
+                }, selected);
+            package_command_returned = true;
+            package_mutation_started = opkg.upgrade_started;
+            termination_uncertain = opkg.termination_uncertain;
+            previous_exact = opkg.previous_exact;
+            target_version = opkg.target_version;
+            config_migrated = opkg.config_migrated;
+            status = opkg.status;
+            output += opkg.output;
+            if (config_migrated) {
+                // The transaction reports the replacement; only this
+                // scope knows a complete capture was taken above and
+                // that "restore previous files" therefore holds the
+                // operator's own configuration.
+                output +=
+                    "The restore point captured before this upgrade "
+                    "still holds the configuration as it was, and "
+                    "the copy the package moved aside remains on "
+                    "disk.\n";
+            }
+            // The store may have gained the installed version's
+            // own IPK during preparation; the status page should
+            // not keep saying otherwise for half a minute.
+            (void)cached_exact_previous_ipk(version_before,
+                                            /*force=*/true);
+
+            if (termination_uncertain) {
+                output +=
+                    "\nThe package-manager process tree could not be "
+                    "proven stopped. Post-upgrade inspection and "
+                    "captured-file recovery were deliberately skipped "
+                    "so they cannot race a live mutator. The durable "
+                    "transaction record was retained; stop/inspect "
+                    "the process tree and repair the package state "
+                    "manually.\n";
+                return true;
+            }
+
+            // A failed `opkg update` changed feed metadata at most; it
+            // never reached the installed nfqws2 package. Once its
+            // process group is proven gone, there are no component
+            // bytes to inspect or restore and the journal may be
+            // cleared normally. The non-zero status still makes the
+            // requested upgrade fail.
+            if (!package_mutation_started) {
+                output +=
+                    opkg.up_to_date
+                        ? "\nNothing to install; the installed "
+                          "component was not mutated.\n"
+                        : "\nopkg install was not started; the "
+                          "installed component was not mutated and "
+                          "no captured-file recovery was needed.\n";
+                return false;
+            }
+
+            // From here onward the executor has returned with a
+            // quiesced process group. Observation failures may safely
+            // enter the single captured-file recovery funnel.
+            recovery_safe = true;
+
+            // Keep the selected strategy (including our durable Lua
+            // binding) when preinst moved it aside for CONFIG_VERSION.
+            // Only transfer settings the existing parser understands,
+            // then ask the NEW engine to check them before any start.
+            // Unsupported migrations retain the existing rollback path;
+            // never accept package defaults merely because Lua was added.
+            if (status == 0 && config_migrated && !previous.empty() &&
+                judge_nfqws_config(config_before, observe_nfqws_config()) ==
+                    NfqwsConfigOutcome::replaced_by_package) {
+                const auto package_defaults = read_file(active_config);
+                const auto migrated = migrate_nfqws_config_preserving_settings(
+                    previous, package_defaults);
+                if (migrated) {
+                    validate_candidate_or_throw({}, *migrated,
+                                                /*require_engine_check=*/true);
+                    merge_durability(durable, provision_rotator_reporter(*migrated));
+                    merge_durability(durable, save_nfqws_file(active_config, *migrated));
+                    migrated_package_defaults = package_defaults;
+                    rotator_config_preserved = true;
+                    preserved_config_sha256 = Sha256::hex(*migrated);
+                    // The panel's flag means the user's config was
+                    // replaced. Its settings are now retained instead.
+                    config_migrated = false;
+                    output += "\nKept the selected nfqws2 strategy and its settings "
+                              "in the new configuration version.\n";
+                }
+            }
+
+            // A successful postinst may still have run its *install*
+            // branch. Never start or accept that config as an upgrade.
+            if (status == 0 && !previous.empty() &&
+                !nfqws_preserves_network(previous, read_file(active_config))) {
+                output += "\nUnexpected WAN or IPv6 change during nfqws2 upgrade; "
+                          "restoring the captured configuration.\n";
+                status = 1;
+            }
+
+            // A scripted install suppressed the package's own start,
+            // so the transaction restores the pre-upgrade runtime
+            // state itself before judging it: a service that was
+            // running keeps running, on the new binary, started
+            // under the same lease that installed it. A start that
+            // does not come up is left to the runtime verdict below,
+            // which routes it into the captured-file recovery.
+            if (status == 0 && runtime_before.process_present &&
+                ((opkg.scripted && opkg.scripted_ok) || rotator_config_preserved)) {
+                progress.step("start");
+                int start_status = 0;
+                const bool already_started = !opkg.scripted;
+                output += already_started
+                    ? "\nRestarting nfqws2 with its preserved strategy after package migration.\n"
+                    : "\nStarting nfqws2 under the transaction "
+                      "(the package's own start was suppressed).\n";
+                output +=
+                    run_nfqws_service_command(already_started ? "restart" : "start", start_status);
+                if (start_status != 0) {
+                    output += "The controlled start did not verify; "
+                              "the runtime check below decides.\n";
+                }
+            }
+
+            progress.step("verify");
+            record.phase = ComponentTransactionPhase::verifying;
+            write_nfqws_transaction(record);
+            const auto footprint_assessment =
+                assess_post_upgrade_footprint(
+                    footprint_before,
+                    [] { return require_nfqws_footprint(); });
+            binary_outcome = footprint_assessment.binary_outcome;
+            footprint_verified =
+                !footprint_assessment.recovery_required;
+            const auto config_after = observe_nfqws_config();
+            const auto config_outcome = rotator_config_preserved &&
+                    config_after.active_sha256 == preserved_config_sha256
+                ? NfqwsConfigOutcome::edited_in_place
+                : judge_nfqws_config(config_before, config_after);
+            config_outcome_name =
+                nfqws_config_outcome_name(config_outcome);
+            const auto runtime_after = observe_nfqws_runtime();
+            const auto runtime_outcome = judge_nfqws_runtime(
+                runtime_before, runtime_after,
+                footprint_assessment.recovery_required
+                    ? std::string{}
+                    : installed_binary_digest(
+                          footprint_assessment.footprint));
+            runtime_outcome_name =
+                nfqws_runtime_outcome_name(runtime_outcome);
+            if (footprint_assessment.recovery_required) {
+                output +=
+                    "\nThe package footprint could not be established "
+                    "after opkg; treating the component as broken and "
+                    "attempting the captured-file restore";
+                if (!footprint_assessment.error.empty()) {
+                    output += ": " + footprint_assessment.error;
+                }
+                output += ".\n";
+            } else {
+                describe_package_change(
+                    output,
+                    binary_outcome,
+                    footprint_assessment.diff);
+            }
+            describe_runtime_outcome(output, runtime_outcome);
+            describe_config_outcome(output, config_outcome);
+
+            const bool binary_unverified =
+                binary_outcome != PackageBinaryOutcome::replaced &&
+                binary_outcome != PackageBinaryOutcome::unchanged;
+            const bool config_broken =
+                config_outcome == NfqwsConfigOutcome::lost ||
+                config_outcome ==
+                    NfqwsConfigOutcome::replaced_by_package;
+            const bool runtime_state_changed =
+                runtime_before.process_present !=
+                runtime_after.process_present;
+            bool component_broken =
+                status != 0 ||
+                footprint_assessment.recovery_required ||
+                binary_unverified || config_broken ||
+                runtime_state_changed ||
+                nfqws_runtime_is_failure(runtime_outcome);
+            if (status == 0 && !component_broken) {
+                const auto version = installed_version();
+                if (version.empty()) {
+                    component_broken = true;
+                    output +=
+                        "\nThe installed nfqws2 version could not be "
+                        "verified; attempting the captured-file "
+                        "restore.\n";
+                } else if (!target_version.empty() &&
+                           version != target_version) {
+                    // opkg returned success but the package database
+                    // does not name the file that was installed.
+                    // That is not an upgrade that can be trusted.
+                    component_broken = true;
+                    output +=
+                        "\nopkg reports version " + version +
+                        " after installing " + target_version +
+                        "; attempting the captured-file restore.\n";
+                } else {
+                    output +=
+                        "\nInstalled nfqws2 version: " + version +
+                        "\n";
+                }
+            }
+            if (!component_broken) {
+                // Everything that could be checked has passed.
+                // Say so durably before the bookkeeping below: a
+                // crash between promotion and the journal's removal
+                // would otherwise read, at boot, as an unfinished
+                // mutation whose exact previous package is gone
+                // from `current` - and recovery would restore the
+                // old files over a verified new package.
+                record.phase = ComponentTransactionPhase::verified;
+                try {
+                    write_nfqws_transaction(record);
+                } catch (const std::exception& error) {
+                    // Not a reason to undo a verified upgrade. The
+                    // journal stays at `verifying`; the ordinary
+                    // clear below still removes it.
+                    output += std::string("The verified phase could "
+                                          "not be journaled: ") +
+                              error.what() + "\n";
+                }
+                // The candidate is proven installed: it is now the
+                // exact copy of the installed version, and what was
+                // installed before becomes the exact copy of the
+                // previous one. A store failure here does not undo a
+                // verified upgrade; the next status read simply finds
+                // no exact copy and says so.
+                try {
+                    ComponentIpkStore store(kComponentStoreRoot,
+                                            kNfqwsPackage);
+                    store.promote_candidate();
+                    output += "Exact copy of " + target_version +
+                              " retained for future rollback.\n";
+                } catch (const std::exception& error) {
+                    output +=
+                        std::string("The installed package's exact "
+                                    "copy could not be retained: ") +
+                        error.what() + "\n";
+                }
+                (void)cached_exact_previous_ipk(target_version,
+                                                /*force=*/true);
+            }
+            if (!component_broken) {
+                // A catalog copy is optional bookkeeping, not a reason
+                // to roll back an already verified package and runtime.
+                try {
+                    created = migrated_package_defaults
+                        ? save_default_strategy_content(*migrated_package_defaults, durable)
+                        : save_updated_default_strategy(previous, candidates_before_upgrade, durable);
+                } catch (const std::exception& error) {
+                    output += std::string("\nThe update is working, but its default strategy "
+                                          "could not be saved in the catalog: ") +
+                              error.what() + "\n";
+                }
+                append_durability_warning(output, durable);
+            }
+            return component_broken;
+        },
+        [&]() {
+            return restore_nfqws_capture_after_failed_upgrade(
+                record, progress, output, version_before,
+                previous_exact, package_metadata_restored);
+        },
+        [&]() { return recovery_safe; });
+
+
+    // The restore puts the captured configuration back, so a
+    // migration this upgrade performed is no longer the state of the
+    // router. Leaving the flag set would tell the panel the
+    // operator's file was replaced when it has just been returned.
+    if (post_mutation.rolled_back && config_migrated) {
+        std::error_code restored_error;
+        if (fs::is_regular_file(fs::path(kConfigDir) / "nfqws2.conf",
+                                restored_error)) {
+            config_migrated = false;
+            output +=
+                "The configuration the package moved aside was "
+                "restored with the rest of the captured files.\n";
+        }
+    }
+    const bool component_broken = post_mutation.component_broken;
+    const bool rolled_back = post_mutation.rolled_back;
+    if (!post_mutation.operation_error.empty()) {
+        if (status == 0) status = 1;
+        output += "\nA post-mutation nfqws2 step failed: " +
+                  post_mutation.operation_error + ".\n";
+        if (post_mutation.recovery_attempted) {
+            output +=
+                "The failure was routed through captured-file "
+                "recovery.\n";
+        }
+    }
+    if (!post_mutation.recovery_error.empty()) {
+        output +=
+            "Captured-file recovery itself failed or became uncertain: " +
+            post_mutation.recovery_error + ".\n";
+    }
+    const bool recovery_blocked =
+        component_broken && !post_mutation.recovery_attempted;
+    if (recovery_blocked && !termination_uncertain) {
+        output +=
+            "Captured-file recovery was not attempted because the "
+            "package-manager execution did not return enough evidence "
+            "to prove that mutation had stopped. The transaction "
+            "record was retained for manual recovery.\n";
+    }
+    const bool exact_rollback_verified =
+        rolled_back && package_metadata_restored;
+    const bool package_metadata_unverified =
+        package_mutation_started && rolled_back &&
+        !exact_rollback_verified;
+    if (package_metadata_unverified) {
+        output +=
+            "\nThe captured files and runtime were restored, but opkg "
+            "metadata recovery could not be fully verified. "
+            "The transaction remains degraded and web upgrades stay "
+            "blocked until the package state is repaired manually.\n";
+    } else if (exact_rollback_verified) {
+        output +=
+            "\nThe exact previous package, its captured files and "
+            "the runtime were restored; the component is back to "
+            "version " + version_before + ".\n";
+        // Leftover candidate bytes are no longer a target for
+        // anything; the next upgrade verifies a fresh download.
+        try {
+            ComponentIpkStore store(kComponentStoreRoot,
+                                    kNfqwsPackage);
+            store.discard(IpkSlot::candidate);
+        } catch (...) {
+        }
+    }
+    bool journal_cleared = false;
+    if (should_clear_nfqws_upgrade_journal(
+            component_broken,
+            package_mutation_started,
+            rolled_back,
+            termination_uncertain,
+            exact_rollback_verified)) {
+        journal_cleared =
+            clear_nfqws_transaction();
+    }
+    if (!journal_cleared) {
+        output +=
+            "\nThe transaction record was retained because the "
+            "operation, rollback, runtime verification or journal "
+            "clear did not finish.\n";
+    }
+    // A rolled-back upgrade is still not a successful upgrade. The
+    // operator asked for a new version and does not have one; that the
+    // component survived is the recovery working, not the request.
+    // Published before returning, so a page that never sees the HTTP
+    // response - a closed tab, a dropped connection - still learns the
+    // operation ended rather than showing progress forever.
+    progress.finish(!journal_cleared
+                        ? termination_uncertain
+                              ? "termination_uncertain"
+                              : package_metadata_unverified
+                                    ? "metadata_unverified"
+                                    : "journal_retained"
+                        : component_broken
+                              ? (rolled_back ? "rolled_back" : "broken")
+                              : std::string{});
+    const bool firewall_reconcile_pending =
+        refresh_guard.request_now();
+    return nlohmann::json{{"ok", status == 0 && !component_broken &&
+                                  journal_cleared},
+                          {"rolled_back", rolled_back},
+                          {"journal_retained", !journal_cleared},
+                          {"package_mutation_started",
+                           package_mutation_started},
+                          {"package_command_returned",
+                           package_command_returned},
+                          {"package_metadata_verified",
+                           journal_cleared &&
+                               !package_metadata_unverified},
+                          {"termination_uncertain",
+                           termination_uncertain},
+                          {"recovery_attempted",
+                           post_mutation.recovery_attempted},
+                          {"recovery_blocked_reason",
+                           termination_uncertain
+                               ? "package_manager_termination_uncertain"
+                               : recovery_blocked
+                                     ? "package_manager_quiescence_unverified"
+                                     : ""},
+                          {"output", output}, {"status", status},
+                          {"strategy_created", created},
+                          {"durable", durable},
+                          {"binary_outcome",
+                           package_binary_outcome_name(binary_outcome)},
+                          {"footprint_verified", footprint_verified},
+                          {"config_outcome", config_outcome_name},
+                          {"config_migrated", config_migrated},
+                          {"runtime_outcome", runtime_outcome_name},
+                          {"firewall_reconcile_pending",
+                           firewall_reconcile_pending},
+                          {"warning", durable ? "" : kDurabilityWarning}}.dump();
+}
+
+std::string nfqws_package_capture(ApiContext& ctx) {
+    // The snapshot contains configuration and lists as well as the
+    // binary, and it is private and never returned. Replacing a
+    // known recovery point does change the future downgrade target
+    // - but the upgrade action captures over it too, and that one
+    // no longer prompts, so a step-up here would guard a door with
+    // an open window beside it. The restore, which decides which
+    // saved bytes go live, is the one that stays protected.
+    // The lease is still required: capturing while opkg is midway
+    // through replacing files would store a mixture of two versions
+    // and call it a restore point.
+    const NfqwsPackageGuard guard(ctx, "nfqws-capture-restore-point");
+
+    const auto journal = read_component_transaction(kNfqwsJournal);
+    if (journal.state != ComponentTransactionState::none) {
+        throw ApiError(
+            "a previous nfqws2 package operation did not finish; what "
+            "is installed is unknown, so it must not be captured as a "
+            "restore point",
+            409);
+    }
+
+    const auto captured = capture_component_files(
+        require_nfqws_footprint(), kNfqwsCapture);
+    const auto state = cached_restore_point_state(/*force=*/true);
+    std::string output =
+        "Captured files: " + std::to_string(captured.captured) + "\n";
+    for (const auto& failure : captured.failed) {
+        output += "Could not capture: " + failure + "\n";
+    }
+    // The exact IPK belongs to the restore point as much as the
+    // files do, and unlike the files it has an expiry: the feed
+    // serves only its latest version. Fetch it now, while "now" is
+    // still in time. A feed that cannot be reached leaves the file
+    // capture exactly as valid as it was; only the IPK is missing,
+    // and the result says so.
+    bool exact_previous_ipk = false;
+    const auto retained_version = installed_version();
+    if (retained_version.empty()) {
+        output += "The installed version could not be read; no exact "
+                  "package copy was retained.\n";
+    } else {
+        ComponentIpkStore store(kComponentStoreRoot, kNfqwsPackage);
+        ComponentPackageTransaction transaction(
+            nfqws_package_options(NfqwsPackagePaths{}), store,
+            run_nfqws_package_command);
+        const auto retention =
+            transaction.retain_installed(retained_version);
+        output += retention.output;
+        exact_previous_ipk = retention.previous_exact;
+        (void)cached_exact_previous_ipk(retained_version,
+                                        /*force=*/true);
+    }
+    // The verdict comes from re-reading the store, not from the write
+    // having returned. What matters is whether a restore could use it.
+    output += "Restore point: ";
+    output += component_capture_state_name(state);
+    output += "\n";
+    if (!captured.complete &&
+        state == ComponentCaptureState::usable) {
+        output +=
+            "The new capture was not published; the previous usable "
+            "restore point was retained.\n";
+    }
+    return nlohmann::json{
+        {"ok", captured.complete &&
+                   state == ComponentCaptureState::usable},
+        {"output", output},
+        {"captured", captured.captured},
+        {"failed", captured.failed.size()},
+        // Manual restore still writes files only; the exact IPK is
+        // used by the upgrade path's rollback.
+        {"exact_package_state", false},
+        {"exact_previous_ipk", exact_previous_ipk},
+        {"restore_point", component_capture_state_name(state)}}
+        .dump();
+}
+
+std::string nfqws_package_restore(ApiContext& ctx) {
+    // Same lease as the upgrade: this replaces installed binaries, so
+    // it must not run beside a lifecycle operation or the keen-pbr
+    // updater any more than an upgrade may.
+    const NfqwsPackageGuard guard(ctx, "nfqws-restore-component");
+
+    const auto journal = read_component_transaction(kNfqwsJournal);
+    if (journal.state != ComponentTransactionState::none) {
+        throw ApiError(
+            "a previous nfqws2 package operation did not finish; "
+            "inspect or recover it before restoring again",
+            409);
+    }
+    const auto capture_state =
+        verify_component_capture(kNfqwsCapture);
+    if (capture_state != ComponentCaptureState::usable) {
+        // Refused before anything stops, so a component that is
+        // working keeps working when there is nothing to restore.
+        throw ApiError(
+            std::string("no usable nfqws2 restore point (") +
+                component_capture_state_name(capture_state) + ")",
+            409);
+    }
+
+    const auto runtime_before = observe_nfqws_runtime();
+    const bool queue_before =
+        nfqueue_active(configured_nfqueue_num());
+    if (runtime_before.process_present != queue_before) {
+        throw ApiError(
+            "nfqws2 runtime is neither fully running nor fully "
+            "stopped; restore refused before changing files",
+            409);
+    }
+
+    ComponentTransactionRecord record;
+    record.component = "nfqws2-keenetic";
+    record.operation = "restore-component";
+    record.phase = ComponentTransactionPhase::mutating;
+    record.started_at = static_cast<std::int64_t>(std::time(nullptr));
+    record.runtime_was_running = runtime_before.process_present;
+    // The handler is a scope inside the long-lived daemon, not a
+    // process. If it throws or its connection dies, the daemon PID
+    // surviving must not keep this record classified as in-flight.
+    record.owner_is_operation_process = false;
+    write_nfqws_transaction(record);
+
+    TransactionProgress progress(ctx, "restore");
+    NfqwsNetfilterRefreshGuard refresh_guard(ctx);
+    std::string output;
+    if (record.runtime_was_running) {
+        progress.step("stop");
+        int stop_status = 0;
+        output += run_nfqws_service_command("stop", stop_status);
+        if (!nfqws_fully_stopped()) {
+            output +=
+                "nfqws2 could not be verified stopped; no captured "
+                "file was written. The transaction record was kept.\n";
+            progress.finish("stop_failed");
+            const bool firewall_reconcile_pending =
+                refresh_guard.request_now();
+            return nlohmann::json{
+                {"ok", false},
+                {"output", output},
+                {"restored", 0},
+                {"failed", 0},
+                {"runtime_verified", false},
+                {"journal_retained", true},
+                {"exact_package_state", false},
+                {"firewall_reconcile_pending",
+                 firewall_reconcile_pending}}
+                .dump();
+        }
+    }
+    progress.step("restore");
+    const auto restored = restore_component_files(kNfqwsCapture);
+    output += "\nRestored files: " +
+              std::to_string(restored.restored) + "\n";
+    for (const auto& failure : restored.failed) {
+        output += "Could not restore: " + failure + "\n";
+    }
+    bool runtime_verified = false;
+    if (restored.complete && record.runtime_was_running) {
+        progress.step("start");
+        int start_status = 0;
+        output += run_nfqws_service_command("start", start_status);
+        runtime_verified =
+            start_status == 0 && nfqws_running_installed_image();
+        if (!runtime_verified) {
+            output +=
+                "nfqws2 did not restart on the restored binary with "
+                "its configured NFQUEUE.\n";
+        }
+    } else if (restored.complete) {
+        runtime_verified = nfqws_fully_stopped();
+        if (!runtime_verified) {
+            output +=
+                "nfqws2 was stopped before restore but is not fully "
+                "stopped afterwards.\n";
+        }
+    } else if (record.runtime_was_running &&
+               restored.restored == 0U &&
+               !restored.refused.empty()) {
+        // The restore source changed between the preflight check and
+        // the restore call, so no destination was touched. Put the
+        // original running state back, but retain the journal because
+        // the requested restore itself did not complete.
+        progress.step("start");
+        int start_status = 0;
+        output += run_nfqws_service_command("start", start_status);
+        runtime_verified =
+            start_status == 0 && nfqws_running_installed_image();
+    }
+    // Only what was captured came back. Files the newer package added
+    // are still there, and saying so is the difference between a
+    // restore and a claim of one.
+    output +=
+        "Files added by the newer package were not removed; this "
+        "restores the captured bytes, not the exact former state.\n";
+    const bool files_restored =
+        restored.complete && runtime_verified;
+    // A captured-file restore is intentionally not an opkg
+    // transaction: it neither rewinds the package database nor
+    // removes paths introduced after the capture. Even when every
+    // captured byte and the runtime are verified, clearing this
+    // journal would make GET/check_update trust a newer opkg version
+    // for an older restored binary and could turn the next upgrade
+    // into a false no-op. Keep an explicit degraded state until a
+    // real package-manager repair reconciles both worlds.
+    const auto finalization =
+        finalize_captured_file_restore(files_restored);
+    const bool journal_cleared = finalization.clear_journal;
+    if (files_restored) {
+        output +=
+            "The captured bytes and runtime were restored, but opkg "
+            "metadata remains unverified. The transaction record was "
+            "kept and web upgrades remain blocked until manual package "
+            "repair.\n";
+    } else {
+        output +=
+            "The transaction record was kept because restoration or "
+            "runtime verification did not finish exactly; the next "
+            "package operation will refuse.\n";
+    }
+    const bool ok = finalization.ok;
+    progress.finish(finalization.terminal_state);
+    const bool firewall_reconcile_pending =
+        refresh_guard.request_now();
+    return nlohmann::json{{"ok", ok},
+                          {"output", output},
+                          {"restored", restored.restored},
+                          {"failed", restored.failed.size()},
+                          {"runtime_verified", runtime_verified},
+                          {"journal_retained", !journal_cleared},
+                          {"package_metadata_verified",
+                           finalization.package_metadata_verified},
+                          {"files_restored", files_restored},
+                          {"exact_package_state", false},
+                          {"firewall_reconcile_pending",
+                           firewall_reconcile_pending}}
+        .dump();
+}
+} // namespace
+
+std::string save_user_strategy(const nlohmann::json& request) {
+    const auto name = request.value("name", std::string{});
+    if (!valid_name(name, true)) throw ApiError("invalid strategy name", 400);
+    const std::lock_guard lock(nfqws_operation_mutex());
+    const auto path = fs::path(kUserStrategies) / (name + ".conf");
+    const auto state = fs::symlink_status(path);
+    const bool create = request.value("create_only", false);
+    if (create && (fs::exists(state) || fs::exists(fs::path(kBuiltinStrategies) / name / "nfqws2.conf")))
+        throw ApiError("Strategy name is already in use", 409);
+    if (fs::exists(state) && !fs::is_regular_file(state))
+        throw ApiError("Not a strategy file", 409);
+    const auto next = request.value("content", std::string{});
+    if (next.size() > kMaxNfqwsFileSize) throw ApiError("nfqws file is too large", 413);
+    const auto old = fs::exists(state) ? read_file(path, kMaxNfqwsFileSize) : std::string{};
+    if (request.contains("expected") && (!fs::exists(state) || old != request.at("expected").get<std::string>()))
+        throw ApiError("Strategy changed; reload before saving", 409);
+    if (fs::exists(state) && old != next) {
+        if (nfqws_edits::snapshot(name, old)) throw ApiError("Copy the snapshot before editing it", 409);
+        preserve_active_strategy(old, kUserStrategies, name);
+    }
+    AtomicFileWriteOptions options;
+    options.replace_existing = !create;
+    const auto saved = save_nfqws_file(path, next, options);
+    std::error_code ec2;
+    fs::remove(fs::path(kUserStrategies) / ".deleted" / name, ec2);
+    return successful_write_response(saved.durable).dump();
+}
+
+// A SYN has no hostname. Show it as context for a previously seen client/IP
+// pair only, never as a failed Googlevideo flow or a candidate for a trial.
+static nlohmann::json video_tcp_context(ApiContext& ctx, const nlohmann::json& flows) {
+    using Json = nlohmann::json;
+    if (!flows.is_array() || flows.empty()) return nullptr;
+    try {
+        std::vector<std::string> servers;
+        for (const auto& flow : flows) servers.push_back(flow.at("server").get<std::string>());
+        const auto config = ctx.get_active_config_fn ? ctx.get_active_config_fn() : ctx.get_visible_config();
+        const auto current = get_routing_connections(config, servers);
+        if (!current.snapshot_available) return nullptr;
+        auto pending = Json::array();
+        for (const auto& row : current.rows) {
+            if (row.protocol != "tcp" || row.destination_port != 443 || row.state != "SYN_SENT") continue;
+            for (const auto& flow : flows) {
+                if (!connection_detail::same_routing_address(row.destination,flow.at("server").get_ref<const std::string&>()) ||
+                    !connection_detail::same_routing_address(row.source,flow.at("client").get_ref<const std::string&>())) continue;
+                pending.push_back({{"client",flow.at("client")},{"server",flow.at("server")},
+                                   {"since",row.first_seen}});
+                break;
+            }
+        }
+        return {{"time",current.snapshot_at},{"partial",current.truncated},{"pending",std::move(pending)}};
+    } catch (const std::exception&) {
+        return nullptr; // Optional live context cannot invalidate the passive history.
+    }
+}
+
 void register_nfqws_handler_impl(
     ApiServer& server,
     ApiContext& ctx,
     std::optional<ApplyStrategyHooks> apply_hooks) {
+    // Frequent dashboard reads must not walk the editor's files or expose
+    // package capabilities without the full transaction snapshot checks.
+    server.get("/api/nfqws/service", []() -> std::string {
+        const auto state = read_nfqws_live_state(/*first_only=*/true);
+        return nlohmann::json{{"installed", state.installed},
+                              {"running", state.running()},
+                              {"process_running", !state.processes.empty()},
+                              {"queue_active", state.queue_active}}.dump();
+    });
+
     server.get("/api/nfqws", []() -> std::string {
         std::error_code ec;
-        const bool installed = fs::is_regular_file(kBinary, ec);
         const auto initial_snapshot = read_nfqws_transaction_snapshot();
         const bool initially_metadata_verified =
             nfqws_snapshot_is_clean(initial_snapshot);
-        const auto processes =
-            installed ? nfqws_processes() : std::vector<pid_t>{};
-        const bool process_running = !processes.empty();
-        const bool queue_active = installed && nfqueue_active(configured_nfqueue_num());
-        const bool running = process_running && queue_active;
+        const auto state = read_nfqws_live_state();
+        const auto& processes = state.processes;
         nlohmann::json files = nlohmann::json::array();
         append_files(files, kConfigDir, "config", ".conf", false);
         append_files(files, kListsDir, "list", ".list", true);
@@ -3517,16 +4616,19 @@ void register_nfqws_handler_impl(
         append_files(files, kLogDir, "log", ".log", false);
         const auto blob_files = available_nfqws_blobs(
             kBuiltinBlobs, fs::path(kConfigDir) / "blobs");
-        auto strategies = list_strategies();
+        const auto wan_interfaces = default_route_interfaces();
+        auto strategies = nfqws_catalog::list_strategies(
+            wan_interfaces, kBuiltinStrategies, kUserStrategies,
+            [](const fs::path& path) { return read_file(path); }, valid_name);
         std::string active_strategy;
         std::string active_content;
         const auto active_config = fs::path(kConfigDir) / "nfqws2.conf";
         if (fs::is_regular_file(active_config, ec)) {
             active_content = read_file(active_config);
-            active_strategy = active_strategy_name(active_content, strategies);
+            active_strategy = active_strategy_name(active_content, strategies, wan_interfaces);
         }
         std::string version;
-        if (installed && initially_metadata_verified) {
+        if (state.installed && initially_metadata_verified) {
             version = installed_version();
         }
         const auto rotator_state =
@@ -3545,16 +4647,17 @@ void register_nfqws_handler_impl(
                                              ? initial_snapshot
                                              : current_snapshot;
         return nlohmann::json{
-                   {"installed", installed},
-                   {"running", running},
-                   {"process_running", process_running},
-                   {"queue_active", queue_active},
+                   {"installed", state.installed},
+                   {"running", state.running()},
+                   {"process_running", !processes.empty()},
+                   {"queue_active", state.queue_active},
                    {"version", version},
                    {"package_metadata_verified", package_metadata_verified},
                    {"files", files},
                    {"blob_files", blob_files},
                    {"strategies", strategies},
                    {"active_strategy", active_strategy},
+                   {"config_pending", pending_config().matches(processes)},
                    {"rotator_state", rotator_state},
                    // Surfaced here rather than only on the next attempt. A
                    // reboot or a concurrent package operation makes the
@@ -3588,7 +4691,7 @@ void register_nfqws_handler_impl(
         auto action = request.value("action", std::string{});
         if (action == "list_versions") return nlohmann::json{{"versions", release_choices()}}.dump();
         if (action == "cdn_status" || action == "cdn_trial") {
-            const std::lock_guard lock(nfqws_operation_mutex());
+            std::unique_lock lock(nfqws_operation_mutex());
             nlohmann::json report = nullptr;
             const auto processes = nfqws_processes();
             if (processes.size() == 1) {
@@ -3599,7 +4702,17 @@ void register_nfqws_handler_impl(
                         std::time(nullptr));
                 }
             }
-            if (action == "cdn_status") return nlohmann::json{{"ok",true},{"cdn",report}}.dump();
+            if (action == "cdn_status") {
+                if (report.is_object() && request.contains("passive") && request.at("passive") == true) {
+                    report["observations"] = parse_video_history(
+                        read_video_history(kRotatorStateDirectory),
+                        report.at("generation").get<std::string>(),
+                        report.at("time").get<std::int64_t>());
+                    lock.unlock();
+                    report["tcp_context"] = video_tcp_context(ctx, report.at("observations"));
+                }
+                return nlohmann::json{{"ok",true},{"cdn",report}}.dump();
+            }
             const auto seq = cdn_uptime_ms();
             const auto command = cdn_command(report, request, seq);
             if (command.empty()) throw ApiError("Refresh the CDN trial and check the selected endpoint", 409);
@@ -3666,6 +4779,7 @@ void register_nfqws_handler_impl(
                 path,
                 request.value("content", std::string{}),
                 write_options);
+            if (active_config) mark_config_pending();
             auto response = successful_write_response(saved.durable);
             response["firewall_reconcile_pending"] =
                 active_config ? refresh_guard.request_now() : false;
@@ -3695,6 +4809,7 @@ void register_nfqws_handler_impl(
             NfqwsNetfilterRefreshGuard refresh_guard(ctx);
             int status = 0;
             const auto output = run_nfqws_service_command(command, status);
+            if (status == 0 && command != "stop") pending_config().clear();
             // A terminal service action may change both the live queue and
             // the process argv from which PPE derives its active port
             // contract.  Request the existing coalesced control-loop writer;
@@ -3708,1150 +4823,11 @@ void register_nfqws_handler_impl(
                                    firewall_reconcile_pending}}
                 .dump();
         }
-        if (action == "install") {
-            // Capture only a genuinely fresh postinst default, never relabel
-            // an operator's pre-existing configuration as the stock strategy.
-            std::error_code initial_config_error;
-            const auto initial_config_status = fs::symlink_status(
-                fs::path(kConfigDir) / "nfqws2.conf", initial_config_error);
-            const bool remember_initial_default =
-                initial_config_status.type() == fs::file_type::not_found &&
-                (!initial_config_error || initial_config_error == std::errc::no_such_file_or_directory);
-            // A fresh installation for a router that does not have the
-            // package: the same lease, the same lock order and the same
-            // verified download path as the upgrade. What it does not have
-            // is a pre-mutation world to capture - nothing is installed -
-            // so the honest rollback of a failed fresh install is removal,
-            // back to the nothing that was there.
-            std::unique_ptr<MaintenanceLease> maintenance;
-            try {
-                maintenance = ctx.acquire_maintenance_lease("nfqws-install");
-            } catch (const MaintenanceLockError& error) {
-                throw_maintenance_api_error(error);
-            }
-            const std::lock_guard lock(nfqws_operation_mutex());
-            std::error_code presence_error;
-            if (fs::is_regular_file(kBinary, presence_error) ||
-                fs::is_regular_file(kOpkgPackageFileList, presence_error)) {
-                // The opkg file list alone also refuses: it means opkg
-                // still holds a record of this package, and installing over
-                // a record is the package manager's decision to make
-                // through upgrade, not this action's.
-                throw ApiError(
-                    "nfqws2 is already installed, or opkg still holds its "
-                    "package record; use the upgrade action, or repair the "
-                    "package record manually",
-                    409);
-            }
-            const auto journal = read_component_transaction(kNfqwsJournal);
-            if (journal.state != ComponentTransactionState::none) {
-                throw ApiError(
-                    std::string("a previous nfqws2 package operation did not "
-                                "finish (") +
-                        component_transaction_state_name(journal.state) +
-                        "); inspect the component before installing",
-                    409);
-            }
-            TransactionProgress progress(ctx, "install");
-            ComponentTransactionRecord record;
-            record.component = kNfqwsPackage;
-            record.operation = "install";
-            record.phase = ComponentTransactionPhase::started;
-            record.started_at = static_cast<std::int64_t>(std::time(nullptr));
-            record.owner_is_operation_process = false;
-            write_nfqws_transaction(record);
-
-            // The install ends with the service started - by this action
-            // after verification when the install ran scripted, by the
-            // package's own postinst on the plain fallback - so the
-            // firewall graph must be reconciled whatever happens past this
-            // point.
-            NfqwsNetfilterRefreshGuard refresh_guard(ctx);
-            progress.step("install");
-            const auto result = run_bounded_nfqws_opkg_install(
-                run_nfqws_package_command, {}, kNfqwsFeedConf,
-                [&](const BoundedOpkgUpgradeResult& prepared) {
-                    // Verified and staged; nothing mutated yet. The journal
-                    // must say "mutating" durably before opkg install may
-                    // run - a mutation nobody can later read about is what
-                    // this path exists to prevent.
-                    record.target_version = prepared.target_version;
-                    record.phase = ComponentTransactionPhase::mutating;
-                    try {
-                        write_nfqws_transaction(record);
-                    } catch (...) {
-                        return false;
-                    }
-                    return true;
-                }, selected);
-            std::string output = result.output;
-            bool journal_cleared = false;
-
-            if (result.termination_uncertain) {
-                output +=
-                    "\nThe package-manager process tree could not be proven "
-                    "stopped. The durable transaction record was retained; "
-                    "stop/inspect the process tree and repair the package "
-                    "state manually.\n";
-                progress.finish("termination_uncertain");
-                return nlohmann::json{{"ok", false},
-                                      {"output", output},
-                                      {"installed", false},
-                                      {"journal_cleared", false}}
-                    .dump();
-            }
-            if (!result.install_started) {
-                // Prerequisites or verification refused; the component was
-                // never touched and the journal has nothing to guard.
-                journal_cleared = clear_nfqws_transaction();
-                if (!journal_cleared) {
-                    output += "\nThe transaction record could not be "
-                              "cleared; the next package operation will "
-                              "refuse until it is inspected.\n";
-                }
-                progress.finish("failed");
-                return nlohmann::json{{"ok", false},
-                                      {"output", output},
-                                      {"installed", false},
-                                      {"journal_cleared", journal_cleared}}
-                    .dump();
-            }
-
-            progress.step("verify");
-            record.phase = ComponentTransactionPhase::verifying;
-            try {
-                write_nfqws_transaction(record);
-            } catch (const std::exception& error) {
-                output += std::string("\nThe verifying phase could not be "
-                                      "journaled: ") +
-                          error.what() + "\n";
-            }
-            std::string installed_now;
-            try {
-                installed_now = installed_version();
-            } catch (...) {
-            }
-            const bool component_broken =
-                result.status != 0 || installed_now.empty() ||
-                (!result.target_version.empty() &&
-                 installed_now != result.target_version);
-
-            if (!component_broken) {
-                if (remember_initial_default) {
-                    try {
-                        bool durable = true;
-                        const auto name = save_default_strategy_content(
-                            read_file(fs::path(kConfigDir) / "nfqws2.conf"), durable);
-                        output += "Initial nfqws2 configuration saved as " + name + ".\n";
-                    } catch (const std::exception& error) {
-                        // Catalog bookkeeping must not undo a working install.
-                        output += std::string("Could not save the initial strategy: ") + error.what() + "\n";
-                    }
-                }
-                record.phase = ComponentTransactionPhase::verified;
-                try {
-                    write_nfqws_transaction(record);
-                } catch (const std::exception& error) {
-                    output += std::string("\nThe verified phase could not "
-                                          "be journaled: ") +
-                              error.what() + "\n";
-                }
-                // A scripted install suppressed the package's own start; a
-                // fresh install ends with the service running, so start it
-                // now that the package is verified. A start that fails does
-                // not un-install a verified package - the package's own
-                // postinst ignores its start's outcome the same way - it is
-                // reported and left to the operator, with the component
-                // installed and stopped.
-                if (result.scripted) {
-                    progress.step("start");
-                    int start_status = 0;
-                    output += "\nStarting nfqws2 under the transaction (the "
-                              "package's own start was suppressed).\n";
-                    output += run_nfqws_service_command("start",
-                                                        start_status);
-                    output += start_status == 0
-                                  ? "nfqws2 started.\n"
-                                  : "nfqws2 did not start cleanly; check "
-                                    "its configuration and logs.\n";
-                }
-                // The file just installed becomes the exact copy of the
-                // installed version - retention from day one, while the
-                // feed still serves these bytes.
-                try {
-                    ComponentIpkStore store(kComponentStoreRoot,
-                                            kNfqwsPackage);
-                    store.promote_candidate();
-                    output += "Exact copy of " + installed_now +
-                              " retained for future rollback.\n";
-                } catch (const std::exception& error) {
-                    output += std::string("The installed package's exact "
-                                          "copy could not be retained: ") +
-                              error.what() + "\n";
-                }
-                (void)cached_exact_previous_ipk(installed_now,
-                                                /*force=*/true);
-                journal_cleared = clear_nfqws_transaction();
-                output +=
-                    "\nInstalled nfqws2 version: " + installed_now + "\n";
-                if (!journal_cleared) {
-                    output += "The transaction record could not be cleared; "
-                              "package operations stay blocked until it is "
-                              "inspected.\n";
-                }
-                progress.finish(journal_cleared ? "completed"
-                                                : "journal_retained");
-                return nlohmann::json{{"ok", journal_cleared},
-                                      {"output", output},
-                                      {"installed", true},
-                                      {"installed_version", installed_now},
-                                      {"journal_cleared", journal_cleared}}
-                    .dump();
-            }
-
-            // The rollback of a fresh install is removal: the pre-install
-            // state was "not installed", and that is a state this router is
-            // known to work in. Its own step name, because the page's
-            // "rollback" wording talks about restoring saved files, and
-            // nothing is being restored here.
-            progress.step("remove");
-            output += "\nThe installation did not verify; removing the "
-                      "package to return to the pre-install state.\n";
-            int remove_status = -1;
-            bool remove_timed_out = false;
-            bool remove_uncertain = false;
-            (void)run_annotated_package_command(
-                run_nfqws_package_command,
-                {nfqws_package_options({}).opkg, "remove", kNfqwsPackage},
-                nfqws_package_options({}).timeouts, {}, output,
-                remove_status, remove_timed_out, remove_uncertain);
-            bool removed = false;
-            if (!remove_uncertain && !remove_timed_out) {
-                std::string after;
-                try {
-                    after = installed_version();
-                } catch (...) {
-                }
-                // The proof is the post-state, not opkg's exit code: a
-                // remove of a package opkg never registered answers
-                // non-zero while the state may still be clean. All three
-                // traces must be gone - the status entry, the binary, and
-                // opkg's file list, which is written during unpack and is
-                // exactly what a crashed install leaves behind. A leftover
-                // list would make every retry refuse as "already
-                // installed", so "removed" must not be claimed over it.
-                std::error_code trace_error;
-                removed = after.empty() &&
-                          !fs::is_regular_file(kBinary, trace_error) &&
-                          !fs::is_regular_file(kOpkgPackageFileList,
-                                               trace_error);
-            }
-            try {
-                ComponentIpkStore store(kComponentStoreRoot, kNfqwsPackage);
-                store.discard(IpkSlot::candidate);
-            } catch (...) {
-            }
-            if (removed) {
-                // opkg removes only registered paths; the held-aside init
-                // script copy a failed scripted install can leave is ours
-                // to clean. It must not survive the journal below: with no
-                // journal, boot recovery would later read a stale held name
-                // as evidence of an interrupted install that never was.
-                std::error_code held_error;
-                if (fs::remove(kInitHeld, held_error)) {
-                    output += "Removed the held-aside init script copy the "
-                              "failed scripted install left behind.\n";
-                }
-                journal_cleared = clear_nfqws_transaction();
-                output += journal_cleared
-                              ? "Removed; the router is back to the "
-                                "pre-install state.\n"
-                              : "Removed, but the transaction record could "
-                                "not be cleared; it stays until inspected.\n";
-            } else {
-                output += "The package could not be verified removed; the "
-                          "transaction record was retained for manual "
-                          "repair.\n";
-            }
-            progress.finish(removed && journal_cleared ? "rolled_back"
-                                                       : "failed");
-            return nlohmann::json{{"ok", false},
-                                  {"output", output},
-                                  {"installed", !removed},
-                                  {"journal_cleared", journal_cleared}}
-                .dump();
-        }
-
-        if (action == "upgrade") {
-            // The only nfqws action that mutates installed packages, and until
-            // now the only package mutation in the process that took no
-            // cross-process lease. An in-process mutex bounds nothing outside
-            // this daemon: `opkg upgrade nfqws2-keenetic` could run while
-            // S80 was stopping the service for its own lifecycle operation,
-            // while keen-pbr's self-update was replacing its own package, or
-            // while rescue recovery was restoring configuration.
-            //
-            // Acquired before the in-process mutex, not after. Config save and
-            // transports take the lease first and then do their work; taking
-            // them in the other order here would give two lock orders in one
-            // process, which is how a deadlock is built.
-            //
-            // Acquired before create_full_rollback_backup as well: a refusal
-            // must cost the operator nothing. If somebody else holds the
-            // lease, this writes no snapshot and runs no opkg.
-            std::unique_ptr<MaintenanceLease> maintenance;
-            try {
-                maintenance = ctx.acquire_maintenance_lease("nfqws-upgrade");
-            } catch (const MaintenanceLockError& error) {
-                throw_maintenance_api_error(error);
-            }
-            const std::lock_guard lock(nfqws_operation_mutex());
-            std::error_code ec2;
-            const auto active_config = fs::path(kConfigDir) / "nfqws2.conf";
-            const auto previous = fs::is_regular_file(active_config, ec2)
-                                      ? read_file(active_config)
-                                      : std::string{};
-            const auto candidates_before_upgrade = read_candidate_configs();
-            // This is the same validated rollback bundle used by the main
-            // keen-pbr-sb updater. It includes all nfqws2 configuration,
-            // lists, Lua files and user strategies before opkg touches them.
-            // Refuse on top of an unfinished transaction. The previous run
-            // did not report an end, so what is installed is unknown, and
-            // running a package manager over an unknown state is how one
-            // interrupted upgrade becomes an unrecoverable one.
-            const auto journal = read_component_transaction(kNfqwsJournal);
-            if (journal.state != ComponentTransactionState::none) {
-                throw ApiError(
-                    std::string("a previous nfqws2 package operation did not "
-                                "finish (") +
-                        component_transaction_state_name(journal.state) +
-                        "); inspect the component before upgrading again",
-                    409);
-            }
-            TransactionProgress progress(ctx, "upgrade");
-            progress.step("backup");
-            create_full_rollback_backup(ctx);
-            const auto footprint_before = require_nfqws_footprint();
-            const auto config_before = observe_nfqws_config();
-            const auto runtime_before = observe_nfqws_runtime();
-            // What opkg says is installed right now. This is the version an
-            // exact rollback must reinstall, and the version whose IPK is
-            // retained while the feed still serves it. Read before the
-            // journal exists: a timeout here refuses the upgrade with
-            // nothing written and nothing touched.
-            const auto version_before = installed_version();
-
-            ComponentTransactionRecord record;
-            record.component = "nfqws2-keenetic";
-            record.operation = "upgrade";
-            // `started`, not `mutating`: nothing on this router has been
-            // touched yet, and the capture below only reads. An interruption
-            // between here and opkg leaves the component exactly as it was,
-            // and recording it as "the package manager may have run" would
-            // make a harmless interruption look like a dangerous one - the
-            // same overstatement the rest of this work exists to remove.
-            record.phase = ComponentTransactionPhase::started;
-            record.started_at = static_cast<std::int64_t>(std::time(nullptr));
-            record.binary_sha256 = installed_binary_digest(footprint_before);
-            record.config_sha256 = config_before.active_sha256;
-            record.runtime_was_running = runtime_before.process_present;
-            record.previous_version = version_before;
-            // Known now, not only after the download: a crash during the
-            // feed refresh must leave a journal that lets recovery consult
-            // the store rather than fall through to a file-only restore.
-            // Preparation cannot change it - retaining the installed
-            // version and staging a newer one are mutually exclusive.
-            record.exact_previous_ipk =
-                cached_exact_previous_ipk(version_before, /*force=*/true);
-            record.owner_is_operation_process = false;
-            write_nfqws_transaction(record);
-
-            // Taken before opkg, because these bytes stop existing the moment
-            // it runs and cannot be reconstructed afterwards.
-            std::string output = "Rollback backup created.\n";
-            progress.step("capture");
-            const auto capture =
-                capture_component_files(footprint_before, kNfqwsCapture);
-            const auto capture_state =
-                cached_restore_point_state(/*force=*/true);
-            output += capture.complete
-                          ? std::string("Component restore point captured (") +
-                                std::to_string(capture.captured) +
-                                " files).\n"
-                          : std::string("Component restore point is "
-                                        "incomplete; ") +
-                                std::to_string(capture.failed.size()) +
-                                " file(s) could not be captured, so there is "
-                                        "nothing complete to restore from.\n";
-            if (!capture.complete ||
-                capture_state != ComponentCaptureState::usable) {
-                const bool journal_cleared =
-                    clear_nfqws_transaction();
-                progress.finish("capture_incomplete");
-                throw ApiError(
-                    journal_cleared
-                        ? "nfqws2 upgrade refused: no complete usable "
-                          "pre-mutation capture"
-                        : "nfqws2 upgrade refused: capture is incomplete and "
-                          "the transaction journal could not be cleared",
-                    409);
-            }
-
-            // Promoted immediately before the package manager runs, and not a
-            // line earlier: from here on anything on disk may have changed.
-            record.phase = ComponentTransactionPhase::mutating;
-            write_nfqws_transaction(record);
-            progress.step("install");
-            // opkg may stop/start nfqws2 and replace the process image or its
-            // NFQUEUE contract. Arm only at the mutation boundary: every exit
-            // after this point asks the existing control-loop writer to
-            // reconcile PPE/netfilter state, while preflight refusals remain
-            // free of firewall side effects.
-            NfqwsNetfilterRefreshGuard refresh_guard(ctx);
-            int status = -1;
-            bool durable = true;
-            PackageBinaryOutcome binary_outcome =
-                PackageBinaryOutcome::indeterminate;
-            bool footprint_verified = false;
-            std::string config_outcome_name = "unknown";
-            bool config_migrated = false;
-            bool rotator_config_preserved = false;
-            std::string preserved_config_sha256;
-            std::optional<std::string> migrated_package_defaults;
-            std::string runtime_outcome_name = "unknown";
-            std::string created;
-            bool package_mutation_started = false;
-            bool package_command_returned = false;
-            bool termination_uncertain = false;
-            bool recovery_safe = false;
-            bool previous_exact = false;
-            bool package_metadata_restored = false;
-            std::string target_version;
-
-            // This is the single exception boundary after the durable journal
-            // says opkg may mutate the component. Every command, observation,
-            // description and post-upgrade config write is inside it. A throw
-            // therefore becomes the same captured-file recovery decision as a
-            // non-zero opkg exit or a failed runtime check, rather than escaping
-            // with a mutated package and only the firewall guard left to run.
-            const auto post_mutation = guard_nfqws_post_mutation(
-                [&]() {
-                    const auto opkg = run_bounded_nfqws_opkg_upgrade(
-                        version_before,
-                        [&](BoundedOpkgUpgradeResult& prepared) {
-                            // Reject conflicting raw-socket identities before stopping the
-                            // old service. USER= is a legacy setting, not a CLI override.
-                            if (::access("/bin/ndmc", X_OK) == 0 &&
-                                !natural_less(prepared.target_version, "1.6.1") &&
-                                nfqws_overrides_identity(previous)) {
-                                output += "Remove explicit --uid/--user from the active strategy "
-                                          "before upgrading: nfqws2 now assigns its own UID.\n";
-                                return false;
-                            }
-                            if (!capture_nfqws_upgrade_payload(
-                                    footprint_before, output,
-                                    prepared.termination_uncertain)) {
-                                return false;
-                            }
-                            // Still nothing mutated. Record which versions
-                            // the install is about to move between and
-                            // whether the previous one is held byte-exact,
-                            // so a reboot from here on leaves a journal a
-                            // recovery can act on rather than guess from.
-                            record.target_version = prepared.target_version;
-                            record.exact_previous_ipk = prepared.previous_exact;
-                            try {
-                                write_nfqws_transaction(record);
-                            } catch (const std::exception& error) {
-                                output += std::string(
-                                              "Journal write failed: ") +
-                                          error.what() + "\n";
-                                return false;
-                            }
-                            return true;
-                        },
-                        // The scripted flow suppresses every stop the
-                        // package's own scripts used to perform, so the
-                        // transaction stops the service itself - in the old
-                        // prerm's slot, with the stragglers-killing verified
-                        // stop - and the controlled start below brings it
-                        // back on the new binary.
-                        [&](const ScriptedNoteSink& note) {
-                            if (!runtime_before.process_present) {
-                                return true;
-                            }
-                            note("Stopping nfqws2 under the transaction "
-                                 "before its files are replaced.");
-                            int stop_status = 0;
-                            const auto stopped =
-                                run_nfqws_service_command("stop",
-                                                          stop_status);
-                            if (!stopped.empty()) note(stopped);
-                            return stop_status == 0;
-                        }, selected);
-                    package_command_returned = true;
-                    package_mutation_started = opkg.upgrade_started;
-                    termination_uncertain = opkg.termination_uncertain;
-                    previous_exact = opkg.previous_exact;
-                    target_version = opkg.target_version;
-                    config_migrated = opkg.config_migrated;
-                    status = opkg.status;
-                    output += opkg.output;
-                    if (config_migrated) {
-                        // The transaction reports the replacement; only this
-                        // scope knows a complete capture was taken above and
-                        // that "restore previous files" therefore holds the
-                        // operator's own configuration.
-                        output +=
-                            "The restore point captured before this upgrade "
-                            "still holds the configuration as it was, and "
-                            "the copy the package moved aside remains on "
-                            "disk.\n";
-                    }
-                    // The store may have gained the installed version's
-                    // own IPK during preparation; the status page should
-                    // not keep saying otherwise for half a minute.
-                    (void)cached_exact_previous_ipk(version_before,
-                                                    /*force=*/true);
-
-                    if (termination_uncertain) {
-                        output +=
-                            "\nThe package-manager process tree could not be "
-                            "proven stopped. Post-upgrade inspection and "
-                            "captured-file recovery were deliberately skipped "
-                            "so they cannot race a live mutator. The durable "
-                            "transaction record was retained; stop/inspect "
-                            "the process tree and repair the package state "
-                            "manually.\n";
-                        return true;
-                    }
-
-                    // A failed `opkg update` changed feed metadata at most; it
-                    // never reached the installed nfqws2 package. Once its
-                    // process group is proven gone, there are no component
-                    // bytes to inspect or restore and the journal may be
-                    // cleared normally. The non-zero status still makes the
-                    // requested upgrade fail.
-                    if (!package_mutation_started) {
-                        output +=
-                            opkg.up_to_date
-                                ? "\nNothing to install; the installed "
-                                  "component was not mutated.\n"
-                                : "\nopkg install was not started; the "
-                                  "installed component was not mutated and "
-                                  "no captured-file recovery was needed.\n";
-                        return false;
-                    }
-
-                    // From here onward the executor has returned with a
-                    // quiesced process group. Observation failures may safely
-                    // enter the single captured-file recovery funnel.
-                    recovery_safe = true;
-
-                    // Keep the selected strategy (including our durable Lua
-                    // binding) when preinst moved it aside for CONFIG_VERSION.
-                    // Only transfer settings the existing parser understands,
-                    // then ask the NEW engine to check them before any start.
-                    // Unsupported migrations retain the existing rollback path;
-                    // never accept package defaults merely because Lua was added.
-                    if (status == 0 && config_migrated && !previous.empty() &&
-                        judge_nfqws_config(config_before, observe_nfqws_config()) ==
-                            NfqwsConfigOutcome::replaced_by_package) {
-                        const auto package_defaults = read_file(active_config);
-                        const auto migrated = migrate_nfqws_config_preserving_settings(
-                            previous, package_defaults);
-                        if (migrated) {
-                            validate_candidate_or_throw({}, *migrated,
-                                                        /*require_engine_check=*/true);
-                            merge_durability(durable, provision_rotator_reporter(*migrated));
-                            merge_durability(durable, save_nfqws_file(active_config, *migrated));
-                            migrated_package_defaults = package_defaults;
-                            rotator_config_preserved = true;
-                            preserved_config_sha256 = Sha256::hex(*migrated);
-                            // The panel's flag means the user's config was
-                            // replaced. Its settings are now retained instead.
-                            config_migrated = false;
-                            output += "\nKept the selected nfqws2 strategy and its settings "
-                                      "in the new configuration version.\n";
-                        }
-                    }
-
-                    // A successful postinst may still have run its *install*
-                    // branch. Never start or accept that config as an upgrade.
-                    if (status == 0 && !previous.empty() &&
-                        !nfqws_preserves_network(previous, read_file(active_config))) {
-                        output += "\nUnexpected WAN or IPv6 change during nfqws2 upgrade; "
-                                  "restoring the captured configuration.\n";
-                        status = 1;
-                    }
-
-                    // A scripted install suppressed the package's own start,
-                    // so the transaction restores the pre-upgrade runtime
-                    // state itself before judging it: a service that was
-                    // running keeps running, on the new binary, started
-                    // under the same lease that installed it. A start that
-                    // does not come up is left to the runtime verdict below,
-                    // which routes it into the captured-file recovery.
-                    if (status == 0 && runtime_before.process_present &&
-                        ((opkg.scripted && opkg.scripted_ok) || rotator_config_preserved)) {
-                        progress.step("start");
-                        int start_status = 0;
-                        const bool already_started = !opkg.scripted;
-                        output += already_started
-                            ? "\nRestarting nfqws2 with its preserved strategy after package migration.\n"
-                            : "\nStarting nfqws2 under the transaction "
-                              "(the package's own start was suppressed).\n";
-                        output +=
-                            run_nfqws_service_command(already_started ? "restart" : "start", start_status);
-                        if (start_status != 0) {
-                            output += "The controlled start did not verify; "
-                                      "the runtime check below decides.\n";
-                        }
-                    }
-
-                    progress.step("verify");
-                    record.phase = ComponentTransactionPhase::verifying;
-                    write_nfqws_transaction(record);
-                    const auto footprint_assessment =
-                        assess_post_upgrade_footprint(
-                            footprint_before,
-                            [] { return require_nfqws_footprint(); });
-                    binary_outcome = footprint_assessment.binary_outcome;
-                    footprint_verified =
-                        !footprint_assessment.recovery_required;
-                    const auto config_after = observe_nfqws_config();
-                    const auto config_outcome = rotator_config_preserved &&
-                            config_after.active_sha256 == preserved_config_sha256
-                        ? NfqwsConfigOutcome::edited_in_place
-                        : judge_nfqws_config(config_before, config_after);
-                    config_outcome_name =
-                        nfqws_config_outcome_name(config_outcome);
-                    const auto runtime_after = observe_nfqws_runtime();
-                    const auto runtime_outcome = judge_nfqws_runtime(
-                        runtime_before, runtime_after,
-                        footprint_assessment.recovery_required
-                            ? std::string{}
-                            : installed_binary_digest(
-                                  footprint_assessment.footprint));
-                    runtime_outcome_name =
-                        nfqws_runtime_outcome_name(runtime_outcome);
-                    if (footprint_assessment.recovery_required) {
-                        output +=
-                            "\nThe package footprint could not be established "
-                            "after opkg; treating the component as broken and "
-                            "attempting the captured-file restore";
-                        if (!footprint_assessment.error.empty()) {
-                            output += ": " + footprint_assessment.error;
-                        }
-                        output += ".\n";
-                    } else {
-                        describe_package_change(
-                            output,
-                            binary_outcome,
-                            footprint_assessment.diff);
-                    }
-                    describe_runtime_outcome(output, runtime_outcome);
-                    describe_config_outcome(output, config_outcome);
-
-                    const bool binary_unverified =
-                        binary_outcome != PackageBinaryOutcome::replaced &&
-                        binary_outcome != PackageBinaryOutcome::unchanged;
-                    const bool config_broken =
-                        config_outcome == NfqwsConfigOutcome::lost ||
-                        config_outcome ==
-                            NfqwsConfigOutcome::replaced_by_package;
-                    const bool runtime_state_changed =
-                        runtime_before.process_present !=
-                        runtime_after.process_present;
-                    bool component_broken =
-                        status != 0 ||
-                        footprint_assessment.recovery_required ||
-                        binary_unverified || config_broken ||
-                        runtime_state_changed ||
-                        nfqws_runtime_is_failure(runtime_outcome);
-                    if (status == 0 && !component_broken) {
-                        const auto version = installed_version();
-                        if (version.empty()) {
-                            component_broken = true;
-                            output +=
-                                "\nThe installed nfqws2 version could not be "
-                                "verified; attempting the captured-file "
-                                "restore.\n";
-                        } else if (!target_version.empty() &&
-                                   version != target_version) {
-                            // opkg returned success but the package database
-                            // does not name the file that was installed.
-                            // That is not an upgrade that can be trusted.
-                            component_broken = true;
-                            output +=
-                                "\nopkg reports version " + version +
-                                " after installing " + target_version +
-                                "; attempting the captured-file restore.\n";
-                        } else {
-                            output +=
-                                "\nInstalled nfqws2 version: " + version +
-                                "\n";
-                        }
-                    }
-                    if (!component_broken) {
-                        // Everything that could be checked has passed.
-                        // Say so durably before the bookkeeping below: a
-                        // crash between promotion and the journal's removal
-                        // would otherwise read, at boot, as an unfinished
-                        // mutation whose exact previous package is gone
-                        // from `current` - and recovery would restore the
-                        // old files over a verified new package.
-                        record.phase = ComponentTransactionPhase::verified;
-                        try {
-                            write_nfqws_transaction(record);
-                        } catch (const std::exception& error) {
-                            // Not a reason to undo a verified upgrade. The
-                            // journal stays at `verifying`; the ordinary
-                            // clear below still removes it.
-                            output += std::string("The verified phase could "
-                                                  "not be journaled: ") +
-                                      error.what() + "\n";
-                        }
-                        // The candidate is proven installed: it is now the
-                        // exact copy of the installed version, and what was
-                        // installed before becomes the exact copy of the
-                        // previous one. A store failure here does not undo a
-                        // verified upgrade; the next status read simply finds
-                        // no exact copy and says so.
-                        try {
-                            ComponentIpkStore store(kComponentStoreRoot,
-                                                    kNfqwsPackage);
-                            store.promote_candidate();
-                            output += "Exact copy of " + target_version +
-                                      " retained for future rollback.\n";
-                        } catch (const std::exception& error) {
-                            output +=
-                                std::string("The installed package's exact "
-                                            "copy could not be retained: ") +
-                                error.what() + "\n";
-                        }
-                        (void)cached_exact_previous_ipk(target_version,
-                                                        /*force=*/true);
-                    }
-                    if (!component_broken) {
-                        // A catalog copy is optional bookkeeping, not a reason
-                        // to roll back an already verified package and runtime.
-                        try {
-                            created = migrated_package_defaults
-                                ? save_default_strategy_content(*migrated_package_defaults, durable)
-                                : save_updated_default_strategy(previous, candidates_before_upgrade, durable);
-                        } catch (const std::exception& error) {
-                            output += std::string("\nThe update is working, but its default strategy "
-                                                  "could not be saved in the catalog: ") +
-                                      error.what() + "\n";
-                        }
-                        append_durability_warning(output, durable);
-                    }
-                    return component_broken;
-                },
-                [&]() {
-                    return restore_nfqws_capture_after_failed_upgrade(
-                        record, progress, output, version_before,
-                        previous_exact, package_metadata_restored);
-                },
-                [&]() { return recovery_safe; });
-
-
-            // The restore puts the captured configuration back, so a
-            // migration this upgrade performed is no longer the state of the
-            // router. Leaving the flag set would tell the panel the
-            // operator's file was replaced when it has just been returned.
-            if (post_mutation.rolled_back && config_migrated) {
-                std::error_code restored_error;
-                if (fs::is_regular_file(fs::path(kConfigDir) / "nfqws2.conf",
-                                        restored_error)) {
-                    config_migrated = false;
-                    output +=
-                        "The configuration the package moved aside was "
-                        "restored with the rest of the captured files.\n";
-                }
-            }
-            const bool component_broken = post_mutation.component_broken;
-            const bool rolled_back = post_mutation.rolled_back;
-            if (!post_mutation.operation_error.empty()) {
-                if (status == 0) status = 1;
-                output += "\nA post-mutation nfqws2 step failed: " +
-                          post_mutation.operation_error + ".\n";
-                if (post_mutation.recovery_attempted) {
-                    output +=
-                        "The failure was routed through captured-file "
-                        "recovery.\n";
-                }
-            }
-            if (!post_mutation.recovery_error.empty()) {
-                output +=
-                    "Captured-file recovery itself failed or became uncertain: " +
-                    post_mutation.recovery_error + ".\n";
-            }
-            const bool recovery_blocked =
-                component_broken && !post_mutation.recovery_attempted;
-            if (recovery_blocked && !termination_uncertain) {
-                output +=
-                    "Captured-file recovery was not attempted because the "
-                    "package-manager execution did not return enough evidence "
-                    "to prove that mutation had stopped. The transaction "
-                    "record was retained for manual recovery.\n";
-            }
-            const bool exact_rollback_verified =
-                rolled_back && package_metadata_restored;
-            const bool package_metadata_unverified =
-                package_mutation_started && rolled_back &&
-                !exact_rollback_verified;
-            if (package_metadata_unverified) {
-                output +=
-                    "\nThe captured files and runtime were restored, but opkg "
-                    "metadata recovery could not be fully verified. "
-                    "The transaction remains degraded and web upgrades stay "
-                    "blocked until the package state is repaired manually.\n";
-            } else if (exact_rollback_verified) {
-                output +=
-                    "\nThe exact previous package, its captured files and "
-                    "the runtime were restored; the component is back to "
-                    "version " + version_before + ".\n";
-                // Leftover candidate bytes are no longer a target for
-                // anything; the next upgrade verifies a fresh download.
-                try {
-                    ComponentIpkStore store(kComponentStoreRoot,
-                                            kNfqwsPackage);
-                    store.discard(IpkSlot::candidate);
-                } catch (...) {
-                }
-            }
-            bool journal_cleared = false;
-            if (should_clear_nfqws_upgrade_journal(
-                    component_broken,
-                    package_mutation_started,
-                    rolled_back,
-                    termination_uncertain,
-                    exact_rollback_verified)) {
-                journal_cleared =
-                    clear_nfqws_transaction();
-            }
-            if (!journal_cleared) {
-                output +=
-                    "\nThe transaction record was retained because the "
-                    "operation, rollback, runtime verification or journal "
-                    "clear did not finish.\n";
-            }
-            // A rolled-back upgrade is still not a successful upgrade. The
-            // operator asked for a new version and does not have one; that the
-            // component survived is the recovery working, not the request.
-            // Published before returning, so a page that never sees the HTTP
-            // response - a closed tab, a dropped connection - still learns the
-            // operation ended rather than showing progress forever.
-            progress.finish(!journal_cleared
-                                ? termination_uncertain
-                                      ? "termination_uncertain"
-                                      : package_metadata_unverified
-                                            ? "metadata_unverified"
-                                            : "journal_retained"
-                                : component_broken
-                                      ? (rolled_back ? "rolled_back" : "broken")
-                                      : std::string{});
-            const bool firewall_reconcile_pending =
-                refresh_guard.request_now();
-            return nlohmann::json{{"ok", status == 0 && !component_broken &&
-                                          journal_cleared},
-                                  {"rolled_back", rolled_back},
-                                  {"journal_retained", !journal_cleared},
-                                  {"package_mutation_started",
-                                   package_mutation_started},
-                                  {"package_command_returned",
-                                   package_command_returned},
-                                  {"package_metadata_verified",
-                                   journal_cleared &&
-                                       !package_metadata_unverified},
-                                  {"termination_uncertain",
-                                   termination_uncertain},
-                                  {"recovery_attempted",
-                                   post_mutation.recovery_attempted},
-                                  {"recovery_blocked_reason",
-                                   termination_uncertain
-                                       ? "package_manager_termination_uncertain"
-                                       : recovery_blocked
-                                             ? "package_manager_quiescence_unverified"
-                                             : ""},
-                                  {"output", output}, {"status", status},
-                                  {"strategy_created", created},
-                                  {"durable", durable},
-                                  {"binary_outcome",
-                                   package_binary_outcome_name(binary_outcome)},
-                                  {"footprint_verified", footprint_verified},
-                                  {"config_outcome", config_outcome_name},
-                                  {"config_migrated", config_migrated},
-                                  {"runtime_outcome", runtime_outcome_name},
-                                  {"firewall_reconcile_pending",
-                                   firewall_reconcile_pending},
-                                  {"warning", durable ? "" : kDurabilityWarning}}.dump();
-        }
-        if (action == "capture_restore_point") {
-            // The snapshot contains configuration and lists as well as the
-            // binary, and it is private and never returned. Replacing a
-            // known recovery point does change the future downgrade target
-            // - but the upgrade action captures over it too, and that one
-            // no longer prompts, so a step-up here would guard a door with
-            // an open window beside it. The restore, which decides which
-            // saved bytes go live, is the one that stays protected.
-            // The lease is still required: capturing while opkg is midway
-            // through replacing files would store a mixture of two versions
-            // and call it a restore point.
-            std::unique_ptr<MaintenanceLease> maintenance;
-            try {
-                maintenance =
-                    ctx.acquire_maintenance_lease("nfqws-capture-restore-point");
-            } catch (const MaintenanceLockError& error) {
-                throw_maintenance_api_error(error);
-            }
-            const std::lock_guard lock(nfqws_operation_mutex());
-
-            const auto journal = read_component_transaction(kNfqwsJournal);
-            if (journal.state != ComponentTransactionState::none) {
-                throw ApiError(
-                    "a previous nfqws2 package operation did not finish; what "
-                    "is installed is unknown, so it must not be captured as a "
-                    "restore point",
-                    409);
-            }
-
-            const auto captured = capture_component_files(
-                require_nfqws_footprint(), kNfqwsCapture);
-            const auto state = cached_restore_point_state(/*force=*/true);
-            std::string output =
-                "Captured files: " + std::to_string(captured.captured) + "\n";
-            for (const auto& failure : captured.failed) {
-                output += "Could not capture: " + failure + "\n";
-            }
-            // The exact IPK belongs to the restore point as much as the
-            // files do, and unlike the files it has an expiry: the feed
-            // serves only its latest version. Fetch it now, while "now" is
-            // still in time. A feed that cannot be reached leaves the file
-            // capture exactly as valid as it was; only the IPK is missing,
-            // and the result says so.
-            bool exact_previous_ipk = false;
-            const auto retained_version = installed_version();
-            if (retained_version.empty()) {
-                output += "The installed version could not be read; no exact "
-                          "package copy was retained.\n";
-            } else {
-                ComponentIpkStore store(kComponentStoreRoot, kNfqwsPackage);
-                ComponentPackageTransaction transaction(
-                    nfqws_package_options(NfqwsPackagePaths{}), store,
-                    run_nfqws_package_command);
-                const auto retention =
-                    transaction.retain_installed(retained_version);
-                output += retention.output;
-                exact_previous_ipk = retention.previous_exact;
-                (void)cached_exact_previous_ipk(retained_version,
-                                                /*force=*/true);
-            }
-            // The verdict comes from re-reading the store, not from the write
-            // having returned. What matters is whether a restore could use it.
-            output += "Restore point: ";
-            output += component_capture_state_name(state);
-            output += "\n";
-            if (!captured.complete &&
-                state == ComponentCaptureState::usable) {
-                output +=
-                    "The new capture was not published; the previous usable "
-                    "restore point was retained.\n";
-            }
-            return nlohmann::json{
-                {"ok", captured.complete &&
-                           state == ComponentCaptureState::usable},
-                {"output", output},
-                {"captured", captured.captured},
-                {"failed", captured.failed.size()},
-                // Manual restore still writes files only; the exact IPK is
-                // used by the upgrade path's rollback.
-                {"exact_package_state", false},
-                {"exact_previous_ipk", exact_previous_ipk},
-                {"restore_point", component_capture_state_name(state)}}
-                .dump();
-        }
-        if (action == "restore_component") {
-            // Same lease as the upgrade: this replaces installed binaries, so
-            // it must not run beside a lifecycle operation or the keen-pbr
-            // updater any more than an upgrade may.
-            std::unique_ptr<MaintenanceLease> maintenance;
-            try {
-                maintenance =
-                    ctx.acquire_maintenance_lease("nfqws-restore-component");
-            } catch (const MaintenanceLockError& error) {
-                throw_maintenance_api_error(error);
-            }
-            const std::lock_guard lock(nfqws_operation_mutex());
-
-            const auto journal = read_component_transaction(kNfqwsJournal);
-            if (journal.state != ComponentTransactionState::none) {
-                throw ApiError(
-                    "a previous nfqws2 package operation did not finish; "
-                    "inspect or recover it before restoring again",
-                    409);
-            }
-            const auto capture_state =
-                verify_component_capture(kNfqwsCapture);
-            if (capture_state != ComponentCaptureState::usable) {
-                // Refused before anything stops, so a component that is
-                // working keeps working when there is nothing to restore.
-                throw ApiError(
-                    std::string("no usable nfqws2 restore point (") +
-                        component_capture_state_name(capture_state) + ")",
-                    409);
-            }
-
-            const auto runtime_before = observe_nfqws_runtime();
-            const bool queue_before =
-                nfqueue_active(configured_nfqueue_num());
-            if (runtime_before.process_present != queue_before) {
-                throw ApiError(
-                    "nfqws2 runtime is neither fully running nor fully "
-                    "stopped; restore refused before changing files",
-                    409);
-            }
-
-            ComponentTransactionRecord record;
-            record.component = "nfqws2-keenetic";
-            record.operation = "restore-component";
-            record.phase = ComponentTransactionPhase::mutating;
-            record.started_at = static_cast<std::int64_t>(std::time(nullptr));
-            record.runtime_was_running = runtime_before.process_present;
-            // The handler is a scope inside the long-lived daemon, not a
-            // process. If it throws or its connection dies, the daemon PID
-            // surviving must not keep this record classified as in-flight.
-            record.owner_is_operation_process = false;
-            write_nfqws_transaction(record);
-
-            TransactionProgress progress(ctx, "restore");
-            NfqwsNetfilterRefreshGuard refresh_guard(ctx);
-            std::string output;
-            if (record.runtime_was_running) {
-                progress.step("stop");
-                int stop_status = 0;
-                output += run_nfqws_service_command("stop", stop_status);
-                if (!nfqws_fully_stopped()) {
-                    output +=
-                        "nfqws2 could not be verified stopped; no captured "
-                        "file was written. The transaction record was kept.\n";
-                    progress.finish("stop_failed");
-                    const bool firewall_reconcile_pending =
-                        refresh_guard.request_now();
-                    return nlohmann::json{
-                        {"ok", false},
-                        {"output", output},
-                        {"restored", 0},
-                        {"failed", 0},
-                        {"runtime_verified", false},
-                        {"journal_retained", true},
-                        {"exact_package_state", false},
-                        {"firewall_reconcile_pending",
-                         firewall_reconcile_pending}}
-                        .dump();
-                }
-            }
-            progress.step("restore");
-            const auto restored = restore_component_files(kNfqwsCapture);
-            output += "\nRestored files: " +
-                      std::to_string(restored.restored) + "\n";
-            for (const auto& failure : restored.failed) {
-                output += "Could not restore: " + failure + "\n";
-            }
-            bool runtime_verified = false;
-            if (restored.complete && record.runtime_was_running) {
-                progress.step("start");
-                int start_status = 0;
-                output += run_nfqws_service_command("start", start_status);
-                runtime_verified =
-                    start_status == 0 && nfqws_running_installed_image();
-                if (!runtime_verified) {
-                    output +=
-                        "nfqws2 did not restart on the restored binary with "
-                        "its configured NFQUEUE.\n";
-                }
-            } else if (restored.complete) {
-                runtime_verified = nfqws_fully_stopped();
-                if (!runtime_verified) {
-                    output +=
-                        "nfqws2 was stopped before restore but is not fully "
-                        "stopped afterwards.\n";
-                }
-            } else if (record.runtime_was_running &&
-                       restored.restored == 0U &&
-                       !restored.refused.empty()) {
-                // The restore source changed between the preflight check and
-                // the restore call, so no destination was touched. Put the
-                // original running state back, but retain the journal because
-                // the requested restore itself did not complete.
-                progress.step("start");
-                int start_status = 0;
-                output += run_nfqws_service_command("start", start_status);
-                runtime_verified =
-                    start_status == 0 && nfqws_running_installed_image();
-            }
-            // Only what was captured came back. Files the newer package added
-            // are still there, and saying so is the difference between a
-            // restore and a claim of one.
-            output +=
-                "Files added by the newer package were not removed; this "
-                "restores the captured bytes, not the exact former state.\n";
-            const bool files_restored =
-                restored.complete && runtime_verified;
-            // A captured-file restore is intentionally not an opkg
-            // transaction: it neither rewinds the package database nor
-            // removes paths introduced after the capture. Even when every
-            // captured byte and the runtime are verified, clearing this
-            // journal would make GET/check_update trust a newer opkg version
-            // for an older restored binary and could turn the next upgrade
-            // into a false no-op. Keep an explicit degraded state until a
-            // real package-manager repair reconciles both worlds.
-            const auto finalization =
-                finalize_captured_file_restore(files_restored);
-            const bool journal_cleared = finalization.clear_journal;
-            if (files_restored) {
-                output +=
-                    "The captured bytes and runtime were restored, but opkg "
-                    "metadata remains unverified. The transaction record was "
-                    "kept and web upgrades remain blocked until manual package "
-                    "repair.\n";
-            } else {
-                output +=
-                    "The transaction record was kept because restoration or "
-                    "runtime verification did not finish exactly; the next "
-                    "package operation will refuse.\n";
-            }
-            const bool ok = finalization.ok;
-            progress.finish(finalization.terminal_state);
-            const bool firewall_reconcile_pending =
-                refresh_guard.request_now();
-            return nlohmann::json{{"ok", ok},
-                                  {"output", output},
-                                  {"restored", restored.restored},
-                                  {"failed", restored.failed.size()},
-                                  {"runtime_verified", runtime_verified},
-                                  {"journal_retained", !journal_cleared},
-                                  {"package_metadata_verified",
-                                   finalization.package_metadata_verified},
-                                  {"files_restored", files_restored},
-                                  {"exact_package_state", false},
-                                  {"firewall_reconcile_pending",
-                                   firewall_reconcile_pending}}
-                .dump();
-        }
-        if (action == "save_strategy") {
-            const auto name = request.value("name", std::string{});
-            if (!valid_name(name, true)) throw ApiError("invalid strategy name", 400);
-            const std::lock_guard lock(nfqws_operation_mutex());
-            const auto saved = save_nfqws_file(
-                fs::path(kUserStrategies) / (name + ".conf"),
-                request.value("content", std::string{}));
-            std::error_code ec2;
-            fs::remove(fs::path(kUserStrategies) / ".deleted" / name, ec2);
-            return successful_write_response(saved.durable).dump();
-        }
+        if (action == "install") return nfqws_package_install(ctx, selected);
+        if (action == "upgrade") return nfqws_package_upgrade(ctx, selected);
+        if (action == "capture_restore_point") return nfqws_package_capture(ctx);
+        if (action == "restore_component") return nfqws_package_restore(ctx);
+        if (action == "save_strategy") return save_user_strategy(request);
         if (action == "apply_strategy") {
             const std::lock_guard lock(nfqws_operation_mutex());
             const auto name = request.value("name", std::string{});
@@ -4912,6 +4888,10 @@ void register_nfqws_handler_impl(
             auto output = apply_hooks.has_value()
                               ? apply_hooks->restart(status)
                               : run_nfqws_service_command("restart", status);
+            if (!apply_hooks) {
+                if (status == 0) pending_config().clear();
+                else mark_config_pending();
+            }
             if (!rollback.empty()) output = "Rollback strategy: " + rollback + "\n" + output;
             if (!assets.installed.empty()) {
                 std::ostringstream details;
@@ -4979,6 +4959,9 @@ void register_nfqws_handler_impl(
                 ctx, restart_requested);
             if (restart_requested) {
                 output += run_nfqws_service_command("restart", status);
+                if (status == 0) pending_config().clear();
+            } else if (unique.count("list/exclude.list")) {
+                mark_config_pending();
             }
             append_durability_warning(output, durable);
             const bool firewall_reconcile_pending =
@@ -5110,7 +5093,7 @@ std::string preserve_nfqws_strategy_for_testing(const std::string& content,
 
 std::string active_nfqws_strategy_for_testing(const std::string& active,
                                              const nlohmann::json& strategies) {
-    return active_strategy_name(active, strategies);
+    return active_strategy_name(active, strategies, default_route_interfaces());
 }
 
 NfqwsStrategyDeleteOutcome delete_nfqws_strategy_for_testing(

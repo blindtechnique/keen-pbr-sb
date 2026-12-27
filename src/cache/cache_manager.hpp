@@ -143,11 +143,17 @@ public:
     // or empty when its body is missing. Equal fingerprints mean identical
     // bytes from the same URL, format and decoder: matching bytes from a
     // replacement source may now be usable where the old source was ignored.
-    std::map<std::string, std::string> fingerprints() const;
+    // Computed once after all handles and file identities have been pinned.
+    // Keep the snapshot alive when borrowing this view.
+    const std::map<std::string, std::string>& fingerprints() const noexcept {
+        return fingerprints_;
+    }
     bool local_files_current() const;
     bool covers_file(const std::string& name, const std::string& path) const;
 
 private:
+    void finalize_fingerprints();
+    std::map<std::string, std::string> fingerprints_;
     std::map<std::string, std::optional<CacheGenerationHandle>> entries_;
     std::map<std::string, LocalListIdentity> files_;
     bool files_complete_{true};

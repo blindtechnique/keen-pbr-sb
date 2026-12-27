@@ -78,7 +78,8 @@ export function presentSubscriptionNotice(
 // rows rendered in the popover. A later revision remains a different ID.
 export function notificationUpdateIds(
   displayedNotices: readonly Notice[],
-  subscriptionNotices: readonly SubscriptionNotice[]
+  subscriptionNotices: readonly SubscriptionNotice[],
+  probeNotices: readonly { id: string }[] = []
 ): string[] {
   return [
     ...new Set([
@@ -86,6 +87,7 @@ export function notificationUpdateIds(
         .filter((notice) => notice.timestamp === undefined)
         .map((notice) => notice.id),
       ...subscriptionNotices.map((notice) => notice.id),
+      ...probeNotices.map((notice) => notice.id),
     ]),
   ]
 }

@@ -8,8 +8,10 @@
 
 #include <keen-pbr/version.hpp>
 
+#include <algorithm>
 #include <map>
 #include <stdexcept>
+#include <utility>
 
 namespace keen_pbr3 {
 
@@ -128,9 +130,31 @@ bool runtime_resolver_stream_completion_is_exact(
            active_generation->stream_epoch == completed_stream_epoch;
 }
 
+namespace {
+ResolverGenerationSnapshot take_generation(RuntimeResolverGenerationInput&& input) {
+    ResolverGenerationSnapshot snapshot;
+    snapshot.config = std::move(input.config);
+    snapshot.keenetic_dns = std::move(input.keenetic_dns);
+    snapshot.list_cache_snapshot = std::move(input.list_cache_snapshot);
+    snapshot.resolver_type = input.resolver_type;
+    snapshot.ipv6_policy = input.ipv6_policy;
+    snapshot.trusted_dns_interfaces = std::move(input.trusted_dns_interfaces);
+    snapshot.generation = input.generation;
+    return snapshot;
+}
+} // namespace
+
 std::optional<ResolverGenerationSnapshot> reuse_rule_edit_generation(
     const ResolverGenerationSnapshot& committed,
     const RuntimeResolverGenerationInput& candidate,
+    bool has_staged_draft) {
+    auto private_input = candidate;
+    return try_take_rule_edit_generation(committed, private_input, has_staged_draft);
+}
+
+std::optional<ResolverGenerationSnapshot> try_take_rule_edit_generation(
+    const ResolverGenerationSnapshot& committed,
+    RuntimeResolverGenerationInput& candidate,
     bool has_staged_draft) {
     if (!committed.list_cache_snapshot || !candidate.list_cache_snapshot ||
         !committed.dns_registry || committed.expected_hash.empty() ||
@@ -151,10 +175,12 @@ std::optional<ResolverGenerationSnapshot> reuse_rule_edit_generation(
         (old_dns && !keenetic_dns_snapshots_equal(*old_dns, *new_dns))) {
         return std::nullopt;
     }
-    if (!committed.list_cache_snapshot->local_files_current() ||
-        !candidate.list_cache_snapshot->local_files_current()) return std::nullopt;
-    const auto fingerprints = candidate.list_cache_snapshot->fingerprints();
-    if (fingerprints != committed.list_cache_snapshot->fingerprints()) return std::nullopt;
+    const bool shared_cache = committed.list_cache_snapshot == candidate.list_cache_snapshot;
+    if (!candidate.list_cache_snapshot->local_files_current() ||
+        (!shared_cache && !committed.list_cache_snapshot->local_files_current())) return std::nullopt;
+    const auto& fingerprints = candidate.list_cache_snapshot->fingerprints();
+    if (!shared_cache && fingerprints != committed.list_cache_snapshot->fingerprints())
+        return std::nullopt;
     for (const auto& name : collect_relevant_list_names(candidate.config)) {
         if (!candidate.config.lists || !fingerprints.count(name)) return std::nullopt;
         const auto it = candidate.config.lists->find(name);
@@ -163,7 +189,7 @@ std::optional<ResolverGenerationSnapshot> reuse_rule_edit_generation(
         if (it == candidate.config.lists->end()) return std::nullopt;
         if (it->second.file &&
             (!candidate.list_cache_snapshot->covers_file(name, *it->second.file) ||
-             !committed.list_cache_snapshot->covers_file(name, *it->second.file)))
+             (!shared_cache && !committed.list_cache_snapshot->covers_file(name, *it->second.file))))
             return std::nullopt;
         if (it->second.url) {
             const auto* handle = candidate.list_cache_snapshot->find(name);
@@ -174,21 +200,15 @@ std::optional<ResolverGenerationSnapshot> reuse_rule_edit_generation(
             }
         }
     }
-    ResolverGenerationSnapshot next;
-    next.config = candidate.config;
-    next.keenetic_dns = candidate.keenetic_dns;
-    next.list_cache_snapshot = candidate.list_cache_snapshot;
-    next.resolver_type = candidate.resolver_type;
-    next.ipv6_policy = candidate.ipv6_policy;
-    next.trusted_dns_interfaces = candidate.trusted_dns_interfaces;
-    next.generation = candidate.generation;
+    auto next = take_generation(std::move(candidate));
     next.dns_registry = committed.dns_registry;
+    next.device_policy = committed.device_policy;
     next.expected_hash = committed.expected_hash;
     return next;
 }
 
 ResolverGenerationSnapshot build_runtime_resolver_generation_snapshot(
-    const RuntimeResolverGenerationInput& input,
+    RuntimeResolverGenerationInput input,
     std::shared_ptr<const DnsServerRegistry> dns_registry) {
     if (!input.list_cache_snapshot) {
         throw std::invalid_argument(
@@ -199,29 +219,19 @@ ResolverGenerationSnapshot build_runtime_resolver_generation_snapshot(
             "runtime resolver generation requires a non-zero list size limit");
     }
 
-    ResolverGenerationSnapshot snapshot;
-    snapshot.config = input.config;
-    snapshot.keenetic_dns = input.keenetic_dns;
-    snapshot.list_cache_snapshot = input.list_cache_snapshot;
-    snapshot.resolver_type = input.resolver_type;
-    snapshot.ipv6_policy = input.ipv6_policy;
-    snapshot.trusted_dns_interfaces = input.trusted_dns_interfaces;
-    snapshot.generation = input.generation;
-
-    ListStreamer streamer(
-        input.list_max_file_size_bytes,
-        snapshot.list_cache_snapshot);
-    const DnsConfig dns_cfg =
-        snapshot.config.dns.value_or(DnsConfig{});
+    const auto max_size = input.list_max_file_size_bytes;
+    auto snapshot = take_generation(std::move(input));
+    ListStreamer streamer(max_size, snapshot.list_cache_snapshot);
+    const DnsConfig empty_dns{};
+    const auto& dns_cfg = snapshot.config.dns ? *snapshot.config.dns : empty_dns;
     snapshot.dns_registry = dns_registry ? std::move(dns_registry) :
         std::make_shared<const DnsServerRegistry>(dns_cfg, snapshot.keenetic_dns.snapshot);
     // DnsmasqGenerator retains references while computing the hash. Keep
     // optional defaults alive for the complete call.
-    const RouteConfig route_cfg =
-        snapshot.config.route.value_or(RouteConfig{});
-    const std::map<std::string, ListConfig> lists =
-        snapshot.config.lists.value_or(
-            std::map<std::string, ListConfig>{});
+    const RouteConfig empty_route{};
+    const std::map<std::string, ListConfig> empty_lists;
+    const auto& route_cfg = snapshot.config.route ? *snapshot.config.route : empty_route;
+    const auto& lists = snapshot.config.lists ? *snapshot.config.lists : empty_lists;
     DnsmasqGenerator generator(
         *snapshot.dns_registry,
         streamer,
@@ -232,7 +242,10 @@ ResolverGenerationSnapshot build_runtime_resolver_generation_snapshot(
         KEEN_PBR3_VERSION_FULL_STRING,
         snapshot.ipv6_policy,
         snapshot.trusted_dns_interfaces);
-    snapshot.expected_hash = generator.compute_config_hash();
+    const auto& groups = snapshot.dns_registry->proxy_groups();
+    const bool has_devices = std::any_of(groups.begin(), groups.end(),
+        [](const auto& group) { return !group.lan_address.empty(); });
+    snapshot.expected_hash = generator.compute_config_hash(has_devices ? &snapshot.device_policy : nullptr);
     return snapshot;
 }
 

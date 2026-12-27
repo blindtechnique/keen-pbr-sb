@@ -5,11 +5,15 @@
 #include "routing_policy_evidence_view.hpp"
 #include "routing_firewall_evidence_view.hpp"
 #include "../cmd/test_routing.hpp"
+#include "../cmd/routing_request.hpp"
+#include "../health/routing_http_result.hpp"
 #include "../nfqws/list_match.hpp"
+#include "../update/component_feed_index.hpp"
 #include "../util/nfqws_validator.hpp"
 #include "generated/api_types.hpp"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <cerrno>
 #include <cstdint>
 #include <fcntl.h>
@@ -27,45 +31,6 @@ namespace keen_pbr3 {
 
 namespace {
 
-api::RoutingTestHttpProbe to_api_http_probe(const RoutingHttpProbe& observation) {
-    api::RoutingTestHttpProbe result;
-    result.ip = observation.ip;
-    result.url = observation.url;
-    result.interface = observation.interface;
-    result.attempted_at = observation.attempted_at;
-    if (observation.timeout_ms > 0) result.timeout_ms = observation.timeout_ms;
-    result.method = api::Method::HEAD;
-    result.scope = api::RoutingTestHttpProbeScope::ROUTER;
-    switch (observation.status) {
-        case RoutingHttpProbeStatus::Answered: result.status = api::RoutingTestHttpProbeStatus::ANSWERED; break;
-        case RoutingHttpProbeStatus::Failed: result.status = api::RoutingTestHttpProbeStatus::FAILED; break;
-        case RoutingHttpProbeStatus::NotApplicable: result.status = api::RoutingTestHttpProbeStatus::NOT_APPLICABLE; break;
-        case RoutingHttpProbeStatus::Unavailable: result.status = api::RoutingTestHttpProbeStatus::UNAVAILABLE; break;
-    }
-    switch (observation.reason) {
-        case RoutingHttpProbeReason::HttpResponse: result.reason = api::RoutingTestHttpProbeReason::HTTP_RESPONSE; break;
-        case RoutingHttpProbeReason::ContextRequired: result.reason = api::RoutingTestHttpProbeReason::CONTEXT_REQUIRED; break;
-        case RoutingHttpProbeReason::NoRoute: result.reason = api::RoutingTestHttpProbeReason::NO_ROUTE; break;
-        case RoutingHttpProbeReason::DestinationChanged: result.reason = api::RoutingTestHttpProbeReason::DESTINATION_CHANGED; break;
-        case RoutingHttpProbeReason::BlockedRoute: result.reason = api::RoutingTestHttpProbeReason::BLOCKED_ROUTE; break;
-        case RoutingHttpProbeReason::BindingFailed: result.reason = api::RoutingTestHttpProbeReason::BINDING_FAILED; break;
-        case RoutingHttpProbeReason::TlsError: result.reason = api::RoutingTestHttpProbeReason::TLS_ERROR; break;
-        case RoutingHttpProbeReason::Timeout: result.reason = api::RoutingTestHttpProbeReason::TIMEOUT; break;
-        case RoutingHttpProbeReason::ConnectionFailed: result.reason = api::RoutingTestHttpProbeReason::CONNECTION_FAILED; break;
-        case RoutingHttpProbeReason::UnsupportedTarget: result.reason = api::RoutingTestHttpProbeReason::UNSUPPORTED_TARGET; break;
-        case RoutingHttpProbeReason::TransportError: result.reason = api::RoutingTestHttpProbeReason::TRANSPORT_ERROR; break;
-        case RoutingHttpProbeReason::BudgetExhausted: result.reason = api::RoutingTestHttpProbeReason::BUDGET_EXHAUSTED; break;
-        case RoutingHttpProbeReason::ResponseLimit: result.reason = api::RoutingTestHttpProbeReason::RESPONSE_LIMIT; break;
-    }
-    if (observation.fwmark) result.fwmark = static_cast<int64_t>(*observation.fwmark);
-    if (observation.table) result.table = static_cast<int64_t>(*observation.table);
-    if (observation.http_status) result.http_status = static_cast<int64_t>(*observation.http_status);
-    result.elapsed_ms = observation.elapsed_ms;
-    result.connect_ms = observation.connect_ms;
-    result.tls_ms = observation.tls_ms;
-    result.connected_ip = observation.connected_ip;
-    return result;
-}
 
 api::Evaluation to_api_evaluation(RoutingMatchEvaluation evaluation) {
     switch (evaluation) {
@@ -354,11 +319,19 @@ std::optional<BoundedFile> read_bounded_list_file(
 
 std::optional<nfqws::BoundedHostlist> parse_list_for_cache(
     const std::string& contents) {
-    // nfqws supports gzip lists; this bounded text reader does not decompress
-    // them. Compressed bytes are unknown, never evidence of an empty list.
+    // A partial decode must never turn missing coverage into "not matched".
     if (contents.size() >= 2 &&
         static_cast<unsigned char>(contents[0]) == 0x1f &&
-        static_cast<unsigned char>(contents[1]) == 0x8b) return std::nullopt;
+        static_cast<unsigned char>(contents[1]) == 0x8b) {
+        try {
+            const auto plain = gunzip_to_string(contents, kMaxNfqwsListBytes, true);
+            if (plain.find('\0') != std::string::npos) return std::nullopt;
+            return nfqws::parse_hostlist_bounded(plain, kMaxParsedListEntries,
+                                                kMaxParsedListCharacters, kMaxParsedListBytes);
+        } catch (const std::runtime_error&) {
+            return std::nullopt;
+        }
+    }
     return nfqws::parse_hostlist_bounded(
         contents,
         kMaxParsedListEntries,
@@ -675,6 +648,44 @@ api::RoutingTestNfqws nfqws_profile_coverage_for_testing(
 }
 #endif
 
+void append_cli_runtime_evidence(nlohmann::json& payload, const TestRoutingResult& result,
+                                 const Config& config, const std::string& source_ip) {
+    // These are optional observations. Neither failure cancels the FIB check.
+    try {
+        const auto coverage = nfqws_coverage(result);
+        if (coverage.available && coverage.profiles) {
+            std::map<std::string, unsigned> counts;
+            for (const auto& profile : *coverage.profiles)
+                if (profile.has_actions) ++counts[profile.list_result];
+            payload["nfqws_profiles"] = counts;
+        }
+    } catch (const std::exception&) {
+        payload.erase("nfqws_profiles");
+    }
+    try {
+        std::vector<std::string> ips;
+        for (const auto& e : result.entries) ips.push_back(e.ip);
+        const auto snapshot = get_routing_connections(config, ips, source_ip);
+        if (!snapshot.snapshot_available) return;
+        payload["connections_partial"] = snapshot.truncated;
+        for (std::size_t i = 0; i < result.entries.size(); ++i) {
+            const auto& entry = result.entries[i];
+            std::size_t total = 0, same = 0, different = 0;
+            for (const auto& row : snapshot.rows) {
+                if (!connection_detail::same_routing_address(row.destination, entry.ip)) continue;
+                ++total;
+                if (!entry.fib.fwmark || !result.fwmark_mask) continue;
+                if (((row.mark ^ *entry.fib.fwmark) & result.fwmark_mask) == 0) ++same;
+                else ++different;
+            }
+            payload["entries"][i]["flows"] = {
+                {"total", total}, {"matching_mark", same}, {"different_mark", different}};
+        }
+    } catch (const std::exception&) {
+        payload.erase("connections_partial");
+    }
+}
+
 void register_test_routing_handler(ApiServer& server, ApiContext& ctx) {
     server.post("/api/routing/test", [&ctx](const std::string& body) -> std::string {
         nlohmann::json j;
@@ -701,22 +712,24 @@ void register_test_routing_handler(ApiServer& server, ApiContext& ctx) {
         std::optional<RoutingProbeOptions> options;
         if (j.contains("http_probe")) {
             try {
-                const auto& item = j.at("http_probe");
-                if (!item.is_object() || req.http_probe_ip) throw std::invalid_argument("probe");
-                for (auto it = item.begin(); it != item.end(); ++it) {
-                    if (it.key() != "url" && it.key() != "family" && it.key() != "path" && it.key() != "outbound")
-                        throw std::invalid_argument("probe field");
-                }
-                options = RoutingProbeOptions{item.at("url").get<std::string>(),
-                    item.at("family").get<std::string>(), item.at("path").get<std::string>(),
-                    item.value("outbound", std::string{})};
-                if (!valid_routing_probe_options(req.target, *options)) throw std::invalid_argument("probe options");
+                if (req.http_probe_ip) throw std::invalid_argument("probe");
+                options = routing_probe_options(req.target, j.at("http_probe"));
             } catch (const std::exception&) {
                 throw ApiError("Invalid http_probe options", 400);
             }
             if (!ctx.compute_test_routing_with_probe_fn) throw ApiError("Comparison probes unavailable", 501);
         }
-        auto result = options ? ctx.compute_test_routing_with_probe_fn(req.target, *options)
+        if (req.source_ip) {
+            if (options || req.http_probe_ip) throw ApiError("Invalid source_ip or incompatible probe", 400);
+            try {
+                req.source_ip = routing_source(req.target, *req.source_ip);
+            } catch (const std::invalid_argument& error) {
+                throw ApiError(error.what(), 400);
+            }
+            if (!ctx.compute_device_route_fn) throw ApiError("Device routing unavailable", 501);
+        }
+        auto result = req.source_ip ? ctx.compute_device_route_fn(req.target, *req.source_ip)
+                              : options ? ctx.compute_test_routing_with_probe_fn(req.target, *options)
                               : ctx.compute_test_routing(req.target, req.http_probe_ip);
 
         api::RoutingTestResponse resp;
@@ -724,6 +737,11 @@ void register_test_routing_handler(ApiServer& server, ApiContext& ctx) {
         resp.is_domain    = result.is_domain;
         resp.dns_source   = result.dns_source;
         resp.dns_server   = result.dns_server;
+        resp.source_ip = req.source_ip;
+        resp.client_dns_scope = result.client_dns_scope;
+        if (!result.client_dns_servers.empty()) resp.client_dns_servers = result.client_dns_servers;
+        resp.dns_unresolved = result.dns_unresolved;
+        resp.probe_list = result.probe_list;
         resp.fwmark_mask  = static_cast<int64_t>(result.fwmark_mask);
         resp.config_scope = api::ConfigScope::ACTIVE;
         resp.unapplied_draft = result.unapplied_draft;
@@ -751,6 +769,9 @@ void register_test_routing_handler(ApiServer& server, ApiContext& ctx) {
                 e.actual_rule_index = static_cast<int64_t>(*entry.actual_rule_index);
             }
             e.ok                = entry.ok;
+            e.group_member = entry.group_member;
+            e.probe_reason = entry.probe_reason;
+            e.probe_outbound = entry.probe_outbound;
             e.evaluation = to_api_evaluation(entry.evaluation);
             e.unknown_conditions =
                 to_api_unknown_conditions(entry.unknown_conditions);
@@ -810,7 +831,8 @@ void register_test_routing_handler(ApiServer& server, ApiContext& ctx) {
         for (const auto& entry : result.entries) destinations.push_back(entry.ip);
         api::RoutingTestConnections connections;
         try {
-            const auto snapshot = get_routing_connections(ctx.get_visible_config(), destinations);
+            const auto snapshot = get_routing_connections(ctx.get_visible_config(), destinations,
+                                                          req.source_ip.value_or(""));
             connections.snapshot_available = snapshot.snapshot_available;
             connections.snapshot_at = snapshot.snapshot_at;
             connections.total = static_cast<int64_t>(snapshot.total);
@@ -838,6 +860,10 @@ void register_test_routing_handler(ApiServer& server, ApiContext& ctx) {
         // These additive fields are optional, not nullable. Keep old-client
         // responses free of invented indices and an unqueried DNS server.
         if (!resp.dns_server) out.erase("dns_server");
+        if (!resp.source_ip) out.erase("source_ip");
+        if (!resp.client_dns_scope) out.erase("client_dns_scope");
+        if (!resp.client_dns_servers) out.erase("client_dns_servers");
+        if (!resp.probe_list) out.erase("probe_list");
         if (!resp.http_probe) {
             out.erase("http_probe");
         } else {
@@ -848,7 +874,8 @@ void register_test_routing_handler(ApiServer& server, ApiContext& ctx) {
             }
         }
         for (auto& entry : out.at("results")) {
-            for (const auto* key : {"expected_rule_index", "actual_rule_index", "firewall_counters"}) {
+            for (const auto* key : {"expected_rule_index", "actual_rule_index", "firewall_counters",
+                                    "group_member", "probe_reason", "probe_outbound"}) {
                 if (entry.at(key).is_null()) entry.erase(key);
             }
             if (entry.contains("firewall_counters")) {

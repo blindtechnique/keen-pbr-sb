@@ -93,7 +93,7 @@ std::vector<FeedPackageEntry> parse_opkg_packages_index(
 }
 
 std::string gunzip_to_string(const std::string& compressed,
-                             std::size_t max_bytes) {
+                             std::size_t max_bytes, bool require_single_member) {
     z_stream stream{};
     // 16 + MAX_WBITS: accept gzip framing, not bare zlib.
     if (inflateInit2(&stream, 16 + MAX_WBITS) != Z_OK) {
@@ -122,7 +122,11 @@ std::string gunzip_to_string(const std::string& compressed,
             throw std::runtime_error("gzip stream exceeds the size budget");
         }
         output.append(chunk, produced);
-        if (status == Z_STREAM_END) break;
+        if (status == Z_STREAM_END) {
+            if (require_single_member && stream.avail_in != 0)
+                throw std::runtime_error("unexpected data after gzip member");
+            break;
+        }
         if (stream.avail_in == 0 && produced == 0) {
             throw std::runtime_error("gzip stream ended early");
         }

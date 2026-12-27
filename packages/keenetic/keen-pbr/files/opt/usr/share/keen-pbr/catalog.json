@@ -3783,12 +3783,12 @@
   },
   {
     "id": "kinopub",
-    "name": "Kino.pub",
+    "name": "KinoWatch",
     "iconSlug": "kinopub",
     "category": "media",
-    "notice": "Полный сервис, включая тяжёлые видеопотоки CDN. Если видео работает напрямую или через nfqws2, выберите «Kino.pub (без CDN)».",
+    "notice": "Kino.Watch (ранее Kino.pub): сайт, приложение, постеры и видеопотоки. Если видео работает напрямую или через nfqws2, выберите «KinoWatch (без CDN)».",
     "notice_i18n": {
-      "en": "The full service, including high-bandwidth CDN video streams. If video works directly or through nfqws2, choose the Kino.pub option without CDN."
+      "en": "Kino.Watch (formerly Kino.pub): website, app, posters and video streams. If video works directly or through nfqws2, choose KinoWatch (without CDN)."
     },
     "covers": [
       "kinopub-core"
@@ -3812,7 +3812,10 @@
       "kpdl.cc",
       "kpdl.link",
       "m.boraboraboom.ru",
+      "m.staticpop.net",
+      "m.teleos.club",
       "media.service-kp.com",
+      "media.srvkp.com",
       "mos-gorsud.co",
       "mos-gorsud.site",
       "prod-lt-playstoregatewayadapter-pa.googleapis.com",
@@ -3854,16 +3857,16 @@
   },
   {
     "id": "kinopub-core",
-    "name": "Kino.pub (без CDN)",
+    "name": "KinoWatch (без CDN)",
     "name_i18n": {
-      "ru": "Kino.pub (без CDN)",
-      "en": "Kino.pub (without CDN)"
+      "ru": "KinoWatch (без CDN)",
+      "en": "KinoWatch (without CDN)"
     },
     "iconSlug": "kinopub",
     "category": "media",
-    "notice": "Сайт, авторизация, API, зеркала, постеры и служебные зависимости. Исключены только видеопотоки и тяжёлые видео-CDN; CDN постеров, метаданные и служебные API сохранены.",
+    "notice": "Kino.Watch и Kino.pub: сайт, вход, API, зеркала, постеры и метаданные. Без видеопотоков и тяжёлых видео-CDN.",
     "notice_i18n": {
-      "en": "The website, sign-in, API, mirrors, posters and supporting services. Only video streams and high-bandwidth video CDNs are excluded; poster CDNs, metadata and supporting APIs are kept."
+      "en": "Kino.Watch and Kino.pub: website, sign-in, API, mirrors, posters and metadata. Excludes video streams and high-bandwidth video CDNs."
     },
     "origin": "keen-pbr-sb",
     "engines": {
@@ -3887,7 +3890,10 @@
           "kpdl.cc",
           "kpdl.link",
           "m.boraboraboom.ru",
+          "m.staticpop.net",
+          "m.teleos.club",
           "media.service-kp.com",
+          "media.srvkp.com",
           "mos-gorsud.co",
           "mos-gorsud.site",
           "prod-lt-playstoregatewayadapter-pa.googleapis.com",
