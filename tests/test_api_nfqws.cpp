@@ -302,6 +302,7 @@ TEST_CASE("nfqws guarded upgrade acquires the lease before every mutation") {
     const int port = server.start_on_loopback_for_testing();
     httplib::Client client("127.0.0.1", port);
     const auto status_response = client.Get("/api/nfqws");
+    const auto service_response = client.Get("/api/nfqws/service");
     const auto response = client.Post(
         "/api/nfqws",
         nlohmann::json{{"action", "upgrade"}}.dump(),
@@ -312,6 +313,15 @@ TEST_CASE("nfqws guarded upgrade acquires the lease before every mutation") {
     REQUIRE(status_response->status == 200);
     const auto status_payload =
         nlohmann::json::parse(status_response->body);
+    REQUIRE(service_response != nullptr);
+    REQUIRE(service_response->status == 200);
+    const auto service = nlohmann::json::parse(service_response->body);
+    REQUIRE(service.size() == 4);
+    for (const auto* key : {"installed", "running", "process_running", "queue_active"}) {
+        CHECK(service.at(key) == status_payload.at(key));
+    }
+    CHECK(service.at("running") == (service.at("process_running").get<bool>() &&
+                                    service.at("queue_active").get<bool>()));
     const auto& capability = status_payload.at("upgrade_capability");
     CHECK(capability.at("available").get<bool>());
     CHECK(capability.at("mode") == "guarded_opkg");

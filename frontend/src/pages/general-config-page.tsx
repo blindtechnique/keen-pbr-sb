@@ -1,3 +1,9 @@
+import { DeviceDnsField } from "@/components/settings/device-dns-field"
+import {
+  clientIps,
+  keptAssignments,
+  type DnsAssignment,
+} from "@/lib/device-dns"
 import { useTranslation } from "react-i18next"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSearch } from "wouter"
@@ -46,6 +52,7 @@ import {
   type InternalVpnServerInventoryState,
 } from "@/components/settings/internal-vpn-servers-field"
 import { InternalVpnServicesField } from "@/components/settings/internal-vpn-services-field"
+import { ConfigHistory } from "@/components/settings/config-history"
 import { LoggingSettingsCard } from "@/components/settings/logging-settings-card"
 import { FirefoxDohCanaryField } from "@/components/settings/firefox-doh-canary-field"
 import { DnsLearningField } from "@/components/settings/dns-learning-field"
@@ -141,6 +148,8 @@ type SettingsDraft = {
   ipsetHashsize: string
   ipsetMaxelem: string
   clientDnsEnforcement: boolean
+  clientDnsTargets: string | null
+  deviceDns: DnsAssignment[]
   firefoxDohCanary: boolean
   learningDns: boolean
   learningL7: boolean
@@ -169,6 +178,8 @@ const fallbackDraft: SettingsDraft = {
   ipsetHashsize: "",
   ipsetMaxelem: "",
   clientDnsEnforcement: false,
+  clientDnsTargets: null,
+  deviceDns: [],
   firefoxDohCanary: true,
   learningDns: false,
   learningL7: false,
@@ -199,6 +210,8 @@ const SETTINGS_FIELD_NAMES = {
   ipsetHashsize: "ipsetHashsize",
   ipsetMaxelem: "ipsetMaxelem",
   clientDnsEnforcement: "clientDnsEnforcement",
+  clientDnsTargets: "clientDnsTargets",
+  deviceDns: "deviceDns",
   firefoxDohCanary: "firefoxDohCanary",
   learningDns: "learningDns",
   learningL7: "learningL7",
@@ -826,6 +839,97 @@ function LoadedGeneralConfigPage({
                   </Field>
                 )}
               </form.Field>
+
+              <form.Subscribe
+                selector={(state) => state.values.clientDnsEnforcement}
+              >
+                {(enabled) => (
+                  <form.Field name={SETTINGS_FIELD_NAMES.clientDnsTargets}>
+                    {(field) => {
+                      const value = field.state.value
+                      const error = getFirstFieldError(field.state.meta.errors)
+                      if (
+                        (!enabled && value === null) ||
+                        activeTab !== "general"
+                      )
+                        return null
+                      return (
+                        <Field width="short" invalid={Boolean(error)}>
+                          <FieldContent>
+                            <div className="flex items-center space-x-3">
+                              <Checkbox
+                                id="dns-selected-only"
+                                checked={value !== null}
+                                onCheckedChange={(checked) =>
+                                  field.handleChange(
+                                    checked === true ? "" : null
+                                  )
+                                }
+                              />
+                              <FieldLabel
+                                htmlFor="dns-selected-only"
+                                className="cursor-pointer"
+                              >
+                                {t("pages.settings.general.clientDnsSelected")}
+                              </FieldLabel>
+                            </div>
+                            {value !== null && (
+                              <>
+                                <FieldLabel htmlFor="dns-client-addresses">
+                                  {t(
+                                    "pages.settings.general.clientDnsAddresses"
+                                  )}
+                                </FieldLabel>
+                                <Input
+                                  id="dns-client-addresses"
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                  value={value}
+                                  aria-invalid={Boolean(error)}
+                                  placeholder="192.168.1.10, fd00::10"
+                                  onBlur={field.handleBlur}
+                                  onChange={(event) =>
+                                    field.handleChange(event.target.value)
+                                  }
+                                />
+                                <FieldHint
+                                  description={t(
+                                    "pages.settings.general.clientDnsTargetsHint"
+                                  )}
+                                  error={
+                                    error
+                                      ? t(
+                                          "pages.settings.general.clientDnsInvalid"
+                                        )
+                                      : null
+                                  }
+                                />
+                                <form.Field
+                                  name={SETTINGS_FIELD_NAMES.deviceDns}
+                                >
+                                  {(policies) => (
+                                    <DeviceDnsField
+                                      clients={value}
+                                      assignments={policies.state.value}
+                                      onChange={(v) => policies.handleChange(v)}
+                                      error={Boolean(
+                                        getFirstFieldError(
+                                          policies.state.meta.errors
+                                        )
+                                      )}
+                                      servers={loadedConfig.dns?.servers ?? []}
+                                    />
+                                  )}
+                                </form.Field>
+                              </>
+                            )}
+                          </FieldContent>
+                        </Field>
+                      )
+                    }}
+                  </form.Field>
+                )}
+              </form.Subscribe>
 
               <form.Field name={SETTINGS_FIELD_NAMES.firefoxDohCanary}>
                 {(field) => (
@@ -2003,6 +2107,7 @@ function LoadedGeneralConfigPage({
       >
         <SoftwareUpdateCard />
         <BackupAndRestoreCard />
+        {activeTab === "maintenance" && <ConfigHistory />}
       </div>
 
       <ServerValidationAlert errors={unmappedServerErrors} />
@@ -2158,6 +2263,9 @@ function getDraftFromConfig(config: ConfigObject): SettingsDraft {
     clientDnsEnforcement:
       config.dns?.client_dns_enforcement?.enabled ??
       fallbackDraft.clientDnsEnforcement,
+    clientDnsTargets:
+      config.dns?.client_dns_enforcement?.only_clients?.join(", ") ?? null,
+    deviceDns: config.dns?.client_dns_enforcement?.device_servers ?? [],
     firefoxDohCanary: getFirefoxDohCanaryEnabled(config.dns),
     learningDns: getDnsLearning(config.dns).dns,
     learningL7: getDnsLearning(config.dns).l7,
@@ -2240,6 +2348,11 @@ function buildUpdatedConfig(
       client_dns_enforcement: {
         ...config.dns?.client_dns_enforcement,
         enabled: draft.clientDnsEnforcement,
+        only_clients: clientIps(draft.clientDnsTargets),
+        device_servers: keptAssignments(
+          draft.clientDnsTargets,
+          draft.deviceDns
+        ),
       },
     },
     fwmark: {
@@ -2373,6 +2486,10 @@ function resolveSettingsFieldPath(path: string): SettingsFieldName | undefined {
       return SETTINGS_FIELD_NAMES.ipsetHashsize
     case "daemon.ipset_maxelem":
       return SETTINGS_FIELD_NAMES.ipsetMaxelem
+    case "dns.client_dns_enforcement.device_servers":
+      return SETTINGS_FIELD_NAMES.deviceDns
+    case "dns.client_dns_enforcement.only_clients":
+      return SETTINGS_FIELD_NAMES.clientDnsTargets
     case "dns.client_dns_enforcement.enabled":
       return SETTINGS_FIELD_NAMES.clientDnsEnforcement
     case "dns.firefox_doh_canary":

@@ -15,6 +15,10 @@
 
 namespace keen_pbr3 {
 
+// Reuse the panel's bounded readers; IPC receives counts, never client tuples.
+void append_cli_runtime_evidence(nlohmann::json& payload, const TestRoutingResult& result,
+                                 const Config& config, const std::string& source_ip = {});
+
 // POST /api/routing/test
 // Body: { "target": "<ip-or-domain>" }
 // Returns JSON with expected/actual outbound per resolved IP.

@@ -170,7 +170,8 @@ fetch_url "$INSTALLER" "$INSTALLER_URL"
                 ("arch mipsel-3.10 160", "Unsupported Entware target: mipsel-3.10"),
                 ("arch mipsel-3.4 100\narch mips-3.4_kn 50", "conflicting"),
                 ("arch mipsel-3.4 100\narch mips-3.4 100", "conflicting"),
-                ("arch all 1", "conflicting"),
+                ("arch all 1", "No Entware target reported"),
+                ("arch mipsel-3.10_kn 120", "do not substitute mipsel-3.4"),
             ]:
                 with self.subTest(records=records):
                     result = subprocess.run([*shell, "-c", program], text=True, capture_output=True,
@@ -184,7 +185,8 @@ fetch_url "$INSTALLER" "$INSTALLER_URL"
 
     def test_incomplete_ambiguous_or_mismatched_metadata(self):
         for profiles, diagnostic in [((), "no Keenetic IPK links"),
-                (("mips-3.4",), "no IPK for aarch64-3.10"),
+                (("mips-3.4",), "no IPK for aarch64-3.10. GitHub lists: mips-3.4"),
+                (("mips-3.4", "mipsel-3.4"), "GitHub lists: mips-3.4, mipsel-3.4"),
                 (("aarch64-3.10", "aarch64-3.10"), "Multiple IPKs")]:
             result, requests = self.run_download("", "v3.5.0", profiles=profiles)
             self.assertNotEqual(result.returncode, 0)

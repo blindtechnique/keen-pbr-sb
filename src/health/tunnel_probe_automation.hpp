@@ -69,6 +69,8 @@ struct TunnelProbeSetup {
     bool require_registry_confirmation{true};
     bool ip_enabled{false};
     bool ip_observe_only{false};
+    // Display only. The probes themselves stay bound to the applied leaf.
+    std::string notice_route{};
 };
 
 struct TunnelProbeSetupResult {

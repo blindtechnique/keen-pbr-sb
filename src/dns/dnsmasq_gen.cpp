@@ -1,4 +1,5 @@
 #include "dnsmasq_gen.hpp"
+#include "device_dns_policy.hpp"
 #include "dnsmasq_access_policy.hpp"
 #include "../crypto/md5.hpp"
 #include "../log/logger.hpp"
@@ -114,7 +115,21 @@ DnsmasqGenerator::DnsmasqGenerator(const DnsServerRegistry& dns_registry,
         trusted_interfaces_.end());
 }
 
-std::string DnsmasqGenerator::compute_config_hash() {
+std::string DnsmasqGenerator::compute_config_hash(std::shared_ptr<const DeviceDnsPolicy>* devices) {
+    std::optional<DeviceDnsPolicyBuilder> builder;
+    if (devices) {
+        builder.emplace();
+        builder->policy.suppress_aaaa = ipv6_policy_.suppress_aaaa;
+        if (dns_config_.system_resolver) {
+            const auto local = parse_dns_address_str(dns_config_.system_resolver->address);
+            // Explicit rules must be resolved by our local dnsmasq, never by
+            // an external resolver configured for the router's own lookups.
+            if (local.ip == "127.0.0.1" || local.ip == "::1") {
+                builder->policy.router_ip = local.ip;
+                builder->policy.router_port = local.port;
+            }
+        }
+    }
     crypto::detail::MD5State md5;
     generate_directives(
         nullptr,
@@ -122,7 +137,8 @@ std::string DnsmasqGenerator::compute_config_hash() {
             md5.update(reinterpret_cast<const uint8_t*>(line.data()), line.size());
             static constexpr char newline = '\n';
             md5.update(reinterpret_cast<const uint8_t*>(&newline), 1);
-        });
+        }, builder ? &*builder : nullptr);
+    if (devices) *devices = builder ? std::move(*builder).finish() : nullptr;
     return crypto::digest_to_hex(md5.digest());
 }
 
@@ -145,13 +161,23 @@ std::string DnsmasqGenerator::compute_config_hash(
 
 void DnsmasqGenerator::generate_directives(
     std::ostream* out,
-    const std::function<void(const std::string&)>& hash_record_callback) {
+    const std::function<void(const std::string&)>& hash_record_callback,
+    DeviceDnsPolicyBuilder* devices) {
     const bool firefox_doh_canary = dns_config_.firefox_doh_canary.value_or(true);
+    const auto& groups = dns_registry_.proxy_groups();
+    const bool device_routes = std::any_of(groups.begin(), groups.end(),
+        [](const auto& group) { return !group.lan_address.empty(); });
+    if (devices && firefox_doh_canary) devices->pin("use-application-dns.net");
     if (hash_record_callback) {
         hash_record_callback("version|" + hash_version_);
+        if (device_routes && dns_config_.system_resolver)
+            hash_record_callback("device-router|" + dns_config_.system_resolver->address);
         // A local target may keep its port while its real upstreams change.
         // Hash the complete ordered forwarding plan, not just server=127... .
         for (const auto& group : dns_registry_.proxy_groups()) {
+            if (!group.lan_address.empty())
+                hash_record_callback("device-dns-v2|" + nlohmann::json{
+                    {"port", group.port}, {"bind", group.lan_address}, {"clients", group.clients}}.dump());
             for (size_t index = 0; index < group.upstreams.size(); ++index) {
                 const auto& upstream = group.upstreams[index];
                 hash_record_callback("dns-proxy|" + std::to_string(group.port) + "|" +
@@ -219,6 +245,7 @@ void DnsmasqGenerator::generate_directives(
     }
 
     if (dns_config_.dns_test_server.has_value()) {
+        if (devices) devices->pin(kDnsProbeZone);
         const auto parsed = parse_dns_address_str(dns_config_.dns_test_server->listen);
         if (hash_record_callback) {
             hash_record_callback(
@@ -235,6 +262,7 @@ void DnsmasqGenerator::generate_directives(
         bool wrote_header = false;
         for (const auto& entry : keenetic_static_entries_) {
             const std::string domain_pattern = keenetic_static_domain_pattern(entry.domain);
+            if (devices) devices->pin(entry.domain);
             const std::string dedupe_key = domain_pattern + "|" + entry.address;
             if (!emitted_static_entries.insert(dedupe_key).second) {
                 continue;
@@ -336,6 +364,7 @@ void DnsmasqGenerator::generate_directives(
         for (const auto& domain : *server_config.domains) {
             const std::string bare = canonical_dns_domain(domain);
             direct_domains.insert(bare);
+            if (devices) devices->pin(bare);
             for (const auto& server : servers) {
                 std::string address = server.resolved_ip;
                 if (server.port != 53) {
@@ -417,6 +446,16 @@ void DnsmasqGenerator::generate_directives(
         }
 
         const bool needs_ipset = ipset_lists.count(list_name) > 0;
+        if (device_routes && hash_record_callback && needs_ipset)
+            hash_record_callback("device-ttl|" + list_name + "|" +
+                                 std::to_string(list_cfg_it->second.ttl_ms.value_or(0)));
+        DeviceDnsPolicy::Id route_id{};
+        if (devices && needs_ipset) {
+            const auto ttl_ms = list_cfg_it->second.ttl_ms.value_or(0);
+            route_id = devices->route(list_name, {ipset_name_v4(list_name),
+                ipv6_policy_.targets_enabled ? ipset_name_v6(list_name) : "",
+                ttl_ms >= 1000 ? static_cast<uint32_t>(ttl_ms / 1000) : 0u});
+        }
 
         std::vector<const DnsServerConfig*> dns_servers;
         for (const auto& server : dns_registry_.list_targets(list_name))
@@ -593,6 +632,10 @@ void DnsmasqGenerator::generate_directives(
             const bool directly_bound =
                 !dns_servers.empty() && !direct_domains.empty() &&
                 has_direct_binding(bare);
+            if (devices) {
+                if (needs_ipset) devices->index.add_domain(route_id, bare);
+                if (!dns_servers.empty() && !directly_bound) devices->pin(bare);
+            }
             for (size_t server_index = 0;
                  !directly_bound && server_index < dns_servers.size(); ++server_index) {
                 const DnsServerConfig* server = dns_servers[server_index];
@@ -637,6 +680,7 @@ void DnsmasqGenerator::generate_directives(
         }
         const auto& upstream =
             keenetic_scoped_dns_upstreams_[scoped_index];
+        if (devices) devices->pin(upstream.domain);
         const std::string server_address =
             dnsmasq_server_address(upstream.address);
         if (hash_record_callback) {

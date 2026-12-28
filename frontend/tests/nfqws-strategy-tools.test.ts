@@ -7,7 +7,7 @@ import {
   blobBindingsChanged,
   changeBlob,
 } from "../src/lib/nfqws-blobs"
-import { wanIpv6, wanNames } from "../src/lib/nfqws-wan"
+import { ipv6Scopes, wanIpv6, wanNames } from "../src/lib/nfqws-wan"
 
 const root = join(
   import.meta.dir,
@@ -71,6 +71,29 @@ test("only unambiguous active references, no path input or other section edits",
       ])
     ).toBe(form)
   }
+})
+
+test("WAN diagnosis distinguishes link-local, ULA, global and reserved IPv6", () => {
+  expect(
+    ipv6Scopes({
+      name: "wan0",
+      status: "up",
+      ipv6_addresses: [
+        "fe80::1/64",
+        "FEBF:12::1",
+        "fd00::2",
+        "fc00::3",
+        "2606::1",
+        "3fff:1000::1/64",
+        "2001:db8::1",
+        "3fff:fff::1",
+        "::1",
+        "ff02::1",
+        "2606::2/129",
+        "not-v6",
+      ],
+    })
+  ).toEqual({ global: 2, local: 2, link: 2, other: 6 })
 })
 
 test("WAN IPv6 is specific to the selected link and to usable global addresses", () => {

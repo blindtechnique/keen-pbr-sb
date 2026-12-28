@@ -16,6 +16,7 @@ std::string sample_video_counters(std::istream& requests, std::istream& conntrac
 void publish_video_counters() noexcept;
 std::string read_rotator_activity(const std::string& directory);
 std::string read_cdn_publication(const std::string& directory);
+std::string read_video_history(const std::string& directory);
 
 inline constexpr std::size_t kMaxNfqwsRotatorSnapshotSize = 128U * 1024U;
 inline constexpr std::size_t kMaxNfqwsRotatorPools = 64U;

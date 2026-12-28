@@ -8,6 +8,10 @@
 import type { AuthStatusKeeneticEndpointSource } from './authStatusKeeneticEndpointSource';
 
 export interface AuthStatus {
+  /** Supports opt-in read-only sessions at login. */
+  observer_available?: boolean;
+  /** Session restricted to observer summary and logout. */
+  observer_session?: boolean;
   /** Authentication is required at all. */
   enabled: boolean;
   /** Primary login method. Also determines the transport policy. */

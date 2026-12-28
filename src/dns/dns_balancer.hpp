@@ -13,6 +13,9 @@
 
 namespace keen_pbr3 {
 
+struct DeviceDnsPolicy;
+namespace nfnl { class DynamicSetWriter; }
+
 enum class DnsBalancerUpstreamKind : std::uint8_t {
     Plain,  // UDP, with a TCP retry for truncated answers
     Doh,    // DNS-over-HTTPS (RFC 8484, POST)
@@ -56,6 +59,9 @@ struct DnsBalancerGroup {
     std::uint16_t port{0};    // listen port on the forwarder address
     std::vector<DnsBalancerUpstream> upstreams;  // in the order they are tried
     std::shared_ptr<DnsProxyPort> binding{}; // runtime reservation; absent for fixed-port callers
+    // Explicit, local unicast listener for individually assigned DNS only.
+    std::string lan_address{};
+    std::vector<std::string> clients{};
 };
 
 // What the groups resolve for, by port: the names of the lists, or this entry
@@ -69,7 +75,8 @@ inline bool operator==(const DnsBalancerUpstream& a, const DnsBalancerUpstream& 
            a.detour == b.detour && a.ips == b.ips;
 }
 inline bool operator==(const DnsBalancerGroup& a, const DnsBalancerGroup& b) {
-    return a.port == b.port && a.upstreams == b.upstreams && a.binding == b.binding;
+    return a.port == b.port && a.upstreams == b.upstreams && a.binding == b.binding &&
+           a.lan_address == b.lan_address && a.clients == b.clients;
 }
 
 // Where the forwarder gets what its upstreams cannot know on their own.
@@ -91,10 +98,17 @@ struct DnsBalancerSettings {
     // Address of the listeners; empty: DnsBalancerOptions::listen_ip. A new
     // address reopens every listener.
     std::string listen_ip;
+    // Immutable for one resolver publication. Only the worker opens the writer.
+    std::shared_ptr<const DeviceDnsPolicy> device_policy{};
+    std::string device_revision{};
+    std::function<std::unique_ptr<nfnl::DynamicSetWriter>()> device_writer{};
 };
 
 inline bool operator==(const DnsBalancerSettings& a, const DnsBalancerSettings& b) {
-    return a.listen_ip == b.listen_ip && a.detour_marks == b.detour_marks && a.bootstrap == b.bootstrap &&
+    return (a.device_policy == b.device_policy ||
+            (a.device_policy && b.device_policy && !a.device_revision.empty() &&
+             a.device_revision == b.device_revision)) &&
+           a.listen_ip == b.listen_ip && a.detour_marks == b.detour_marks && a.bootstrap == b.bootstrap &&
            a.doh_enabled == b.doh_enabled && a.ipv6_enabled == b.ipv6_enabled && a.ca_path == b.ca_path &&
            a.ca_is_directory == b.ca_is_directory;
 }
@@ -210,7 +224,8 @@ struct DnsProbeResult {
 // DoH one. Queries of a group go to its upstreams round-robin; an upstream
 // that times out, refuses or answers SERVFAIL hands the query to the next one,
 // a dead one is skipped for a while. The answer of the upstream is relayed
-// unchanged; there is no cache and no record parsing. One thread with its own
+// unchanged for dnsmasq; assigned clients go through the domain routing
+// policy before the response is released. There is no cache. One thread with its own
 // epoll serves every group over UDP and TCP and drives the DoH transfers; the
 // slots of in-flight queries are preallocated, so a query does not allocate.
 class DnsBalancer {

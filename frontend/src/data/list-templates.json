@@ -228,10 +228,10 @@
   },
   {
     "id": "kino_pub",
-    "name": "Kino.pub",
-    "description": "Полный список и вариант без тяжёлых видео-CDN доступны в каталоге.",
+    "name": "KinoWatch",
+    "description": "Kino.Watch (ранее Kino.pub): в каталоге есть полный список и вариант без тяжёлых видео-CDN.",
     "description_i18n": {
-      "en": "The full list and a version without high-bandwidth video CDNs are available in the catalog."
+      "en": "Kino.Watch (formerly Kino.pub): the catalog includes the full list and one without high-bandwidth video CDNs."
     },
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-kinopub.srs",
     "category": "media",

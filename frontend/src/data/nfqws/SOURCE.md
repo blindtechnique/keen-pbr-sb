@@ -1,1 +1,3 @@
-Catalog and four IP lists: [nfqws-keenetic-web v3.1.2](https://github.com/nfqws/nfqws-keenetic-web/tree/v3.1.2/web/public/strategies), MIT (see LICENSE). The catalog identifies its nfqws-menu revision. Lists are stored as JSON strings for offline use. No remote configuration is executed.
+Strategy catalog: [nfqws-keenetic-web v3.1.5](https://github.com/nfqws/nfqws-keenetic-web/blob/v3.1.5/web/public/strategies/catalog.json), MIT (see LICENSE). The catalog pins its nfqws-menu revision and includes the stock nfqws2-keenetic 1.6.5 template and 31 alternatives. It is an offline source of blocks for the builder, not a replacement for the bundled keen-pbr strategies.
+
+The four IP lists are unchanged from [v3.1.2](https://github.com/nfqws/nfqws-keenetic-web/tree/v3.1.2/web/public/strategies), stored as JSON strings. No remote configuration or Lua is downloaded or run by the builder. The device supplies its own Lua and blob files.

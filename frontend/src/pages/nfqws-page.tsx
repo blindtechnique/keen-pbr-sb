@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BlobSelector, WanIpv6Check } from "@/components/nfqws/strategy-tools"
-import { blobBindingsChanged } from "@/lib/nfqws-blobs"
 import { dnsPatchStatus, toggleDnsPatch } from "@/lib/nfqws-dns-patch"
 import { NfqwsPanelSettings } from "@/components/nfqws/panel-settings"
 import { newStrategyNameAllowed, prepareNfqwsImport } from "@/lib/nfqws-import"
@@ -22,6 +21,7 @@ import {
   UploadIcon,
   WrenchIcon,
 } from "lucide-react"
+import { useSearch } from "wouter"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import {
@@ -40,7 +40,14 @@ import {
   type Activity,
   type Release,
 } from "@/components/nfqws/studio"
-import { neededLists, listSources } from "@/lib/nfqws-studio"
+import {
+  fileInventory,
+  unlistedDependencies,
+  missingAssets,
+  strategyFiles,
+  neededLists,
+  listSources,
+} from "@/lib/nfqws-studio"
 import { NfqwsPresetGroup } from "@/components/nfqws/preset-group"
 import { NfqwsValidationErrorMessage } from "@/components/nfqws/validation-error-message"
 import {
@@ -164,12 +171,12 @@ import {
   type NfqwsUpgradeCapability,
 } from "@/lib/nfqws-upgrade-capability"
 import {
-  groupNfqwsStrategies,
+  strategySections,
+  canonicalNfqwsProfileTier,
   nfqwsBreakdownSubject,
   nfqwsStrategyIsApplied,
   nfqwsBuiltinStrategyDisplayKey,
   nfqwsBuiltinTitle,
-  primaryEdition,
   nfqwsBundle,
 } from "@/pages/nfqws-strategy-model"
 
@@ -186,6 +193,7 @@ type Strategy = {
   // Optional so a page talking to an older backend degrades to the marker
   // rule rather than dropping every bundled profile out of the cards.
   canonical?: boolean
+  rollback_snapshot?: boolean
   content: string
 }
 type Status = {
@@ -198,6 +206,7 @@ type Status = {
   files: NfqwsFile[]
   strategies: Strategy[]
   active_strategy: string
+  config_pending?: boolean
   rotator_state: NfqwsRotatorState & { events?: Activity[] }
   // Optional so a page talking to an older backend degrades to "nothing to
   // say" rather than to a confident wrong answer.
@@ -272,9 +281,16 @@ export function NfqwsPage() {
   const [ttlDirty, setTtlDirty] = useState(false)
   const [backupRevision, setBackupRevision] = useState(0)
   const [configDirty, setConfigDirty] = useState(false)
+  // Backward-compatible fallback for panels connected to an older daemon.
+  const [localPending, setConfigPending] = useState(false)
+  const configPending = status?.config_pending ?? localPending
   const [strategyDirty, setStrategyDirty] = useState(false)
   const [refreshPending, setRefreshPending] = useState(false)
+  const search = useSearch()
   const [tab, setTab] = useState<Tab>("strategies")
+  useEffect(() => {
+    if (new URLSearchParams(search).get("tab") === "probe") setTab("probe")
+  }, [search])
   const [maintenance, setMaintenance] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
   // Какой из двух файловых редакторов открыт внутри вкладки «Файлы».
@@ -295,7 +311,8 @@ export function NfqwsPage() {
   })
   const serviceToggleMutation = useMutation({
     mutationFn: (payload: Record<string, unknown>) => nfqwsAction(payload),
-    onSuccess: async () => {
+    onSuccess: async (_, payload) => {
+      if (payload.command === "start") setConfigPending(false)
       await queryClient.invalidateQueries({ queryKey: ["nfqws"] })
     },
     onError: (error) => toast.error(error.message, { richColors: true }),
@@ -490,6 +507,7 @@ export function NfqwsPage() {
       t("nfqws.settingsSaveFailed")
     )
     if (completed) {
+      if (restart) setConfigPending(false)
       setDrafts({})
       await queryClient.invalidateQueries({ queryKey: ["nfqws", "file"] })
     }
@@ -765,11 +783,14 @@ export function NfqwsPage() {
             onClick={() =>
               void runOperation(
                 t("nfqws.restart"),
-                () =>
-                  nfqwsAction({
+                async () => {
+                  const result = await nfqwsAction({
                     action: "service",
                     command: "restart",
-                  }),
+                  })
+                  setConfigPending(false)
+                  return result
+                },
                 t("nfqws.operationCompleted")
               )
             }
@@ -991,18 +1012,24 @@ export function NfqwsPage() {
               </Alert>
             )}
           <SectionTabs
-            inlineOnMobile
-            className="nfqws-tabs"
             ariaLabel={t("nfqws.tabs.ariaLabel")}
             onValueChange={setTab}
             tabs={nfqwsTabs}
             value={tab}
           />
-          <div className="min-w-0 rounded-md bg-card px-3 py-4 sm:px-7 sm:py-6">
+          <div
+            role="tabpanel"
+            aria-label={t(`nfqws.tabs.${tab}`)}
+            className="min-w-0 pt-2"
+          >
             {(tab === "strategies" || strategyDirty) && (
               <div hidden={tab !== "strategies"}>
                 <StrategiesEditor
                   onDirtyChange={setStrategyDirty}
+                  blockLists={listDraftCount > 0 || configDirty}
+                  configDirty={configDirty}
+                  configPending={configPending}
+                  onApplied={() => setConfigPending(false)}
                   refresh={() => void query.refetch()}
                   runOperation={runOperation}
                   status={status}
@@ -1015,7 +1042,8 @@ export function NfqwsPage() {
                   key={`settings-${backupRevision}`}
                   onDirtyChange={setConfigDirty}
                   onTtlDirtyChange={setTtlDirty}
-                  blockLists={listDraftCount > 0}
+                  configPending={configPending}
+                  setConfigPending={setConfigPending}
                   status={status}
                   refresh={() => void query.refetch()}
                 />
@@ -1072,8 +1100,9 @@ export function NfqwsPage() {
             )}
             {tab === "diagnostics" ? (
               <div className="min-w-0 divide-y [&>*]:py-2">
-                <CdnLab />
-                <ActivityPanel events={status.rotator_state?.events} />
+                <CdnLab>
+                  <ActivityPanel events={status.rotator_state?.events} />
+                </CdnLab>
                 <details
                   open={logsOpen}
                   onToggle={(e) => setLogsOpen(e.currentTarget.open)}
@@ -1556,8 +1585,21 @@ async function readFile(file: NfqwsFile) {
   })
 }
 
+async function ensureStrategyLists(form: NfqwsConfigForm, files: NfqwsFile[]) {
+  for (const name of neededLists(form)) {
+    if (files.some((f) => f.category === "list" && f.name === name)) continue
+    await nfqwsAction({
+      action: "create_file",
+      category: "list",
+      name,
+      content: (await listSources[name]()).default,
+    })
+  }
+}
+
 function SettingsEditor({
-  blockLists,
+  configPending,
+  setConfigPending,
   onTtlDirtyChange,
   onDirtyChange,
   status,
@@ -1567,9 +1609,11 @@ function SettingsEditor({
   onTtlDirtyChange: (dirty: boolean) => void
   status: Status
   refresh: () => void
-  blockLists: boolean
+  configPending: boolean
+  setConfigPending: (pending: boolean) => void
 }) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const file = status.files.find(
     (item) => item.category === "config" && item.name === "nfqws2.conf"
   )
@@ -1583,8 +1627,8 @@ function SettingsEditor({
   const [loadError, setLoadError] = useState<unknown>(null)
   const [saveError, setSaveError] = useState<unknown>(null)
   const [saving, setSaving] = useState(false)
-  const [connectivityApplyPending, setConnectivityApplyPending] =
-    useState(false)
+  const [confirmApply, setConfirmApply] = useState(false)
+  const [restartFailed, setRestartFailed] = useState(false)
   const savingRef = useRef(false)
   const excludeExists = status.files.some(
     (item) => item.category === "list" && item.name === "exclude.list"
@@ -1628,17 +1672,8 @@ function SettingsEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileName, loadRevision])
   const configDirty = nfqwsConfigChanged(form, baselineForm)
-  const dnsDirty =
-    form !== null &&
-    baselineForm !== null &&
-    dnsPatchStatus(form) !== dnsPatchStatus(baselineForm) &&
-    dnsPatchStatus(form) !== "conflict"
-  const strategyDirty = dnsDirty || blobBindingsChanged(form, baselineForm)
   const connectivityDirty = connectivityEnabled !== baselineConnectivity
   const dirty = configDirty || connectivityDirty
-  const restartOnSave =
-    ((connectivityDirty || strategyDirty) && status.process_running) ||
-    connectivityApplyPending
   useEffect(() => {
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
@@ -1648,32 +1683,23 @@ function SettingsEditor({
     },
     [onDirtyChange]
   )
-  const save = async () => {
+  const save = async (apply: boolean) => {
     if (
       !file ||
       !form ||
-      (!dirty && !connectivityApplyPending) ||
+      (!dirty && !(apply && configPending)) ||
       savingRef.current
     )
       return
     savingRef.current = true
     setSaving(true)
     setSaveError(null)
+    setRestartFailed(false)
+    let restarting = false
     try {
       if (configDirty) {
         const nextSource = formatNfqwsConfig(source, form)
-        for (const name of neededLists(form)) {
-          if (
-            status.files.some((f) => f.category === "list" && f.name === name)
-          )
-            continue
-          await nfqwsAction({
-            action: "create_file",
-            category: "list",
-            name,
-            content: (await listSources[name]()).default,
-          })
-        }
+        await ensureStrategyLists(form, status.files)
         await nfqwsAction({
           action: "save_file",
           category: "config",
@@ -1683,27 +1709,34 @@ function SettingsEditor({
         })
         setSource(nextSource)
         setBaselineForm(form)
+        setConfigPending(true)
+        void queryClient.invalidateQueries({ queryKey: ["nfqws", "file"] })
       }
       if (connectivityDirty) {
         await saveNfqwsConnectivityExclusions({
           enabled: connectivityEnabled,
           existingFile: excludeExists,
-          restart: restartOnSave,
+          restart: false,
         })
         setBaselineConnectivity(connectivityEnabled)
-      } else if (connectivityApplyPending || (strategyDirty && restartOnSave)) {
-        setConnectivityApplyPending(true)
-        // The list was saved but the previous restart failed: retry only
-        // the existing service action, without sending the file again.
-        await nfqwsAction({ action: "service", command: "restart" })
+        setConfigPending(true)
       }
-      setConnectivityApplyPending(false)
-      toast.success(t("nfqws.saved"))
+      if (apply) {
+        restarting = true
+        await nfqwsAction({ action: "service", command: "restart" })
+        setConfigPending(false)
+      }
+      toast.success(
+        apply
+          ? t("nfqws.strategyAppliedAndRestarted")
+          : t("nfqws.workspace.pending")
+      )
     } catch (error) {
       if (connectivityDirty && nfqwsConnectivityListWasSaved(error)) {
         setBaselineConnectivity(connectivityEnabled)
-        setConnectivityApplyPending(true)
+        setConfigPending(true)
       }
+      setRestartFailed(restarting)
       setSaveError(error)
     } finally {
       savingRef.current = false
@@ -1799,11 +1832,6 @@ function SettingsEditor({
                 : "nfqws.dnsPatchHint"
             )}
           </span>
-          {dnsDirty && restartOnSave && (
-            <span className="block text-xs text-muted-foreground">
-              {t("nfqws.connectivity.applyRunning")}
-            </span>
-          )}
         </span>
       </label>
       <BlobSelector
@@ -1812,17 +1840,6 @@ function SettingsEditor({
         files={status.blob_files}
         change={setForm}
       />
-      <Studio
-        form={settingsForm}
-        source={source}
-        change={setForm}
-        refresh={refresh}
-        version={status.version}
-        strategies={status.strategies}
-        files={status.files.map((f) => f.name)}
-        blockLists={blockLists || connectivityDirty}
-      />
-
       <details className="space-y-4 border-t pt-2">
         <summary className="cursor-pointer py-2 text-sm text-primary">
           {t("nfqws.workspace.advanced")}
@@ -1878,7 +1895,7 @@ function SettingsEditor({
             </details>
             {connectivityDirty ? (
               <p className="ml-7 text-xs text-muted-foreground">
-                {restartOnSave
+                {status.process_running
                   ? t("nfqws.connectivity.applyRunning")
                   : t("nfqws.connectivity.applyStopped")}
               </p>
@@ -1949,7 +1966,7 @@ function SettingsEditor({
             <NfqwsValidationErrorMessage
               error={saveError}
               summary={
-                connectivityApplyPending
+                restartFailed
                   ? t("nfqws.connectivity.savedRestartFailed")
                   : undefined
               }
@@ -1958,25 +1975,85 @@ function SettingsEditor({
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className="flex justify-end">
+      {configPending && (
+        <p role="status" className="text-sm text-warning-foreground">
+          {t("nfqws.workspace.pending")}
+        </p>
+      )}
+      <div className="flex flex-wrap justify-end gap-2">
+        {dirty && (
+          <Button
+            variant="ghost"
+            disabled={saving}
+            onClick={() => {
+              setForm(baselineForm)
+              setConnectivityEnabled(baselineConnectivity)
+              setSaveError(null)
+            }}
+          >
+            {t("nfqws.workspace.undo")}
+          </Button>
+        )}
         <Button
-          disabled={(!dirty && !connectivityApplyPending) || saving}
-          onClick={() => void save()}
+          variant="outline"
+          className="max-sm:w-full"
+          disabled={!dirty || saving}
+          onClick={() => void save(false)}
+        >
+          <SaveIcon />
+          {t("nfqws.save")}
+        </Button>
+        <Button
+          className="max-sm:w-full"
+          disabled={(!dirty && !configPending) || saving}
+          onClick={() => setConfirmApply(true)}
         >
           {saving ? (
             <LoaderCircleIcon className="animate-spin" />
           ) : (
-            <SaveIcon />
+            <PlayIcon />
           )}
-          {saving
-            ? t("common.saving")
-            : connectivityApplyPending && !dirty
+          {dirty
+            ? t("nfqws.saveAndRestart")
+            : restartFailed
               ? t("nfqws.connectivity.retryApply")
-              : restartOnSave
-                ? t("nfqws.saveAndRestart")
-                : t("nfqws.save")}
+              : t("nfqws.applyStrategy")}
         </Button>
       </div>
+      <NfqwsConfirmDialog
+        open={confirmApply}
+        onOpenChange={setConfirmApply}
+        destructive={false}
+        title={t("nfqws.workspace.applySettings")}
+        description={
+          status.process_running
+            ? t("nfqws.workspace.restart")
+            : t("nfqws.workspace.start")
+        }
+        confirmLabel={
+          dirty ? t("nfqws.saveAndRestart") : t("nfqws.applyStrategy")
+        }
+        onConfirm={() => {
+          setConfirmApply(false)
+          void save(true)
+        }}
+      >
+        {configDirty && (
+          <StrategyDifference
+            active={source}
+            target={formatNfqwsConfig(source, settingsForm)}
+          />
+        )}
+        {connectivityDirty && (
+          <p className="text-sm">
+            {t("nfqws.connectivity.label")}:{" "}
+            {connectivityEnabled ? t("common.enabled") : t("common.disabled")}
+          </p>
+        )}
+        {configPending && (
+          <p className="text-sm">{t("nfqws.workspace.pending")}</p>
+        )}
+      </NfqwsConfirmDialog>
     </fieldset>
   )
 }
@@ -2040,12 +2117,31 @@ function NfqwsField({
   )
 }
 
+type StrategyWrite = {
+  name: string
+  content: string
+  // Freeze the write intent along with the preview. A status refresh must
+  // never turn a plain Apply into an overwrite of the saved strategy.
+  edited?: boolean
+  create?: boolean
+  expected?: string
+  builder?: boolean
+}
+
 export function StrategiesEditor({
+  blockLists = false,
+  configDirty = false,
+  configPending = false,
+  onApplied,
   onDirtyChange,
   refresh,
   runOperation,
   status,
 }: {
+  blockLists?: boolean
+  configDirty?: boolean
+  configPending?: boolean
+  onApplied?: () => void
   onDirtyChange: (dirty: boolean) => void
   refresh: () => void
   runOperation: RunOperation
@@ -2073,10 +2169,25 @@ export function StrategiesEditor({
     }
   }
   const [draftContent, setDraftContent] = useState<Record<string, string>>({})
-  const dirty = Object.entries(draftContent).some(([name, content]) => {
-    const persisted = status.strategies.find((item) => item.name === name)
-    return persisted === undefined || persisted.content !== content
-  })
+  const [builder, setBuilder] = useState<{
+    name?: string
+    source: string
+    expected?: string
+  } | null>(null)
+  const builderRef = useRef<HTMLDivElement>(null)
+  const [writing, setWriting] = useState(false)
+  const writingRef = useRef(false)
+  const [naming, setNaming] = useState<{
+    content: string
+    apply: boolean
+    builder?: boolean
+  } | null>(null)
+  const dirty =
+    !!builder ||
+    Object.entries(draftContent).some(([name, content]) => {
+      const persisted = status.strategies.find((item) => item.name === name)
+      return persisted === undefined || persisted.content !== content
+    })
   useEffect(() => {
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
@@ -2101,6 +2212,8 @@ export function StrategiesEditor({
     draftContent[effectiveSelected] !== strategy?.content
   // Rows, editor and submit must agree: only unchanged active content is applied.
   const strategyIsApplied = (name: string) =>
+    !configPending &&
+    status.process_running &&
     nfqwsStrategyIsApplied({
       name,
       activeStrategy: status.active_strategy,
@@ -2143,8 +2256,10 @@ export function StrategiesEditor({
   const editorView = rawOnly ? "raw" : editorViewChoice
   const [creating, setCreating] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
-  const [applying, setApplying] = useState<string | null>(null)
-  const [snapshotting, setSnapshotting] = useState(false)
+  const [applying, setApplying] = useState<StrategyWrite | null>(null)
+  useEffect(() => {
+    if (builder) builderRef.current?.scrollIntoView({ block: "start" })
+  }, [builder])
   const deletingIsOverride = Boolean(
     status.strategies.find((item) => item.name === deleting)?.overridden
   )
@@ -2172,82 +2287,182 @@ export function StrategiesEditor({
     ...status.strategies.map((s) => s.name),
     ...Object.keys(draftContent),
   ]
-  const saveActiveAsStrategy = async (name: string) => {
-    const activeContent = activeConfigQuery.data?.content
-    if (activeContent === undefined) return
-    try {
-      await nfqwsAction({
-        action: "save_strategy",
-        name,
-        content: activeContent,
-      })
-      toast.success(t("nfqws.saved"))
-      refresh()
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      toast.error(message, { richColors: true })
-    }
-  }
   const contentOf = (name: string) =>
     draftContent[name] ??
     status.strategies.find((item) => item.name === name)?.content ??
     ""
+  const inventory = useMemo(
+    () =>
+      fileInventory(
+        [
+          ...status.files
+            .filter(
+              (f) =>
+                f.category === "list" || (f.category === "lua" && f.size !== 0)
+            )
+            .map((f) => (f.category === "list" ? "lists/" : "lua/") + f.name),
+          ...(status.blob_files ?? []).map((name) => "blobs/" + name),
+        ],
+        Array.isArray(status.blob_files)
+      ),
+    [status.files, status.blob_files]
+  )
+  const requiredByContent = useMemo(
+    () =>
+      new Map(
+        status.strategies.map(
+          ({ content }) =>
+            [content, strategyFiles(parseNfqwsConfig(content))] as const
+        )
+      ),
+    [status.strategies]
+  )
+  const fileNotice = (source: string) => {
+    const paths =
+      requiredByContent.get(source) ?? strategyFiles(parseNfqwsConfig(source))
+    const files = missingAssets(paths, inventory)
+    return files.length
+      ? t("nfqws.studio.needsFiles", { files: files.join(", ") })
+      : ""
+  }
+  const applyingProblem = applying ? fileNotice(applying.content) : ""
+  const externalLists = applying
+    ? unlistedDependencies(strategyFiles(parseNfqwsConfig(applying.content)), inventory)
+    : []
+  const editorProblem =
+    showEditor && !rawOnly && !selectedIsApplied && fileNotice(content)
   const showLiveRotatorState =
+    !configPending &&
     effectiveSelected === status.active_strategy &&
     !Object.hasOwn(draftContent, effectiveSelected) &&
     activeConfigQuery.data?.content !== undefined
   const breakdownContent = showLiveRotatorState
     ? (activeConfigQuery.data?.content ?? content)
     : content
-  const run = async (action: string, name: string) => {
-    if (action === "apply_strategy") {
-      if (strategyIsApplied(name)) return
+  const clearDraft = (name: string, saved?: string) => {
+    setDraftContent((current) => {
+      if (
+        !Object.hasOwn(current, name) ||
+        (saved !== undefined && current[name] !== saved)
+      )
+        return current
+      const next = { ...current }
+      delete next[name]
+      return next
+    })
+  }
+  const persist = async (target: StrategyWrite) => {
+    const { name, content, create, expected } = target
+    await nfqwsAction({
+      action: "save_strategy",
+      name,
+      content,
+      create_only: create,
+      expected,
+    })
+    if (target.builder) clearDraft(name, draftContent[name])
+    else clearDraft(name, content)
+    // If activation fails, the named strategy still exists. Keep both the
+    // selected blocks and the new name for a retry without creating a copy.
+    if (target.builder)
+      setBuilder(
+        (current) => current && { ...current, name, expected: content }
+      )
+    refresh()
+  }
+  const saveStrategy = async (target: StrategyWrite) => {
+    if (writingRef.current) return
+    writingRef.current = true
+    setWriting(true)
+    try {
+      await persist(target)
+      if (target.builder) setBuilder(null)
+      setSelected(target.name)
+      toast.success(t("nfqws.studio.saved", { name: target.name }))
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error), {
+        richColors: true,
+      })
+    } finally {
+      writingRef.current = false
+      setWriting(false)
+    }
+  }
+  const deleteStrategy = async (name: string) => {
+    try {
+      if (status.strategies.some((item) => item.name === name))
+        await nfqwsAction({ action: "delete_strategy", name })
+      clearDraft(name)
+      toast.success(t("nfqws.saved"))
+      refresh()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error), {
+        richColors: true,
+      })
+    }
+  }
+  const targetFor = (name: string): StrategyWrite => {
+    const saved = status.strategies.find((s) => s.name === name)
+    return {
+      name,
+      content: contentOf(name),
+      create: !saved,
+      edited: contentOf(name) !== saved?.content,
+      expected:
+        saved && (!saved.builtin || saved.overridden)
+          ? saved.content
+          : undefined,
+    }
+  }
+  const requestApply = (target: StrategyWrite) => {
+    if (configDirty) {
+      toast.error(t("nfqws.workspace.saveSettingsFirst"))
+      return
+    }
+    setApplying(target)
+  }
+  const needsSave = (target: StrategyWrite) =>
+    target.create || target.builder || target.edited
+  const activate = async (target: StrategyWrite) => {
+    if (writingRef.current || configDirty) return
+    writingRef.current = true
+    setWriting(true)
+    try {
       const completed = await runOperation(
         t("nfqws.applyStrategy"),
-        () =>
-          nfqwsAction({
-            action,
-            name,
-            content: contentOf(name),
-          }),
+        async () => {
+          if (needsSave(target)) await persist(target)
+          await ensureStrategyLists(
+            parseNfqwsConfig(target.content),
+            status.files
+          )
+          return nfqwsAction({
+            action: "apply_strategy",
+            name: target.name,
+            content: target.content,
+          })
+        },
         t("nfqws.strategyAppliedAndRestarted"),
         t("nfqws.settingsSaveFailed")
       )
       if (completed) {
-        // nfqws2.conf теперь другой — снимок для «Сохранить текущую» должен
-        // приехать заново, иначе кнопка сохранит то, что уже перезаписано.
-        await queryClient.invalidateQueries({ queryKey: ["nfqws", "file"] })
-        refresh()
+        if (target.builder) setBuilder(null)
+        onApplied?.()
+        setSelected(target.name)
       }
-      return
-    }
-    try {
-      await nfqwsAction<{ ok: boolean; output?: string }>({
-        action,
-        name,
-        content: contentOf(name),
-      })
-      if (action === "save_strategy" || action === "delete_strategy") {
-        setDraftContent((current) => {
-          const next = { ...current }
-          delete next[name]
-          return next
-        })
-      }
-      toast.success(t("nfqws.saved"))
+      await queryClient.invalidateQueries({ queryKey: ["nfqws", "file"] })
       refresh()
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      toast.error(message, { richColors: true })
+    } finally {
+      writingRef.current = false
+      setWriting(false)
     }
   }
-  const { profiles, customNames, modernNames, legacyNames } =
-    groupNfqwsStrategies(
+  const { profiles, customNames, modernNames, stockNames, historyNames } =
+    strategySections(
       status.strategies,
       draftContent,
-      status.active_strategy
+      configPending || !status.process_running ? "" : status.active_strategy
     )
-  const edition = primaryEdition(status.strategies)
   const displayStrategyName = (name: string | null): string => {
     if (!name) return ""
     const item = status.strategies.find((candidate) => candidate.name === name)
@@ -2257,11 +2472,23 @@ export function StrategiesEditor({
     if (/^default \(\d{4}\.\d{2}\.\d{2}\)(?: \d+)?$/.test(name)) {
       return t("nfqws.standardStrategyName", { name })
     }
-    const key = item ? nfqwsBuiltinStrategyDisplayKey(item) : undefined
+    if (item?.rollback_snapshot) {
+      const match = /^rev-(\d+)-(.+)-[a-f0-9]{16}$/.exec(name)
+      return match
+        ? t("nfqws.workspace.revision", {
+            name: match[2],
+            time: new Date(Number(match[1]) * 1000).toLocaleString(),
+          })
+        : t("nfqws.workspace.snapshot", { id: name.slice(-8) })
+    }
+    if (!item?.builtin) return name
+    const tier = canonicalNfqwsProfileTier(item)
+    if (tier) return t(`nfqws.profiles.tier.${tier}`)
+    const key = nfqwsBuiltinStrategyDisplayKey(item)
     if (key) return t(`nfqws.strategyDisplayNames.${key}`)
-    return item?.builtin && nfqwsBundle(name)?.edition === edition
-      ? nfqwsBuiltinTitle(name)
-      : name
+    const id = nfqwsBundle(name)?.id ?? name
+    if (id === "default") return t("nfqws.studio.stock")
+    return nfqwsBuiltinTitle(name)
   }
 
   const strategyRow = (name: string): ReactNode[] => {
@@ -2269,6 +2496,7 @@ export function StrategiesEditor({
     const isApplied = strategyIsApplied(name)
     const isDraft = item === undefined
     const isEditing = name === effectiveSelected
+    const issue = !isApplied && fileNotice(contentOf(name))
 
     return [
       <button
@@ -2280,7 +2508,12 @@ export function StrategiesEditor({
         onClick={() => openDetails(name)}
         type="button"
       >
-        <span className="truncate">{displayStrategyName(name)}</span>
+        <span
+          className={item?.rollback_snapshot ? "text-left font-sans [overflow-wrap:anywhere]" : "truncate"}
+          title={name}
+        >
+          {displayStrategyName(name)}
+        </span>
       </button>,
       <span className="text-xs text-muted-foreground" key="origin">
         {isDraft
@@ -2296,8 +2529,11 @@ export function StrategiesEditor({
           {t("nfqws.strategyState.active")}
         </KeeneticStatus>
       ) : (
-        <span className="text-xs text-muted-foreground" key="state">
-          {t("nfqws.strategyState.inactive")}
+        <span
+          className="text-xs [overflow-wrap:anywhere] text-muted-foreground"
+          key="state"
+        >
+          {issue || t("nfqws.strategyState.inactive")}
         </span>
       ),
       <span className="flex items-center justify-end gap-1" key="actions">
@@ -2305,10 +2541,10 @@ export function StrategiesEditor({
           aria-label={
             isApplied ? t("nfqws.profiles.applied") : t("nfqws.applyStrategy")
           }
-          disabled={isDraft || isApplied}
+          disabled={isDraft || isApplied || writing || !!issue}
           onClick={() => {
             setSelected(name)
-            setApplying(name)
+            requestApply(targetFor(name))
           }}
           size="sm"
           title={
@@ -2370,7 +2606,9 @@ export function StrategiesEditor({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            {t("nfqws.workspace.current")}
+            {configPending || !status.process_running
+              ? t("nfqws.workspace.onDisk")
+              : t("nfqws.workspace.current")}
           </h3>
           {customConfig ? (
             <strong>nfqws2.conf</strong>
@@ -2389,7 +2627,12 @@ export function StrategiesEditor({
             className="px-0"
             variant="link"
             disabled={!activeConfigQuery.data?.content}
-            onClick={() => setSnapshotting(true)}
+            onClick={() =>
+              setNaming({
+                content: activeConfigQuery.data!.content,
+                apply: false,
+              })
+            }
           >
             {customConfig
               ? t("nfqws.snapshotActive")
@@ -2414,6 +2657,11 @@ export function StrategiesEditor({
           />
         </div>
       </div>
+      {configPending && (
+        <p role="status" className="text-sm text-warning-foreground">
+          {t("nfqws.workspace.pending")}
+        </p>
+      )}
       {customConfig ? (
         <Alert>
           <AlertTitle>{t("nfqws.customConfigTitle")}</AlertTitle>
@@ -2424,33 +2672,25 @@ export function StrategiesEditor({
       ) : null}
 
       <NfqwsProfileCards
-        activeName={displayStrategyName(status.active_strategy)}
+        activeName={
+          configPending ? "" : displayStrategyName(status.active_strategy)
+        }
         onApply={(name) => {
           setSelected(name)
-          setApplying(name)
+          requestApply(targetFor(name))
         }}
         onOpen={openDetails}
         onRestore={setDeleting}
+        unavailable={(name) => fileNotice(contentOf(name))}
         profiles={profiles}
         key={status.active_strategy}
       />
-      {status.strategies.length === 0 && customNames.length === 0 ? (
-        <ListPlaceholder
-          action={
-            <Button onClick={() => setCreating(true)}>
-              <FilePlusIcon />
-              {t("nfqws.addStrategy")}
-            </Button>
-          }
-          description={t("nfqws.strategiesEmpty")}
-          title={t("nfqws.strategiesEmptyTitle")}
-        />
-      ) : (
-        <div className="space-y-2 border-t pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-              {t("nfqws.customStrategiesTitle")}
-            </h3>
+      <div className="space-y-2 border-t pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+            {t("nfqws.customStrategiesTitle")}
+          </h3>
+          <div className="flex flex-wrap gap-x-4">
             <Button
               className="px-0"
               variant="link"
@@ -2459,36 +2699,95 @@ export function StrategiesEditor({
               <FilePlusIcon />
               {t("nfqws.addStrategy")}
             </Button>
+            {!builder && (
+              <Button
+                className="px-0"
+                variant="link"
+                disabled={!activeConfigQuery.data?.content || writing}
+                onClick={() => {
+                  const source = activeConfigQuery.data?.content
+                  if (source) {
+                    setShowEditor(false)
+                    setBuilder({ source })
+                  }
+                }}
+              >
+                {t("nfqws.studio.builder")}
+              </Button>
+            )}
           </div>
-          {customNames.length > 0 ? (
-            <div className="space-y-2">
-              <DataTable
-                columnClassNames={strategyColumnClassNames}
-                headers={strategyHeaders}
-                narrowColumns={[1, 2]}
-                rows={customNames.map(strategyRow)}
-              />
-            </div>
-          ) : null}
-
-          <NfqwsPresetGroup
-            kind="modern"
-            activeName={status.active_strategy}
-            columnClassNames={strategyColumnClassNames}
-            headers={strategyHeaders}
-            names={modernNames}
-            renderRow={strategyRow}
-          />
-          <NfqwsPresetGroup
-            kind="legacy"
-            activeName={status.active_strategy}
-            columnClassNames={strategyColumnClassNames}
-            headers={strategyHeaders}
-            names={legacyNames}
-            renderRow={strategyRow}
-          />
         </div>
-      )}
+        {builder && (
+          <div ref={builderRef} className="min-w-0 scroll-mt-20 space-y-3">
+            <Studio
+              source={builder.source}
+              name={builder.name}
+              displayName={displayStrategyName}
+              busy={writing}
+              onCancel={() => setBuilder(null)}
+              onSubmit={(content, action) => {
+                if (!builder.name || action === "copy") {
+                  setNaming({
+                    content,
+                    apply: action === "apply",
+                    builder: true,
+                  })
+                  return
+                }
+                const target = {
+                  name: builder.name,
+                  content,
+                  expected: builder.expected,
+                  builder: true,
+                  create: builder.expected === undefined,
+                }
+                if (action === "apply") requestApply(target)
+                else void saveStrategy(target)
+              }}
+              refresh={refresh}
+              version={status.version}
+              strategies={status.strategies}
+              inventory={inventory}
+              blockLists={blockLists}
+            />
+          </div>
+        )}
+        {customNames.length > 0 ? (
+          <div className="space-y-2">
+            <DataTable
+              columnClassNames={strategyColumnClassNames}
+              headers={strategyHeaders}
+              narrowColumns={[1, 2]}
+              rows={customNames.map(strategyRow)}
+            />
+          </div>
+        ) : null}
+
+        <NfqwsPresetGroup
+          kind="modern"
+          activeName={status.active_strategy}
+          columnClassNames={strategyColumnClassNames}
+          headers={strategyHeaders}
+          names={modernNames}
+          renderRow={strategyRow}
+        />
+        <NfqwsPresetGroup
+          kind="stock"
+          activeName={status.active_strategy}
+          columnClassNames={strategyColumnClassNames}
+          headers={strategyHeaders}
+          names={stockNames}
+          renderRow={strategyRow}
+        />
+        <NfqwsPresetGroup
+          kind="legacy"
+          activeName={status.active_strategy}
+          columnClassNames={strategyColumnClassNames}
+          headers={strategyHeaders}
+          names={historyNames}
+          renderRow={strategyRow}
+        />
+      </div>
 
       {showEditor && effectiveSelected ? (
         <div className="scroll-mt-4 space-y-3" ref={detailsRef}>
@@ -2545,13 +2844,60 @@ export function StrategiesEditor({
               value={content}
             />
           )}
+          {editorProblem && (
+            <p role="status" className="text-sm [overflow-wrap:anywhere]">
+              {editorProblem}
+            </p>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" onClick={() => setShowEditor(false)}>
               {t("nfqws.workspace.closeEditor")}
             </Button>
+            {!rawOnly && (
+              <Button
+                variant="link"
+                disabled={!!builder || writing || !content}
+                onClick={() => {
+                  const editable =
+                    !strategy?.builtin && !strategy?.rollback_snapshot
+                  setBuilder({
+                    name: editable ? effectiveSelected : undefined,
+                    source: content,
+                    expected: editable ? strategy?.content : undefined,
+                  })
+                  setShowEditor(false)
+                }}
+              >
+                {t("nfqws.studio.builder")}
+              </Button>
+            )}
             <Button
-              disabled={!selectedHasEdits}
-              onClick={() => void run("save_strategy", effectiveSelected)}
+              variant="link"
+              disabled={!content || writing}
+              onClick={() => setNaming({ content, apply: false })}
+            >
+              {t("nfqws.workspace.copy")}
+            </Button>
+            {selectedHasEdits && (
+              <Button
+                variant="ghost"
+                disabled={writing}
+                onClick={() => {
+                  clearDraft(effectiveSelected)
+                  if (!strategy) setShowEditor(false)
+                }}
+              >
+                {t("nfqws.workspace.undo")}
+              </Button>
+            )}
+            <Button
+              className="max-sm:w-full"
+              disabled={!selectedHasEdits || writing || !content}
+              onClick={() =>
+                strategy?.rollback_snapshot
+                  ? setNaming({ content, apply: false })
+                  : void saveStrategy(targetFor(effectiveSelected))
+              }
               title={
                 selectedHasEdits
                   ? t("nfqws.saveStrategy")
@@ -2560,23 +2906,32 @@ export function StrategiesEditor({
               variant="outline"
             >
               <SaveIcon />
-              {t("nfqws.saveStrategy")}
+              {strategy?.rollback_snapshot ? t("nfqws.studio.saveAs") : t("nfqws.saveStrategy")}
             </Button>
             <Button
-              disabled={selectedIsApplied || strategy === undefined}
-              onClick={() => setApplying(effectiveSelected)}
+              className="max-sm:w-full"
+              disabled={
+                selectedIsApplied || !content || writing || !!editorProblem
+              }
+              onClick={() =>
+                strategy?.rollback_snapshot && selectedHasEdits
+                  ? setNaming({ content, apply: true })
+                  : requestApply(targetFor(effectiveSelected))
+              }
               title={
-                strategy === undefined
-                  ? t("nfqws.strategySaveBeforeApply")
-                  : selectedIsApplied
-                    ? t("nfqws.strategyAlreadyApplied")
+                selectedIsApplied
+                  ? t("nfqws.strategyAlreadyApplied")
+                  : selectedHasEdits
+                    ? t("nfqws.saveAndRestart")
                     : t("nfqws.applyStrategy")
               }
             >
               <PlayIcon />
               {selectedIsApplied
                 ? t("nfqws.profiles.applied")
-                : t("nfqws.applyStrategy")}
+                : selectedHasEdits
+                  ? t("nfqws.saveAndRestart")
+                  : t("nfqws.applyStrategy")}
             </Button>
           </div>
         </div>
@@ -2628,39 +2983,70 @@ export function StrategiesEditor({
       />
       <NfqwsNameDialog
         reserved={reservedNames}
-        confirmLabel={t("nfqws.snapshotActive")}
-        description={t("nfqws.snapshotActiveDescription")}
+        confirmLabel={
+          naming?.apply ? t("nfqws.workspace.compare") : t("nfqws.saveStrategy")
+        }
+        description={t("nfqws.studio.nameHint")}
         label={t("nfqws.strategyName")}
-        onOpenChange={setSnapshotting}
-        onSubmit={(name) => void saveActiveAsStrategy(name)}
-        open={snapshotting}
+        onOpenChange={(open) => {
+          if (!open) setNaming(null)
+        }}
+        onSubmit={(name) => {
+          if (!naming) return
+          const target = {
+            name,
+            content: naming.content,
+            create: true,
+            builder: naming.builder,
+          }
+          if (naming.apply) requestApply(target)
+          else void saveStrategy(target)
+        }}
+        open={!!naming}
         placeholder="my-current-config"
-        title={t("nfqws.snapshotActive")}
+        title={
+          naming?.builder ? t("nfqws.studio.saveAs") : t("nfqws.workspace.copy")
+        }
       />
       <NfqwsConfirmDialog
-        confirmLabel={t("nfqws.applyStrategy")}
+        confirmLabel={
+          applying && needsSave(applying)
+            ? t("nfqws.saveAndRestart")
+            : t("nfqws.applyStrategy")
+        }
         description={
           customConfig
             ? t("nfqws.applyOverCustomDescription", {
-                name: displayStrategyName(applying),
+                name: displayStrategyName(applying?.name ?? null),
               })
             : t("nfqws.applyDescription", {
-                name: displayStrategyName(applying),
+                name: displayStrategyName(applying?.name ?? null),
               })
         }
         destructive={customConfig}
+        confirmDisabled={!!applyingProblem}
         onConfirm={() => {
-          if (applying) void run("apply_strategy", applying)
+          if (applying && !applyingProblem) void activate(applying)
           setApplying(null)
         }}
         onOpenChange={(open) => !open && setApplying(null)}
         open={applying !== null}
         title={t("nfqws.applyConfirmTitle")}
       >
+        {externalLists.length > 0 && (
+          <p role="status" className="text-sm [overflow-wrap:anywhere]">
+            {t("nfqws.studio.unlisted", { files: externalLists.join(", ") })}
+          </p>
+        )}
+        {applyingProblem && (
+          <p role="alert" className="text-sm [overflow-wrap:anywhere]">
+            {applyingProblem}
+          </p>
+        )}
         {applying && (
           <StrategyDifference
             active={activeConfigQuery.data?.content}
-            target={contentOf(applying)}
+            target={applying.content}
           />
         )}
       </NfqwsConfirmDialog>
@@ -2676,7 +3062,7 @@ export function StrategiesEditor({
               })
         }
         onConfirm={() => {
-          if (deleting) void run("delete_strategy", deleting)
+          if (deleting) void deleteStrategy(deleting)
           setDeleting(null)
         }}
         onOpenChange={(open) => !open && setDeleting(null)}
@@ -2954,6 +3340,7 @@ function FilesEditor({
                 </span>
               ) : null}
               <Button
+                className="max-sm:w-full"
                 disabled={draftCount === 0}
                 onClick={() => void onSaveDrafts(false)}
                 variant="outline"
@@ -2962,6 +3349,7 @@ function FilesEditor({
                 {t("nfqws.saveDrafts")}
               </Button>
               <Button
+                className="max-sm:w-full"
                 disabled={draftCount === 0}
                 onClick={() => void onSaveDrafts(true)}
               >
@@ -3280,6 +3668,7 @@ function NfqwsNameDialog({
 function NfqwsConfirmDialog({
   children,
   confirmLabel,
+  confirmDisabled,
   description,
   destructive = true,
   onConfirm,
@@ -3288,6 +3677,7 @@ function NfqwsConfirmDialog({
   title,
 }: {
   confirmLabel: string
+  confirmDisabled?: boolean
   description: string
   children?: ReactNode
   /** Красная кнопка — только там, где действие правда необратимо. */
@@ -3313,6 +3703,7 @@ function NfqwsConfirmDialog({
           </Button>
           <Button
             onClick={onConfirm}
+            disabled={confirmDisabled}
             variant={destructive ? "destructive" : "default"}
           >
             {confirmLabel}

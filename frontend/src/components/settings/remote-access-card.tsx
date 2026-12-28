@@ -26,23 +26,7 @@ import type {
 } from "@/components/settings/settings-section-control"
 import { fetchWithStepUp } from "@/lib/step-up"
 
-type RemoteAccess = {
-  enabled: boolean
-  port: number
-  login_required: boolean
-  internal_port: number
-  listen?: string
-  listen_reachable?: boolean
-  auth_provider?: "local" | "keenetic" | "unavailable"
-  blocked_reason?:
-    | "auth_state_unavailable"
-    | "login_disabled"
-    | "keenetic_auth_plaintext_wan"
-    | "listen_loopback"
-    | null
-  custom_port_supported?: boolean
-  supported_port?: number
-}
+import { remoteAccessState, type RemoteAccess } from "./remote-access-state"
 
 type RemoteAccessDraft = {
   enabled: boolean
@@ -122,12 +106,12 @@ function RemoteAccessCardInner(
     onError: (error: Error) => toast.error(error.message, { richColors: true }),
   })
 
-  const loginRequired = query.data?.login_required ?? false
+  const access = remoteAccessState(query.data, query.isError)
+  const blocked = access.blocked
   const keeneticAuth = query.data?.auth_provider === "keenetic"
   // A panel bound to loopback cannot be published at all; from outside that
   // looks exactly like a blocked port, so it has to be said here.
   const listenReachable = query.data?.listen_reachable ?? true
-  const blocked = !loginRequired || !listenReachable || keeneticAuth
   const getSectionState = (nextDraft = draft): SettingsSectionState => {
     const nextPort = Number(nextDraft.port ?? port)
     const nextEnabled = nextDraft.enabled ?? enabled
@@ -179,7 +163,20 @@ function RemoteAccessCardInner(
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {!loginRequired ? (
+        {access.unavailable ? (
+          <p role="status">{t("pages.settings.remoteAccess.unavailable")}</p>
+        ) : null}
+        {access.unexpectedRule ? (
+          <Alert className="max-w-[480px] border-destructive/40 bg-destructive/5">
+            <AlertTriangleIcon className="size-4 text-destructive" />
+            <AlertDescription>
+              {t("pages.settings.remoteAccess.unexpectedRule")}
+            </AlertDescription>
+          </Alert>
+        ) : access.unconfirmed ? (
+          <p role="status">{t("pages.settings.remoteAccess.unconfirmed")}</p>
+        ) : null}
+        {access.loginDisabled ? (
           <Alert className="max-w-[480px] border-warning/40 bg-warning/10">
             <AlertTriangleIcon className="size-4 text-warning-foreground" />
             <AlertDescription>
@@ -188,7 +185,7 @@ function RemoteAccessCardInner(
           </Alert>
         ) : null}
 
-        {!listenReachable ? (
+        {!query.isError && !listenReachable ? (
           <Alert className="max-w-[480px] border-warning/40 bg-warning/10">
             <AlertTriangleIcon className="size-4 text-warning-foreground" />
             <AlertDescription>
@@ -199,7 +196,7 @@ function RemoteAccessCardInner(
           </Alert>
         ) : null}
 
-        {keeneticAuth ? (
+        {!query.isError && keeneticAuth ? (
           <Alert className="max-w-[480px] border-warning/40 bg-warning/10">
             <AlertTriangleIcon className="size-4 text-warning-foreground" />
             <AlertDescription>
@@ -227,33 +224,35 @@ function RemoteAccessCardInner(
           </Label>
         </div>
 
-        {enabled ? (
-          <>
-            <Alert className="max-w-[480px] border-destructive/40 bg-destructive/5">
-              <AlertTriangleIcon className="size-4 text-destructive" />
-              <AlertDescription>
-                {t("pages.settings.remoteAccess.warning")}
-              </AlertDescription>
-            </Alert>
+        {access.applied || (enabled && !query.data?.enabled && !blocked && !access.unexpectedRule) ? (
+          <Alert className="max-w-[480px] border-destructive/40 bg-destructive/5">
+            <AlertTriangleIcon className="size-4 text-destructive" />
+            <AlertDescription>
+              {access.applied
+                ? t("pages.settings.remoteAccess.warning")
+                : t("pages.settings.remoteAccess.beforeSave")}
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
-            <div className="grid gap-1.5 sm:max-w-[12rem]">
-              <Label htmlFor="remote-access-port">
-                {t("pages.settings.remoteAccess.port")}
-              </Label>
-              <Input
-                disabled
-                id="remote-access-port"
-                inputMode="numeric"
-                onChange={(event) => updateDraft({ port: event.target.value })}
-                value={port}
-              />
-              <p className="text-xs text-muted-foreground">
-                {t("pages.settings.remoteAccess.fixedPortHint", {
-                  port: query.data?.supported_port ?? 12121,
-                })}
-              </p>
-            </div>
-          </>
+        {enabled ? (
+          <div className="grid gap-1.5 sm:max-w-[12rem]">
+            <Label htmlFor="remote-access-port">
+              {t("pages.settings.remoteAccess.port")}
+            </Label>
+            <Input
+              disabled
+              id="remote-access-port"
+              inputMode="numeric"
+              onChange={(event) => updateDraft({ port: event.target.value })}
+              value={port}
+            />
+            <p className="text-xs text-muted-foreground">
+              {t("pages.settings.remoteAccess.fixedPortHint", {
+                port: query.data?.supported_port ?? 12121,
+              })}
+            </p>
+          </div>
         ) : null}
       </CardContent>
     </Card>

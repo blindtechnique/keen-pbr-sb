@@ -96,6 +96,8 @@ TEST_CASE("the feed index inflates from gzip within a budget") {
     // Over budget is refused, not truncated: a partial index could drop the
     // very stanza that proves a digest.
     CHECK_THROWS(gunzip_to_string(compressed, 16));
+    CHECK_THROWS(gunzip_to_string(compressed + compressed, 128 * 1024, true));
+    CHECK(gunzip_to_string(compressed, 64 * 1024, true) == text);
     // Garbage is refused.
     CHECK_THROWS(gunzip_to_string("not gzip at all", 64 * 1024));
 }

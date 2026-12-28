@@ -33,10 +33,10 @@ jobs:
       GO_FUZZ_TIMEOUT: 3m
       GOTOOLCHAIN: local
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.22'
           cache: false
@@ -48,7 +48,7 @@ jobs:
         run: make transport-manager-fuzz
       - name: Keep minimized synthetic failures for review
         if: failure()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: transport-parser-fuzz-failures
           path: extensions/transport-manager/internal/**/testdata/fuzz/**

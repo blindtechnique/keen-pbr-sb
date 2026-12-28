@@ -1,4 +1,5 @@
 #include "daemon.hpp"
+#include "routing_probe_evidence.hpp"
 #include "api_runtime_lifecycle.hpp"
 
 #ifdef WITH_API
@@ -6,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <fstream>
 #include <cstdint>
 #include <filesystem>
 #include <future>
@@ -15,6 +17,8 @@
 
 #include "../api/handlers.hpp"
 #include "../api/handler_connections.hpp"
+#include "../api/traffic_day.hpp"
+#include "../api/diagnostics_checkpoint.hpp"
 #include "../api/handler_config.hpp"
 #include "../api/handler_health_service.hpp"
 #include "../api/handler_lists_refresh.hpp"
@@ -458,6 +462,67 @@ void Daemon::schedule_interface_traffic_sampling() {
             sample_interface_traffic_now();
         },
         "interface-traffic-sample");
+
+    // Control loop takes the immutable snapshot only. Never read procfs or
+    // invoke iptables/nft on the loop, and never enqueue a second slow scan.
+    struct Sampling {
+        std::weak_ptr<int> in_flight;
+        bool missed{};
+        std::chrono::steady_clock::time_point next_rules{};
+    };
+    const auto cadence = std::make_shared<Sampling>();
+    const std::weak_ptr<TrafficDay> owner = api_ctx_->traffic_day;
+    const std::weak_ptr<DiagnosticsCheckpoint> storage = api_ctx_->checkpoint;
+    const std::weak_ptr<ConfigHistory> history = api_ctx_->config_history;
+    scheduler_->schedule_repeating(std::chrono::seconds(15), [this, owner, cadence, storage, history] {
+        auto day = owner.lock();
+        if (!day || !cadence->in_flight.expired() || !event_loop_active_.load()) return;
+        const auto now = std::chrono::steady_clock::now();
+        std::shared_ptr<RoutingTestSnapshot> rules;
+        if (now >= cadence->next_rules && is_event_loop_thread())
+            rules = std::make_shared<RoutingTestSnapshot>(capture_routing_test_snapshot());
+        auto lease = std::make_shared<int>(0);
+        cadence->in_flight = lease;
+        auto interval = std::make_shared<FlowInterval>();
+        if (conntrack_event_monitor_ && conntrack_event_monitor_->available())
+            *interval = conntrack_event_monitor_->take_interval();
+        else interval->partial = true;
+        interval->partial |= cadence->missed;
+        const bool queued = routing_test_executor_.try_post("daily-traffic", [day, rules, lease, storage, history, interval] {
+            (void)lease;
+            // Do not fill the user's connection-history view with background samples.
+            {
+                connection_detail::History sample;
+                connection_detail::SnapshotObservation observation;
+                std::ifstream input("/proc/net/nf_conntrack");
+                if (!input) input.open("/proc/net/ip_conntrack");
+                connection_detail::update_history(sample, input, {}, 0, std::time(nullptr), &observation);
+                day->observe_devices(observation.snapshot_at, sample, observation.available, observation.truncated,
+                                     *interval);
+            }
+            if (!rules) return;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            const auto shot = build_rule_counters_response(rules->config, false,
+                [&](const std::vector<FirewallClassifierQuery>& queries) {
+                    return collect_firewall_counter_evidence(rules->firewall_backend,
+                        rules->raw_prerouting, rules->realized_rules, queries,
+                        rules->firewall_mark_mask, deadline);
+                });
+            std::vector<std::string> ids;
+            if (rules->config.route && rules->config.route->rules) {
+                for (const auto& rule : *rules->config.route->rules) {
+                    if (ids.size() >= shot.rules.size()) break;
+                    ids.push_back(rule.id.value_or(""));
+                }
+            }
+            day->observe_rules(std::time(nullptr), shot, ids);
+            if (const auto store = storage.lock())
+                if (const auto changes = history.lock()) store->save(*day, *changes);
+        });
+        cadence->missed = !queued;
+        if (queued && rules) cadence->next_rules = now + std::chrono::seconds(60);
+    }, "daily-traffic");
+
 }
 
 void Daemon::setup_conntrack_events() {
@@ -1727,7 +1792,7 @@ api::RuleCountersResponse Daemon::run_api_rule_counters() {
 
 TestRoutingResult Daemon::run_api_routing_test(
     const std::string& target, std::optional<std::string> http_probe_ip,
-    std::optional<RoutingProbeOptions> probe_options) {
+    std::optional<RoutingProbeOptions> probe_options, std::string source_ip) {
     if (!event_loop_active_.load(std::memory_order_acquire)) {
         throw ApiError(
             "Routing diagnostics are unavailable until the control loop is running",
@@ -1799,6 +1864,7 @@ TestRoutingResult Daemon::run_api_routing_test(
              target,
               http_probe_ip,
               probe_options,
+              source_ip = std::move(source_ip),
              promise,
              operation_deadline,
              lease = std::move(*admitted)]() mutable {
@@ -1811,7 +1877,8 @@ TestRoutingResult Daemon::run_api_routing_test(
                         &snapshot->realized_rules,
                         operation_deadline,
                         snapshot->firewall_backend,
-                        system_fib_lookup);
+                        system_fib_lookup, &snapshot->outbound_marks, source_ip);
+                    attach_probe_evidence(result, snapshot->config);
                     if (http_probe_ip) {
                         result.http_probe = probe_routing_http(
                             result, snapshot->realized_rules, *http_probe_ip,
@@ -2088,6 +2155,9 @@ void Daemon::setup_api() {
         nullptr,
         &lifecycle_operations_,
     });
+    api_ctx_->compute_device_route_fn = [this](const std::string& target, const std::string& source) {
+        return run_api_routing_test(target, std::nullopt, std::nullopt, source);
+    };
     api_ctx_->compute_test_routing_with_http_fn =
         [this](const std::string& target, const std::string& ip) {
             return run_api_routing_test(target, ip);
@@ -2179,6 +2249,7 @@ void Daemon::setup_api() {
         return build_runtime_inventory(*api_ctx_);
     });
     api_ctx_->status_stream = status_stream_.get();
+    api_ctx_->notifications = notification_store_;
     api_ctx_->emergency_quiesce_runtime_fn = []() {
         throw std::logic_error(
             "Production emergency STOP requires exact lease return");
@@ -2782,6 +2853,12 @@ void Daemon::setup_api() {
             return factory ? factory("transport-config-update") :
                 std::make_unique<MaintenanceCoordinator>("transport-config-update");
         });
+    api_ctx_->traffic_day = std::make_shared<TrafficDay>();
+    if (std::filesystem::path(config_path_).parent_path() == "/opt/etc/keen-pbr") {
+        api_ctx_->checkpoint = std::make_shared<DiagnosticsCheckpoint>(
+            "/opt/var/lib/keen-pbr/diagnostics/summary.json");
+        api_ctx_->checkpoint->load(*api_ctx_->traffic_day, *api_ctx_->config_history);
+    }
     register_api_handlers(*api_server_, *api_ctx_);
 
     // Latency with its measurement age. Kept out of the generated runtime
@@ -2964,7 +3041,11 @@ void Daemon::setup_api() {
 void Daemon::retire_api_runtime_resources() noexcept {
     retire_api_runtime_in_dependency_order(
         [this]() noexcept { api_server_.reset(); },
-        [this]() noexcept { api_ctx_.reset(); },
+        [this]() noexcept {
+            if (api_ctx_ && api_ctx_->checkpoint)
+                api_ctx_->checkpoint->save(*api_ctx_->traffic_day, *api_ctx_->config_history, true);
+            api_ctx_.reset();
+        },
         [this]() noexcept { teardown_conntrack_events(); });
 }
 

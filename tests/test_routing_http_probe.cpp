@@ -2,6 +2,7 @@
 
 #include "../src/health/routing_http_probe.hpp"
 #include "../src/cmd/test_routing.hpp"
+#include "../src/cmd/routing_request.hpp"
 
 #include <chrono>
 #include <functional>
@@ -10,6 +11,18 @@
 namespace keen_pbr3 {
 namespace {
 using ProbeClock = std::chrono::steady_clock;
+
+TEST_CASE("CLI and web device/HTTPS diagnostics accept the same scopes") {
+    CHECK(routing_source("example.com", "2001:0db8::1") == "2001:db8::1");
+    CHECK_THROWS(routing_source("192.0.2.1", "2001:db8::1"));
+    CHECK_THROWS(routing_source("example.com", "10.0.0.1/24"));
+    nlohmann::json item{{"url", "https://example.com/"}, {"path", "outbound"},
+                        {"family", "ipv6"}, {"outbound", "wg1"}};
+    CHECK(routing_probe_options("example.com", item).outbound == "wg1");
+    CHECK_THROWS(routing_probe_options("other.example", item));
+    item["unexpected"] = true;
+    CHECK_THROWS(routing_probe_options("example.com", item));
+}
 
 class RoutingProbeTransport final : public HttpTransport {
 public:

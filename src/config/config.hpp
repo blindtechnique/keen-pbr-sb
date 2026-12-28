@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../api/generated/api_types.hpp"
+#include "route_window.hpp"
 #include "../firewall/firewall.hpp"
 
 namespace keen_pbr3 {
@@ -107,6 +108,21 @@ inline const std::vector<std::string>& route_rule_lists(const RouteRule& rule) {
 
 inline bool route_rule_enabled(const RouteRule& rule) {
     return rule.enabled.value_or(true);
+}
+
+// Preserve configured intent for editors, list loading and validation. Only
+// consumers of a runtime routing decision take the clock into account.
+inline bool route_rule_active(const RouteRule& rule, std::time_t now = std::time(nullptr)) {
+    return route_rule_enabled(rule) && in_route_window(rule.active_window, now);
+}
+
+inline bool route_window_changed(const Config& cfg, std::time_t before, std::time_t now) {
+    if (before / 60 == now / 60 || !cfg.route || !cfg.route->rules) return false;
+    for (const auto& rule : *cfg.route->rules) {
+        if (rule.active_window && route_rule_active(rule, before) != route_rule_active(rule, now))
+            return true;
+    }
+    return false;
 }
 
 // Keep this predicate aligned with validate_route_rule_specs(). Protocol is a

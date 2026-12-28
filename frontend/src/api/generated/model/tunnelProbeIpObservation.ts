@@ -17,5 +17,13 @@ export interface TunnelProbeIpObservation {
   differences: number;
   /** pending, direct, inconclusive, observing, unconfirmed, or confirmed */
   status: string;
+  /** Last HTTPS response code on the direct path, omitted without a response. */
+  direct_http?: number;
+  /** Last HTTPS response code on the selected tunnel, omitted without a response. */
+  tunnel_http?: number;
+  /** Last TCP HTTPS observation (response, redirect, timeout, connect, bind, tls, resolve, no_response, unknown). */
+  direct_result?: string;
+  /** Last TCP HTTPS observation (response, redirect, timeout, connect, bind, tls, resolve, no_response, unknown). */
+  tunnel_result?: string;
   observed_at_ms: number;
 }

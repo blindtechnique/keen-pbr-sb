@@ -1,4 +1,5 @@
 #include "dns_balancer.hpp"
+#include "device_dns_policy.hpp"
 
 #include "../log/logger.hpp"
 #ifdef WITH_DOH
@@ -79,13 +80,6 @@ bool make_addr(const std::string& ip, std::uint16_t port, sockaddr_storage& out,
     return false;
 }
 
-// The listen address of the forwarder (IPv4 only).
-bool make_listen_addr(const std::string& ip, std::uint16_t port, sockaddr_in& out) {
-    out = {};
-    out.sin_family = AF_INET;
-    out.sin_port = htons(port);
-    return ::inet_pton(AF_INET, ip.c_str(), &out.sin_addr) == 1;
-}
 
 bool is_ip_literal(const std::string& host) {
     in6_addr buffer{};
@@ -203,6 +197,22 @@ struct Listener {
     std::vector<Upstream> upstreams;
     std::uint32_t next{0};
     DnsListenerStats stats;  // the counters of the listener (upstreams excluded)
+    std::string lan_address;
+    std::vector<std::string> clients;
+
+    bool accepts(const sockaddr_storage& peer) const {
+        if (lan_address.empty()) return clients.empty();
+        if (peer.ss_family != AF_INET && peer.ss_family != AF_INET6) return false;
+        const bool v4 = peer.ss_family == AF_INET;
+        const void* src = v4
+            ? static_cast<const void*>(&reinterpret_cast<const sockaddr_in*>(&peer)->sin_addr)
+            : static_cast<const void*>(&reinterpret_cast<const sockaddr_in6*>(&peer)->sin6_addr);
+        return std::any_of(clients.begin(), clients.end(), [&](const std::string& ip) {
+            unsigned char allowed[16]{};
+            return inet_pton(peer.ss_family, ip.c_str(), allowed) == 1 &&
+                std::memcmp(src, allowed, v4 ? 4u : 16u) == 0;
+        });
+    }
 };
 
 // One in-flight UDP query: an upstream socket of its own and the query bytes.
@@ -211,7 +221,7 @@ struct UdpSlot {
     std::size_t listener{0};
     int up_fd{-1};
     std::size_t doh{kNoTransfer};  // DoH transfer in flight
-    sockaddr_in client{};
+    sockaddr_storage client{};
     std::uint16_t len{0};
     std::array<std::uint8_t, kUdpQueryMax> query{};
     std::uint32_t start{0};
@@ -327,6 +337,8 @@ struct DnsBalancer::Impl {
     std::vector<TcpSession> tcp_sessions;
     std::array<std::uint8_t, kUdpAnswerMax> udp_answer{};
     DnsBalancerSettings settings;  // the applied ones, loop side
+    std::unique_ptr<nfnl::DynamicSetWriter> device_writer;
+    Clock::time_point next_device_warning{};
     std::shared_ptr<ProbeJob> active_job;  // the batch being worked on
     std::vector<ProbeSlot> probe_slots;
     std::map<std::string, Streak> streaks;  // by upstream identity
@@ -400,12 +412,15 @@ struct DnsBalancer::Impl {
 #endif
         streaks.clear();
         failing_reported.clear();
+        device_writer.reset();
+        settings = {};
         {
             std::lock_guard<std::mutex> lock(mutex);
             last_stats = {};
             applied.clear();
             pending.clear();
             applied_settings = {};
+            pending_settings = {};
             applied_generation = requested_generation;
         }
         applied_cv.notify_all();
@@ -604,6 +619,8 @@ struct DnsBalancer::Impl {
             generation = requested_generation;
         }
         std::vector<std::uint16_t> bind_failed;
+        const bool changed_policy = settings.device_policy != new_settings.device_policy;
+        if (changed_policy) device_writer.reset();
         settings = new_settings;
         const std::string& wanted_ip =
             settings.listen_ip.empty() ? options.listen_ip : settings.listen_ip;
@@ -618,7 +635,10 @@ struct DnsBalancer::Impl {
         for (std::size_t i = 0; i < kMaxListeners; ++i) {
             if (listeners[i].used &&
                 std::none_of(groups.begin(), groups.end(), [&](const DnsBalancerGroup& g) {
-                    return g.port == listeners[i].port;
+                    return g.port == listeners[i].port && g.lan_address == listeners[i].lan_address &&
+                           g.clients == listeners[i].clients && (g.clients.empty() ||
+                           (!changed_policy && g.upstreams.size() == 1 &&
+                            g.upstreams.front() == listeners[i].upstreams.front().spec));
                 })) {
                 drop_listener(i);
             }
@@ -679,6 +699,16 @@ struct DnsBalancer::Impl {
                 }
             }
             fresh.push_back(std::move(upstream));
+        }
+        if (!group.lan_address.empty()) {
+            // Separate choice, NOT a fallback. Only explicit DNS rules,
+            // router records and the local probe use this endpoint.
+            Upstream router;
+            const auto& policy = *settings.device_policy;
+            router.spec = DnsBalancerUpstream::plain(policy.router_ip, policy.router_port);
+            router.identity = upstream_identity(router.spec);
+            router.usable = make_addr(router.spec.ip, router.spec.port, router.addr, router.addr_len);
+            fresh.push_back(std::move(router));
         }
         listener.upstreams = std::move(fresh);
     }
@@ -881,11 +911,7 @@ struct DnsBalancer::Impl {
                 udp_attempt(slot, now);
                 return;
             }
-            ++listener.stats.responses_upstream;
-            [[maybe_unused]] const ssize_t sent =
-                ::sendto(listener.udp_fd, udp_answer.data(), result.body_len, MSG_NOSIGNAL,
-                         reinterpret_cast<const sockaddr*>(&slot.client), sizeof(slot.client));
-            release_udp(slot);
+            udp_deliver(slot, result.body_len);
         } else if (kind == Kind::TcpUp && index < tcp_sessions.size() &&
                    tcp_sessions[index].used) {
             TcpSession& session = tcp_sessions[index];
@@ -909,8 +935,7 @@ struct DnsBalancer::Impl {
                 tcp_attempt(index, now);
                 return;
             }
-            ++listener.stats.responses_upstream;
-            tcp_begin_write(index);
+            tcp_deliver(index);
         }
     }
 
@@ -990,13 +1015,25 @@ struct DnsBalancer::Impl {
 
     bool open_listener(std::size_t index, const DnsBalancerGroup& group) {
         const auto port = group.port;
-        sockaddr_in addr{};
-        if (!make_listen_addr(listen_ip, port, addr)) {
+        const bool local = !group.lan_address.empty();
+        const auto& ip = local ? group.lan_address : listen_ip;
+        sockaddr_storage addr{};
+        socklen_t len{};
+        if (!make_addr(ip, port, addr, len) || local != !group.clients.empty()) return false;
+        // One configured server only. Never open a wildcard, a listener
+        // without its routing index, or a plain fallback for DoH.
+        if (local && (!settings.device_policy || group.binding || group.upstreams.size() != 1 ||
+            (group.upstreams.front().kind == DnsBalancerUpstreamKind::Plain &&
+             !is_ip_literal(group.upstreams.front().ip)) ||
+            (addr.ss_family == AF_INET
+                ? reinterpret_cast<const sockaddr_in*>(&addr)->sin_addr.s_addr == INADDR_ANY
+                : IN6_IS_ADDR_UNSPECIFIED(&reinterpret_cast<const sockaddr_in6*>(&addr)->sin6_addr))))
             return false;
-        }
         Listener& listener = listeners[index];
         listener = Listener{};
         listener.port = port;
+        listener.lan_address = group.lan_address;
+        listener.clients = group.clients;
         bool ok;
         if (group.binding) {
             const int error = (group.binding->number() == port && listen_ip == kDnsProxyListenIp)
@@ -1005,18 +1042,22 @@ struct DnsBalancer::Impl {
             if (!ok) errno = error;
         } else {
             const int one = 1;
-            listener.udp_fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-            listener.tcp_fd = ::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+            listener.udp_fd = ::socket(addr.ss_family, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+            listener.tcp_fd = ::socket(addr.ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
             ok = listener.udp_fd >= 0 && listener.tcp_fd >= 0;
             if (ok) {
                 ::setsockopt(listener.tcp_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-                ok = ::bind(listener.udp_fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0 &&
-                     ::bind(listener.tcp_fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0 &&
+                if (addr.ss_family == AF_INET6) {
+                    ok = ::setsockopt(listener.udp_fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one)) == 0 &&
+                         ::setsockopt(listener.tcp_fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one)) == 0;
+                }
+                ok = ok && ::bind(listener.udp_fd, reinterpret_cast<const sockaddr*>(&addr), len) == 0 &&
+                     ::bind(listener.tcp_fd, reinterpret_cast<const sockaddr*>(&addr), len) == 0 &&
                      ::listen(listener.tcp_fd, 16) == 0;
             }
         }
         if (!ok) {
-            Logger::instance().warn("DNS forwarder: cannot listen on {}:{}: {}", listen_ip,
+            Logger::instance().warn("DNS forwarder: cannot listen on {}:{}: {}", ip,
                                     port, std::strerror(errno));
             close_fd(listener.udp_fd);
             close_fd(listener.tcp_fd);
@@ -1055,6 +1096,12 @@ struct DnsBalancer::Impl {
     bool pick(Listener& listener, std::uint32_t start, std::uint32_t& tried, bool ignore_dead,
               Clock::time_point now, std::size_t& chosen) {
         const std::size_t count = listener.upstreams.size();
+        if (!listener.lan_address.empty()) {
+            if (tried || count != 2 || start >= count) return false;
+            tried = static_cast<std::uint32_t>(count);
+            chosen = start;
+            return listener.upstreams[chosen].usable;
+        }
         while (tried < count) {
             const std::size_t index = (start + tried) % count;
             ++tried;
@@ -1220,6 +1267,58 @@ struct DnsBalancer::Impl {
         return snapshot;
     }
 
+    enum class QueryAction { Forward, NoData, Fail };
+    QueryAction select_target(Listener& listener, ByteView message, std::uint32_t& start) {
+        if (listener.lan_address.empty()) {
+            start = listener.next++;
+            return QueryAction::Forward;
+        }
+        dns_wire::ParsedResponse query;
+        if (!dns_wire::parse_query(message, query)) return QueryAction::Fail;
+        const auto& policy = *settings.device_policy;
+        if (policy.suppress_aaaa && (query.qtype == 28 || query.qtype == 64 || query.qtype == 65))
+            return QueryAction::NoData;
+        start = policy.use_router(query.qname) ? 1u : 0u;
+        return QueryAction::Forward;
+    }
+
+    // Both transports must finish publishing the actual answer before the
+    // client can use it. A failed write is not a reason to try another DNS.
+    std::size_t prepare_answer(const Listener& listener, ByteView request,
+                               std::uint8_t* bytes, std::size_t len) {
+        if (listener.lan_address.empty()) return len;
+        dns_wire::ParsedResponse query, response;
+        if (!dns_wire::parse_query(request, query) ||
+            !dns_wire::parse_routed_response({bytes, len}, query, response)) return 0;
+        if (response.truncated) {
+            // Ask the client to retry over TCP, never expose a partial RRset.
+            const auto end = build_servfail(request.data(), request.size(), bytes);
+            bytes[2] |= 0x02;
+            bytes[3] = 0x80;
+            return end;
+        }
+        if (response.addresses.empty()) return len;
+        std::vector<nfnl::SetAdd> adds;
+        if (!settings.device_policy->collect(response, adds)) return 0;
+        if (adds.empty()) return len;
+        try {
+            if (!device_writer && settings.device_writer) device_writer = settings.device_writer();
+            std::vector<nfnl::SetAddResult> results(adds.size(), nfnl::SetAddResult::Error);
+            if (device_writer &&
+                device_writer->add(adds.data(), results.data(), adds.size(), nfnl::DynamicSetWriter::kSlowWriteMs))
+                return len;
+        } catch (const std::exception&) {
+            device_writer.reset();
+        }
+        const auto now = Clock::now();
+        if (now >= next_device_warning) {
+            next_device_warning = now + std::chrono::minutes(1);
+            Logger::instance().warn("Device DNS: failed to update routing sets (errno {}), returning SERVFAIL",
+                                    device_writer ? device_writer->last_errno() : 0);
+        }
+        return 0;
+    }
+
     // --- UDP --------------------------------------------------------------------
 
     void release_udp(UdpSlot& slot) {
@@ -1233,7 +1332,7 @@ struct DnsBalancer::Impl {
         if (!listener.used) return;
         std::array<std::uint8_t, kUdpQueryMax + 1> buf{};
         for (int i = 0; i < kUdpPerWake; ++i) {
-            sockaddr_in client{};
+            sockaddr_storage client{};
             socklen_t client_len = sizeof(client);
             const ssize_t n = ::recvfrom(listener.udp_fd, buf.data(), buf.size(), 0,
                                          reinterpret_cast<sockaddr*>(&client), &client_len);
@@ -1241,6 +1340,7 @@ struct DnsBalancer::Impl {
                 return;  // EAGAIN or a transient error
             }
             const auto len = static_cast<std::size_t>(n);
+            if (!listener.accepts(client)) continue;
             ++listener.stats.queries_udp;
             if (len < kDnsHeaderLen || len > kUdpQueryMax || (buf[2] & 0x80) != 0) {
                 ++listener.stats.dropped_malformed_udp;
@@ -1262,7 +1362,11 @@ struct DnsBalancer::Impl {
             slot->client = client;
             slot->len = static_cast<std::uint16_t>(len);
             std::memcpy(slot->query.data(), buf.data(), len);
-            slot->start = listener.next++;
+            const auto action = select_target(listener, {slot->query.data(), len}, slot->start);
+            if (action != QueryAction::Forward) {
+                udp_servfail(*slot, action == QueryAction::NoData);
+                continue;
+            }
             slot->tried = 0;
             const auto now = Clock::now();
             slot->ignore_dead = all_dead(listener, now);
@@ -1316,11 +1420,12 @@ struct DnsBalancer::Impl {
         udp_servfail(slot);
     }
 
-    void udp_servfail(UdpSlot& slot) {
+    void udp_servfail(UdpSlot& slot, bool no_data = false) {
         Listener& listener = listeners[slot.listener];
         const std::size_t len = build_servfail(slot.query.data(), slot.len, udp_answer.data());
         if (len != 0) {
-            ++listener.stats.responses_servfail;
+            if (no_data) udp_answer[3] = 0x80;
+            else ++listener.stats.responses_servfail;
             [[maybe_unused]] const ssize_t n =
                 ::sendto(listener.udp_fd, udp_answer.data(), len, MSG_NOSIGNAL,
                          reinterpret_cast<const sockaddr*>(&slot.client), sizeof(slot.client));
@@ -1354,6 +1459,13 @@ struct DnsBalancer::Impl {
             udp_attempt(slot, now);
             return;
         }
+        udp_deliver(slot, len);
+    }
+
+    void udp_deliver(UdpSlot& slot, std::size_t len) {
+        Listener& listener = listeners[slot.listener];
+        len = prepare_answer(listener, {slot.query.data(), slot.len}, udp_answer.data(), len);
+        if (!len) return udp_servfail(slot);
         ++listener.stats.responses_upstream;
         [[maybe_unused]] const ssize_t sent =
             ::sendto(listener.udp_fd, udp_answer.data(), len, MSG_NOSIGNAL,
@@ -1375,9 +1487,14 @@ struct DnsBalancer::Impl {
         Listener& listener = listeners[index];
         if (!listener.used) return;
         for (int i = 0; i < kAcceptPerWake; ++i) {
-            const int fd = ::accept4(listener.tcp_fd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
-            if (fd < 0) {
-                return;
+            sockaddr_storage peer{};
+            socklen_t len = sizeof(peer);
+            const int fd = ::accept4(listener.tcp_fd, reinterpret_cast<sockaddr*>(&peer),
+                                     &len, SOCK_NONBLOCK | SOCK_CLOEXEC);
+            if (fd < 0) return;
+            if (!listener.accepts(peer)) {
+                ::close(fd);
+                continue;
             }
             std::size_t found = tcp_sessions.size();
             for (std::size_t s = 0; s < tcp_sessions.size(); ++s) {
@@ -1461,14 +1578,17 @@ struct DnsBalancer::Impl {
         Listener& listener = listeners[session.listener];
         ++listener.stats.queries_tcp;
         const auto now = Clock::now();
-        session.start = listener.next++;
+        const auto action = select_target(listener, {session.query.data() + 2, session.query_got - 2},
+                                          session.start);
+        if (action != QueryAction::Forward)
+            return tcp_servfail(index, action == QueryAction::NoData);
         session.tried = 0;
         session.ignore_dead = all_dead(listener, now);
         epoll_mod(session.client_fd, EPOLLRDHUP, Kind::TcpClient, index);
         tcp_attempt(index, now);
     }
 
-    void tcp_servfail(std::size_t index) {
+    void tcp_servfail(std::size_t index, bool no_data = false) {
         TcpSession& session = tcp_sessions[index];
         const std::size_t message = read_be16(session.query.data());
         const std::size_t len = build_servfail(session.query.data() + 2, message, session.answer.data() + 2);
@@ -1479,7 +1599,8 @@ struct DnsBalancer::Impl {
         session.answer[0] = static_cast<std::uint8_t>(len >> 8);
         session.answer[1] = static_cast<std::uint8_t>(len & 0xFF);
         session.answer_len = 2 + len;
-        ++listeners[session.listener].stats.responses_servfail;
+        if (no_data) session.answer[5] = 0x80;
+        else ++listeners[session.listener].stats.responses_servfail;
         tcp_begin_write(index);
     }
 
@@ -1617,8 +1738,19 @@ struct DnsBalancer::Impl {
             tcp_attempt(index, now);
             return;
         }
+        tcp_deliver(index);
+    }
+
+    void tcp_deliver(std::size_t index) {
+        TcpSession& session = tcp_sessions[index];
+        Listener& listener = listeners[session.listener];
+        const auto len = prepare_answer(listener, {session.query.data() + 2, session.query_got - 2},
+                                        session.answer.data() + 2, session.answer_len - 2);
+        if (!len) return tcp_servfail(index);
+        session.answer[0] = static_cast<std::uint8_t>(len >> 8);
+        session.answer[1] = static_cast<std::uint8_t>(len & 0xFF);
+        session.answer_len = 2 + len;
         ++listener.stats.responses_upstream;
-        close_fd(session.up_fd);
         tcp_begin_write(index);
     }
 

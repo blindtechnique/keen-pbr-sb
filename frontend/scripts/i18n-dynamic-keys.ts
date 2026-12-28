@@ -292,7 +292,14 @@ export const dynamicTranslationUsages: readonly DynamicTranslationUsage[] = [
     file: "src/components/nfqws/profile-cards.tsx",
     argument: "`nfqws.workspace.short.${*}`",
     keys: ["nfqws.workspace.short.*"],
-    reason: "Short profile descriptions use the same three roles as tier labels.",
+    reason:
+      "Short profile descriptions use the same three roles as tier labels.",
+  },
+  {
+    file: "src/pages/nfqws-page.tsx",
+    argument: "`nfqws.profiles.tier.${*}`",
+    keys: ["nfqws.profiles.tier.*"],
+    reason: "Saved built-in display names use the same closed profile tiers.",
   },
   {
     file: "src/components/nfqws/profile-cards.tsx",

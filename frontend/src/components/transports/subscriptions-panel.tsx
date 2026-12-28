@@ -6,6 +6,7 @@ import { toast } from "sonner"
 
 import {
   getGetSubscriptionsQueryKey,
+  postSubscriptionPreview,
   postSubscriptionRefresh,
   postSubscriptionRename,
   postSubscriptionRemove,
@@ -48,6 +49,48 @@ type Action =
       refreshIntervalSeconds: number
     }
   | { kind: "refresh" | "remove"; id: string }
+
+function InventoryPreview({ id, disabled }: { id: string; disabled: boolean }) {
+  const { t } = useTranslation()
+  const preview = useMutation({
+    retry: false,
+    gcTime: 0,
+    mutationFn: async () => {
+      const result = await postSubscriptionPreview({ subscription_id: id })
+      if (result.status !== 200) throw new Error(t("subscriptions.compareFailed"))
+      return result.data.inventory_delta ?? null
+    },
+  })
+  return (
+    <div className="space-y-1 text-sm">
+      <button
+        type="button"
+        className="text-primary hover:underline disabled:opacity-60"
+        disabled={disabled || preview.isPending}
+        onClick={() => preview.mutate()}
+      >
+        {preview.isPending
+          ? t("subscriptions.comparing")
+          : t("subscriptions.compare")}
+      </button>
+      <div role="status" className="space-y-1">
+        {preview.isError ? <p>{t("subscriptions.compareFailed")}</p> : null}
+        {preview.isSuccess ? (
+          preview.data ? (
+            <>
+              <p>{t("subscriptions.delta", { ...preview.data })}</p>
+              <p className="text-muted-foreground">
+                {t("subscriptions.compareHint")}
+              </p>
+            </>
+          ) : (
+            <p>{t("subscriptions.noBaseline")}</p>
+          )
+        ) : null}
+      </div>
+    </div>
+  )
+}
 
 export function SubscriptionsPanel({
   transports,
@@ -299,6 +342,11 @@ export function SubscriptionsPanel({
                 />
               </div>
             </div>
+            <InventoryPreview
+              key={`${record.id}:${record.checked_at}:${refreshing}`}
+              id={record.id}
+              disabled={mutation.isPending}
+            />
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1">
                 <p className="text-sm font-medium">

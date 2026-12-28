@@ -185,6 +185,8 @@ void register_tunnel_probe_handler(ApiServer& server, ApiContext& ctx) {
             }
 
             if (removed) {
+                if (!forget_probe_evidence(setup.list_name, setup.list_file, host))
+                    Logger::instance().warn("Could not update tunnel probe diagnostics");
                 std::string review_error;
                 auto history = load_tunnel_probe_review(setup.list_file, review_error);
                 const auto now_ms = static_cast<std::uint64_t>(

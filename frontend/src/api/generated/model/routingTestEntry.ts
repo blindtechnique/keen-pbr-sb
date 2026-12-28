@@ -20,6 +20,12 @@ export interface RoutingTestEntry {
   list_match?: RoutingTestListMatch;
   /** Matches in locally available configured lists, including lists not attached to any route. Does not imply VPN routing. */
   list_matches?: RoutingTestListMatch[];
+  /** Leaf identified by the published family mark of the matched group, not a later URLTest selection or a client observation. */
+  group_member?: string;
+  /** For membership in probe_list only. membership means no recorded addition; registry, connectivity or ip_registry describes a recorded addition in this daemon session, not a new check. */
+  probe_reason?: string;
+  /** Exit used at the time of the recorded probe, not necessarily today's selected group member. */
+  probe_outbound?: string;
   /**
      * Zero-based active rule index, only for a conclusive configured match.
      * @minimum 0
@@ -38,7 +44,7 @@ export interface RoutingTestEntry {
   /** Outbound tag found from realized firewall rules and live set membership. "(default)" when the IP is not present in any set. "(unknown)" when the firewall tool, set state, or packet context is unavailable.
    */
   actual_outbound: string;
-  /** true when expected_outbound equals actual_outbound. */
+  /** Configured and realized exits agree, including a verified family member of the same group. Compare rule indices separately. Not proof of client connectivity. */
   ok: boolean;
   evaluation: RoutingTestEvaluation;
   /** Packet or runtime fields required for a conclusive result. */

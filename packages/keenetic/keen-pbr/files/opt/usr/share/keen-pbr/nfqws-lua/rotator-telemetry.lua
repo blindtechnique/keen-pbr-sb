@@ -1,10 +1,10 @@
 -- Telemetry and bounded learned-selection companion for zapret2 circular().
 --
 -- zapret-auto.lua keeps the authoritative state in
--- autostate[pool_key][host_key].  For explicitly revisioned YouTube pools this
--- companion can lazily seed only hrec.nstrategy from a previously confirmed
--- detector success.  It never changes hostkey selection, ctstrategy, or failure
--- counters.  It also periodically publishes bounded aggregate histograms to
+-- autostate[pool_key][host_key]. Recognised video in a general pool uses
+-- a separate per-server record, never the global googlevideo.com bucket.
+-- Only a confirmed transfer can seed a future selection. The companion
+-- also periodically publishes bounded aggregate histograms to
 -- WRITABLE so keen-pbr can expose them through its API.
 --
 -- Snapshot format (tab-separated, double buffered):
@@ -708,16 +708,9 @@ end
 local upstream_automate_host_record = nil
 local upstream_standard_success_detector = nil
 
-local function restore_learned_selection(desync, host_record)
-    if type(host_record) ~= "table" or host_record.nstrategy ~= nil then
-        return
-    end
-    local pool, revision, host = rotator_identity(desync)
-    if not pool then
-        return
-    end
+local function learned_slot(pool, revision, host, slot_count)
+    if not valid_revision(revision) then return end
     local entry = find_learned(pool, revision, host)
-    local slot_count = plan_strategy_count(desync)
     local now = credible_unix()
     if not entry or not slot_count
         or entry.slot_count ~= slot_count
@@ -731,7 +724,15 @@ local function restore_learned_selection(desync, host_record)
                 > now + PERSISTENT_FUTURE_SKEW_SECONDS) then
         return
     end
-    host_record.nstrategy = entry.slot
+    return entry.slot
+end
+
+local function restore_learned_selection(desync, host_record)
+    if type(host_record) ~= "table" or host_record.nstrategy ~= nil then return end
+    local pool, revision, host = rotator_identity(desync)
+    if pool then
+        host_record.nstrategy = learned_slot(pool, revision, host, plan_strategy_count(desync))
+    end
 end
 
 local function remember_success(pool, revision, host, slot_count, host_record)
@@ -792,12 +793,17 @@ local function install_persistence_hooks()
     upstream_standard_success_detector = standard_success_detector
 
     automate_host_record = function(desync)
+        local ls = desync.track and desync.track.lua_state
+        local video = ls and ls.kpbr_video
+        if video and video.key == desync.arg.key then return video.host end
         local host_record = upstream_automate_host_record(desync)
         pcall(restore_learned_selection, desync, host_record)
         return host_record
     end
 
     standard_success_detector = function(desync, connection_record)
+        -- TLS acknowledgements / a few QUIC replies are not a video transfer.
+        if connection_record and connection_record.kpbr_measured then return false end
         local succeeded =
             upstream_standard_success_detector(desync, connection_record)
         if succeeded then
@@ -807,6 +813,7 @@ local function install_persistence_hooks()
     end
     local confirmed_tcp_success = keen_pbr_tcp_success_detector
     keen_pbr_tcp_success_detector = function(desync, connection_record)
+        if connection_record and connection_record.kpbr_measured then return false end
         local succeeded = confirmed_tcp_success(desync, connection_record)
         if succeeded then pcall(mark_learned_success, desync) end
         return succeeded
@@ -1110,6 +1117,8 @@ local function disable_telemetry(message)
     end
 end
 
+-- keen-pbr:idle-video-v1
+local start_activity
 function keen_pbr_rotator_telemetry_timer()
     if state.disabled then
         return
@@ -1119,6 +1128,9 @@ function keen_pbr_rotator_telemetry_timer()
         disable_telemetry(error_message)
         return
     end
+    -- This callback runs after daemonisation. Even on a quiet LAN the panel
+    -- needs snapshots stamped with the child PID, not the pre-fork parent.
+    pcall(start_activity)
     if not state.persistent_disabled then
         local persisted, persistence_error = pcall(function()
             activate_persistent_time_if_ready()
@@ -1143,7 +1155,7 @@ local function event(pool, server, protocol, slot, next_slot, reason, bytes)
     recent[33], dirty = nil, true
 end
 
-local function start_activity()
+start_activity = function()
     if timer_started or not state.directory then return end
     local pid, ticks = read_process_generation()
     if not pid then return end
@@ -1157,7 +1169,7 @@ end
 -- candidate. Only plain, bounded observations cross the process boundary.
 local function current_slot(w)
     local h,c=w.host,w.connection
-    return c and not c.nocheck and h.nstrategy==w.slot and (h.kpbr_epoch or 0)==w.epoch
+    return c and not c.nocheck and not h.retired and h.nstrategy==w.slot and (h.kpbr_epoch or 0)==w.epoch
 end
 
 local function bind_video(w,h,c,revision)
@@ -1271,11 +1283,128 @@ do
         for _ in pairs(map) do n=n+1 end
         return n
     end
+    -- General pools (notably ver8 TCP) otherwise key every CDN by the
+    -- same second-level domain. Keep their video state out of normal traffic.
+    -- The bounded table is shared by clients, never across IPs or transports.
+    local video_hosts = {}
+    -- Older ver8 profiles do not carry kpbr_rev on tcp_general. Fingerprint
+    -- their ordered plan, not just its length. This is a cache discriminator,
+    -- not a signature. Never persist an opaque/unknown plan across restarts.
+    local function plan_revision(d)
+        if valid_revision(d.arg.kpbr_rev) then return d.arg.kpbr_rev end
+        local x,y=17,31
+        local function mix(s)
+            for i=1,#s do
+                local b=s:byte(i)
+                x=(x*131+b)%2147483647
+                y=(y*257+b)%2147483629
+            end
+        end
+        mix(d.arg.key)
+        if #d.plan==0 or #d.plan>128 then return end
+        for _,instance in ipairs(d.plan) do
+            local name=instance.func_instance or instance.func
+            if type(name)~="string" or type(instance.arg)~="table" then return end
+            mix("\0"..name)
+            local fields={}
+            for key,v in pairs(instance.arg) do
+                local kind=type(v)
+                if type(key)~="string" or (kind~="string" and kind~="number" and kind~="boolean") then
+                    return
+                end
+                fields[#fields+1]=key.."="..tostring(v)
+            end
+            table.sort(fields)
+            mix("\0"..table.concat(fields,"\0"))
+        end
+        return string.format("%08x%08x",x,y)
+    end
+
+    local function video_policy(d,e,now)
+        local a,ls=d.arg,d.track.lua_state
+        if ls.kpbr_video or ls.kpbr_cdn_seen or ls.kpbr_lab or
+            not upstream_automate_host_record or e.count<2 then return end
+        if a.key=="yt_quic" then return end -- already has a per-IP learner
+        if a.success_detector and a.success_detector~="keen_pbr_tcp_success_detector"
+            and a.success_detector~="standard_success_detector" then return end
+        for _,item in pairs(d.plan) do
+            if item.arg and item.arg.final then return end
+        end
+        local pool=e.proto=="tcp" and "gv_tcp" or "yt_quic"
+        local rev=plan_revision(d)
+        local id=table.concat({a.key,rev or "-",e.count,e.server}," ")
+        local h=video_hosts[id]
+        if not h then
+            if count(video_hosts)>=64 then
+                local victim,oldest
+                for key,item in pairs(video_hosts) do
+                    if not oldest or item.seen<oldest then victim,oldest=key,item.seen end
+                end
+                video_hosts[victim].retired=true
+                video_hosts[victim]=nil
+            end
+            local slot=learned_slot(pool,rev,e.server,e.count)
+            h={nstrategy=slot or 1,kpbr_good=slot}
+            video_hosts[id]=h
+        end
+        h.seen=now
+        ls.kpbr_video={key=a.key,host=h,pool=pool,revision=rev}
+        -- A SYN may have gone through another pool before SNI was known.
+        -- Never transfer that slot or its failure counter to the video host.
+        local c=automate_conn_record(d)
+        c.kpbr_slot,c.kpbr_epoch=nil,nil
+    end
+
     local function expire(e,now)
         if now < e.seen or now-e.seen >= 900 then return true end
         if now >= e.until_time then e.until_time=0 end
         if now-e.first_failure > 120 then e.failures=0 end
         return false
+    end
+    -- Passive startup history is deliberately separate from trials and from
+    -- circular's decisions. Never retain the connection/packet or a URL.
+    local history, cursor = {}, 0
+    -- Do not let a malformed SNI invalidate every other row in the snapshot.
+    -- This filter is confined to the optional observer, not strategy selection.
+    local function trace_host(name)
+        if not name or #name>253 or name:find("..",1,true) or name:sub(1,1)=="." then return end
+        for label in name:gmatch("[^.]+") do
+            if #label>63 or label:sub(1,1)=="-" or label:sub(-1)=="-" then return end
+        end
+        return name
+    end
+    local function trace_line(w, reason, now)
+        local age=now-w.since
+        if age<0 or age>95 then return end
+        local rx=w.bytes or 0
+        local tx=(w.packets or 0)-(w.sent or 0)
+        local status=reason or (w.last and "sampling" or "waiting")
+        if status=="small_replies" and rx==0 then status="no_rx" end
+        if not reason and w.last and now-w.last>4 then status="unknown" end
+        if status=="sampling" and w.quiet then status="trickle" end
+        return table.concat({w.id,w.endpoint.key,w.variant,w.name,w.since,now,
+            w.last or 0,w.base or 0,rx,tx,w.retries,w.first32 or -1,status}," ")
+    end
+    local function record(w,reason,now)
+        if not w.name then return end
+        local line=trace_line(w,reason,now)
+        if line then
+            cursor=cursor%64+1
+            history[cursor]={time=now,line=line}
+        end
+    end
+    local function history_tick(now,publish)
+        local lines={generation.." "..now}
+        for i,row in pairs(history) do
+            if now<row.time or now-row.time>=900 then history[i]=nil
+            else lines[#lines+1]=row.line end
+        end
+        for _,w in pairs(watches) do
+            if w.endpoint and not w.session and w.name then
+                lines[#lines+1]=trace_line(w,nil,now)
+            end
+        end
+        publish("video-history-v1",table.concat(lines,"\n").."\n")
     end
     function cdn.tick(now,publish)
         local ms=uptime()
@@ -1310,6 +1439,7 @@ do
             end
         end
         publish("cdn-v1",table.concat(rows,"\n").."\n")
+        pcall(history_tick,now,publish)
     end
 
     -- Never turn a missing sample into a failure. Independent attempts must
@@ -1318,6 +1448,7 @@ do
         local e=w.endpoint
         if not e or endpoints[e.key]~=e or now<w.since or now-w.since>95 then return end
         local bytes=w.bytes or 0
+        if reason and not w.session then pcall(record,w,reason,now) end
         if w.id>=e.latest then
             e.bytes,e.elapsed,e.seen,e.variant=bytes,math.max(0,now-w.since),now,w.variant
             e.reason=reason or (w.last and "sampling" or "waiting")
@@ -1363,7 +1494,8 @@ do
         local client,server=ntop(ip.ip_src or ip.ip6_src),host_ip(d)
         if not client or not server or client==server or not distinct_peer(client,server) then return end
         local proto=tcp and "tcp" or "udp"
-        return client,server,proto,client.." "..server.." "..proto.." "..(d.arg.key or "")
+        local pool=d.arg.key=="quic_general" and "yt_quic" or d.arg.key
+        return client,server,proto,client.." "..server.." "..proto.." "..(pool or "")
     end
 
     local function watch(d,e,v,t,pool_args)
@@ -1375,6 +1507,7 @@ do
         if not port or count(watches)>=64 then return end
         serial=serial+1
         local w={id=serial,endpoint=e,variant=v,since=os.time(),server=e.server,
+            name=trace_host(d.track.hostname),
             tuple=e.client.." "..port.." "..e.server..(tcp and " tcp" or ""),
             seq=tcp and tcp.th_seq,ack=tcp and tcp.th_ack,retries=0}
         if t then
@@ -1384,7 +1517,15 @@ do
         watches[serial],ls.kpbr_cdn_id,e.latest=w,serial,serial
         -- The reply may never hit NFQUEUE. Bind the same ordinary learner
         -- while its actual slot is known; only sampled counters can score it.
-        if not t and e.proto=="udp" and pool_args.hostkey=="host_ip" and
+        local policy=ls.kpbr_video
+        if not t and policy and policy.key==pool_args.key then
+            local c=automate_conn_record(d)
+            if c and not c.nocheck and c.kpbr_slot==v then
+                w.pool,w.persist=policy.key,policy.pool
+                c.kpbr_measured=true
+                bind_video(w,policy.host,c,policy.revision)
+            end
+        elseif not t and e.proto=="udp" and pool_args.hostkey=="host_ip" and
             pool_args.success_detector=="keen_pbr_video_progress" then
             local c,h=automate_conn_record(d),autostate.yt_quic[e.server]
             if h and c and not c.video_id and c.kpbr_slot==v then
@@ -1429,7 +1570,7 @@ do
     function cdn.timeout(w,now)
         -- An ACK or even a small amount of reply payload rules out "no TLS
         -- reply", but is not proof that a video started.
-        if w.seq and not w.reply and not w.closed and now-w.since>=6 and w.retries>=2 and
+        if w.seq and not w.reply and not w.closed and now-w.since>=3 and w.retries>=2 and
             w.last and w.bytes<2048 and w.last>=now-2 then return "tls_timeout" end
     end
 
@@ -1549,7 +1690,8 @@ do
                 return true,window(ctx,d,false)
             end
         end
-        if not hello or not google(host) or (proto=="udp")~=(d.arg.key=="yt_quic") then return false end
+        if not hello or not google(host) or
+            (proto=="udp")~=(d.arg.key=="yt_quic" or d.arg.key=="quic_general") then return false end
         start_activity()
         if not generation then return false end
         local now=os.time()
@@ -1594,14 +1736,15 @@ do
             not pin and not ls.kpbr_cdn_seen and d.dis.udp.uh_sport then
             retry(e,d,now)
         end
-        -- Let the unmodified pool run. Record its actual slot, never a guess.
+        if not testing and not pin then video_policy(d,e,now) end
+        -- Let circular run the original plan. Record its actual slot, never a guess.
         return false,nil,e
     end
 
     local function wrapped(ctx,d)
         local key=d.arg and d.arg.key
         if d.arg and d.arg.kpbr_watch=="1" and
-            (key=="gv_tcp" or key=="yt_tcp" or key=="tcp_general" or key=="yt_quic") then
+            (key=="gv_tcp" or key=="yt_tcp" or key=="tcp_general" or key=="yt_quic" or key=="quic_general") then
             local ok,handled,verdict,e=pcall(dispatch,ctx,d)
             if ok and handled then return verdict end
             if ok and e then
@@ -1672,34 +1815,36 @@ function keen_pbr_video_retry(d, c)
 end
 
 -- A short startup burst can exceed the tiny-reply limit and then stop.
--- Keep at most nine samples per watched QUIC socket, not per
+-- Keep at most five one-second samples per watched video socket, not per
 -- server. Never treat mere silence or an already substantial buffer as
 -- failed startup. The original two growth checkpoints still take priority.
+local stall_seconds, small_reply_seconds = 4, 6
 local function slow_start(w, now, packets, bytes)
     w.trickle=nil
-    if (w.endpoint and w.endpoint.proto~="udp") or bytes<16*1024 or bytes>=256*1024 then
+    if (w.seq and not w.connection) or bytes>=256*1024 then
         w.window=nil
         return
     end
     local samples=w.window or {}
     if #samples>0 and now-samples[#samples].time>2 then samples={} end
-    while samples[1] and now-samples[1].time>8 do table.remove(samples,1) end
+    while samples[1] and now-samples[1].time>stall_seconds do table.remove(samples,1) end
     samples[#samples+1]={time=now,tx=packets,rx=bytes}
     w.window=samples
-    local first,short=samples[1],nil
-    local replies,requests,last_tx=0,0,0
+    local first=samples[1]
+    local replies,requests=0,0
     for i=2,#samples do
         local a,b=samples[i-1],samples[i]
-        if now-a.time>=4 then short=a end
-        if b.rx>a.rx and now-b.time<4 then replies=replies+1 end
-        if b.tx>a.tx then requests,last_tx=requests+1,b.time end
+        if b.rx>a.rx then replies=replies+1 end
+        if b.tx>a.tx then requests=requests+1 end
     end
     -- A few tiny replies are only a hint until the same phone opens a
     -- different QUIC socket. A delayed snapshot must not bridge a gap.
-    if short and replies>=3 and bytes-short.rx<4096 then w.trickle=now end
-    -- With continued outbound demand the same socket is sufficient.
-    if now-first.time>=8 and bytes-first.rx<4096 and requests>=4 and
-        now-last_tx<=1 then return "stalled" end
+    local slow=now-first.time>=stall_seconds and bytes-first.rx<4096
+    if bytes>=16384 and slow and replies>=3 then w.trickle=now end
+    -- Require demand in every interval. A missed sample or a paused player
+    -- cannot establish a continuous stall on a single socket.
+    w.demand=slow and requests>=stall_seconds
+    if bytes>=16384 and w.demand then return "stalled" end
 end
 
 local function observe(w, now, packets, bytes)
@@ -1708,39 +1853,65 @@ local function observe(w, now, packets, bytes)
     if not w.last then
         w.first, w.base, w.sent = now, bytes, packets
     end
+    -- For display only: small continued requests on a partially loaded TCP
+    -- stream. Do not feed this provisional signal into either learner.
+    if w.seq and w.name and not w.session then
+        if not w.anchor or now-w.last>2 or bytes-w.anchor_rx>=4096 or
+                now-w.active_tx>2 or bytes<16384 then
+            w.anchor,w.anchor_rx,w.active_tx,w.tx_samples=now,bytes,now,0
+        elseif packets>w.packets then
+            w.active_tx,w.tx_samples=now,w.tx_samples+1
+        end
+        w.quiet=now-w.anchor>=stall_seconds and w.tx_samples>=stall_seconds and now-w.active_tx<=1
+    end
     w.last, w.packets, w.bytes = now, packets, bytes
     -- Two separate 32 KiB advances; one big sample plus keepalives is not enough.
     if not w.checkpoint and bytes - w.base >= 32768 then
         w.checkpoint = bytes
+        if w.endpoint and not w.session then w.first32=now-w.since end
     elseif w.checkpoint and bytes - w.checkpoint >= 32768 then
         return "growth"
     end
-    -- Preserve the established low-volume rule (including TCP observations).
-    if now - w.first >= 12 and packets - w.sent >= 4 and bytes < 16384 then
+    local stalled=slow_start(w,now,packets,bytes)
+    if now - w.first >= small_reply_seconds and packets - w.sent >= 4 and bytes < 16384 then
         return "small_replies"
     end
-    return slow_start(w,now,packets,bytes)
+    return stalled
 end
 
 finish_video = function(w, reason)
     local h, c = w.host, w.connection
     if not current_slot(w) then return end
+    local pool,proto=w.pool or "yt_quic",w.seq and "tcp" or "udp"
+    local now=os.time()
     if reason == "growth" then
         c.nocheck = true
         automate_failure_counter_reset(h)
-        -- Same revision and slot contract as the synchronous TCP learner.
-        remember_success("yt_quic", w.revision, w.server, h.ctstrategy, h)
+        remember_success(w.persist or "yt_quic", w.revision, w.server, h.ctstrategy, h)
+        if h.kpbr_testing then reason="auto_recovered" end
+        h.kpbr_good,h.kpbr_testing,h.kpbr_pause,h.kpbr_steps=w.slot,nil,nil,nil
         h.kpbr_epoch = w.epoch + 1
-    elseif reason == "small_replies" or reason == "stalled" then
+    elseif reason == "small_replies" or reason == "stalled" or reason=="tls_timeout" then
         c.nocheck = true
-        if automate_failure_counter(h, c, 2, 300) then
-            h.nstrategy = h.nstrategy % h.ctstrategy + 1
+        -- A sustained stall with fresh demand or repeated unanswered TLS
+        -- hellos is sufficient. Keep two strikes for weaker evidence.
+        local strong=w.endpoint and (w.demand or reason=="tls_timeout")
+        if not h.kpbr_pause and h.ctstrategy>1 and
+            automate_failure_counter(h,c,strong and 1 or 2,300) then
+            h.kpbr_steps=(h.kpbr_steps or 0)+1
+            h.kpbr_testing=true
+            h.nstrategy = w.slot % h.ctstrategy + 1
             h.kpbr_epoch = w.epoch + 1
+            if h.kpbr_steps>=h.ctstrategy then
+                -- No usable variant yet. Avoid spinning on a broken CDN.
+                -- A real new connection will reopen the search after 60s.
+                h.kpbr_pause=now+60
+                h.nstrategy=h.kpbr_good or h.nstrategy
+                reason="auto_pause"
+            end
         end
     end
-    -- Keep the existing activity wire vocabulary understood by installed
-    -- panels. The per-CDN view already distinguishes "stalled".
-    event("yt_quic", w.server, "udp", w.slot, h.nstrategy,
+    event(pool, w.server, proto, w.slot, h.nstrategy,
         reason=="stalled" and "small_replies" or reason, w.bytes)
 end
 
@@ -1824,10 +1995,24 @@ if type(check) == "function" then
         if d.track and d.track.lua_state then d.track.lua_state.kpbr_cdn_slot = h.nstrategy end
         if c.nocheck or d.arg.kpbr_watch ~= "1" then return check(d, h, c) end
         pcall(start_activity)
+        if c.kpbr_slot and (c.video_id or c.kpbr_measured) and
+            (h.retired or c.kpbr_slot~=h.nstrategy or c.kpbr_epoch~=(h.kpbr_epoch or 0)) then
+            return false -- late TLS/QUIC retries must not penalise a newer choice
+        end
         if not c.kpbr_slot then
+            if h.kpbr_pause and os.time()>=h.kpbr_pause then
+                h.kpbr_pause,h.kpbr_steps=nil,nil
+                h.kpbr_epoch=(h.kpbr_epoch or 0)+1
+                event(d.arg.key,host_ip(d),d.dis.tcp and "tcp" or "udp",
+                    h.nstrategy,h.nstrategy,"auto_recheck")
+            end
             c.kpbr_slot, c.kpbr_epoch = h.nstrategy, h.kpbr_epoch or 0
         end
+        if h.kpbr_pause then return false end
         local rotate = check(d, h, c)
+        if rotate and (c.video_id or (d.track and d.track.lua_state and d.track.lua_state.kpbr_video)) then
+            h.kpbr_testing=true
+        end
         pcall(record_result, d, h, c, rotate)
         return rotate
     end

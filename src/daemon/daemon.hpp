@@ -81,6 +81,7 @@
 namespace keen_pbr3 {
 
 class Firewall;
+class ProbeIpRegistry;
 class Scheduler;
 class UrltestManager;
 struct UrltestSelectionChange;
@@ -109,6 +110,7 @@ struct DaemonKeeneticDnsRefreshTransaction;
 struct DaemonColdBootTransaction;
 struct RuntimeStopCleanupTarget;
 struct PlannedRoutingState;
+class NotificationStateStore;
 struct NdmsCatalogSnapshot;
 struct NdmsVpnServerServiceSnapshot;
 enum class ResolverType;
@@ -524,6 +526,8 @@ private:
     void schedule_netfilter_runtime_refresh_noexcept(
         NetfilterRefreshReason reason,
         const char* failure_detail) noexcept;
+    void update_rule_schedule();
+    void check_rule_schedule();
     void schedule_owned_snat_health_check();
     void cancel_owned_snat_health_check();
     void check_owned_snat_health();
@@ -980,7 +984,8 @@ private:
     TestRoutingResult run_api_routing_test(
         const std::string& target,
         std::optional<std::string> http_probe_ip = std::nullopt,
-        std::optional<RoutingProbeOptions> probe_options = std::nullopt);
+        std::optional<RoutingProbeOptions> probe_options = std::nullopt,
+        std::string source_ip = {});
     RuntimeMutationAdmission::Lease acquire_runtime_mutation_or_throw(
         std::string label,
         bool require_runtime_running,
@@ -1180,6 +1185,8 @@ private:
     // Low-frequency fallback for firmware NAT rebuilds that do not invoke the
     // netfilter hook. The callback runs on the control/event-loop thread.
     int owned_snat_health_task_id_{-1};
+    int rule_schedule_task_id_{-1};
+    std::time_t rule_schedule_checked_at_{std::time(nullptr)};
     // One bounded retry chain for races with NDMS firewall publication. The
     // coordinator owns its timer slot and the latched owned-SNAT request.
     RuntimeFirewallRetryCoordinator runtime_firewall_retry_;
@@ -1314,6 +1321,7 @@ private:
     KeeneticDnsCacheView active_keenetic_dns_;
     std::string config_path_;
     DaemonOptions opts_;
+    std::shared_ptr<NotificationStateStore> notification_store_;
 
     // Subsystems
     std::unique_ptr<Firewall> firewall_;
@@ -1371,6 +1379,7 @@ private:
     // which hosts it has already answered for.
     std::unique_ptr<TunnelProbeTask> tunnel_probe_task_;
     std::shared_ptr<ProbeRegistry> tunnel_probe_registry_;
+    std::shared_ptr<ProbeIpRegistry> tunnel_probe_ip_registry_;
     std::string tunnel_probe_cache_dir_;
     // Guards against a second pass starting while one is still probing: a
     // pass is minutes of requests, and the timer does not wait for it.
@@ -1424,7 +1433,12 @@ private:
     std::size_t internal_vpn_catalog_refresh_retry_attempt_{0};
     TracedMutex system_resolver_hook_mutex_;
     DnsProxyRuntime dns_proxy_runtime_;
-    ResolverGenerationSnapshot prepare_resolver_generation(const RuntimeResolverGenerationInput& input);
+    RuntimeResolverGenerationInput make_resolver_input(
+        const Config& config, const KeeneticDnsCacheView& dns,
+        std::shared_ptr<const ListCacheGenerationSnapshot> lists,
+        ResolverIpv6Policy ipv6, std::vector<std::string> trusted,
+        std::uint64_t generation) const;
+    ResolverGenerationSnapshot prepare_resolver_generation(RuntimeResolverGenerationInput&& input);
     bool confirm_live_resolver(const ResolverGenerationSnapshot& generation);
     int invoke_resolver_with_dns_proxy(const ResolverGenerationSnapshot& generation,
                                       const std::vector<std::string>& args);

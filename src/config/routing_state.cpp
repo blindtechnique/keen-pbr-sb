@@ -1134,6 +1134,7 @@ std::vector<RuleState> build_fw_rule_states(
     const RouteFailureHealthSnapshot* failure_health,
     const OutboundFamilyReachabilitySnapshot* family_reachability) {
     std::vector<RuleState> rule_states;
+    const auto now = std::time(nullptr);
 
     const auto& all_outbounds = cfg.outbounds.value_or(std::vector<Outbound>{});
     static const std::map<std::string, ListConfig> empty_lists;
@@ -1144,7 +1145,7 @@ std::vector<RuleState> build_fw_rule_states(
     for (size_t rule_idx = 0; rule_idx < route_rules.size(); ++rule_idx) {
         const auto& rule = route_rules[rule_idx];
 
-        if (!route_rule_enabled(rule)) {
+        if (!route_rule_active(rule, now)) {
             RuleState rs;
             rs.rule_index = rule_idx;
             rs.list_names = route_rule_lists(rule);

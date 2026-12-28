@@ -4,6 +4,7 @@ import {
   canSnapshotActiveNfqwsConfig,
   canonicalNfqwsProfileTier,
   groupNfqwsStrategies,
+  strategySections,
   nfqwsProfileMatchesPackage,
   nfqwsStrategyIsApplied,
   nfqwsBreakdownSubject,
@@ -457,6 +458,34 @@ describe("nfqws strategy generations", () => {
     name: "1.5.2 " + name,
     content: "# keen-pbr / nfqws2 1.5.2; rollback: " + name + "\n",
   }))
+  test("separates genuine backups from user choices, including on an older API", () => {
+    const mine = { ...old, builtin:false, name:"before-edit-0123456789abcdef" }
+    const automatic = { ...mine, name:"before-edit-abcdef0123456789", rollback_snapshot:true }
+    const stock = { ...old, name:"default (nfqws2 1.3.1)" }
+    const current = { ...old, name:"1.5.2 ver8 max aggressive", content:"current" }
+    const previous = { ...old, name:"ver8 max aggresive", content:"legacy" }
+    const rows = [...modern, current, previous, stock, old, mine, automatic]
+    for (const active of [mine.name, previous.name, current.name, automatic.name]) {
+      const result = strategySections(rows, {}, active)
+      expect(result.profiles).toHaveLength(3)
+      expect(result.profiles.some(p => p.active)).toBe(false)
+      expect(result.customNames).toEqual([mine.name])
+      expect(result.stockNames).toEqual([stock.name])
+      expect(result.historyNames).toEqual([automatic.name, previous.name, old.name])
+      expect(result.modernNames).toEqual([current.name])
+    }
+    const revisions = [1730000000, 1740000000].map((time) => ({
+      ...automatic,
+      name: "rev-" + time + "-Mine-0000000000000000",
+    }))
+    expect(strategySections([...rows, ...revisions], {}, mine.name).historyNames.slice(0, 3))
+      .toEqual([revisions[1].name, revisions[0].name, automatic.name])
+    const edits = strategySections(rows, {[automatic.name]:"new"}, mine.name)
+    expect(edits.customNames).toContain(automatic.name)
+    expect(edits.historyNames).not.toContain(automatic.name)
+    const olderApi = strategySections([{...automatic, rollback_snapshot:undefined}],{},automatic.name)
+    expect(olderApi.customNames).toEqual([automatic.name])
+  })
   test("stable display names preserve the original keys for apply and rollback", () => {
     expect(modern.map(({ name }) => nfqwsBuiltinTitle(name))).toEqual(["Max", "Safe", "Balanced"])
     expect(nfqwsBuiltinTitle("1.5.2 ver8 max aggressive")).toBe("ver8 max aggressive")
@@ -574,6 +603,16 @@ describe("nfqws legacy strategy display names", () => {
     ).toBe("ver8MostAggressive")
   })
 
+  test("maps both bundle generations without renaming custom copies", () => {
+    for (const prefix of ["", "1.5.2 "]) {
+      for (const id of ["ver1", "ver2 (alt)", "ver3 safe", "ver4", "ver6 hybrid", "ver9 E max plus", "ver10 H2 hybrid plus"]) {
+        const name = prefix + id
+        expect(nfqwsBuiltinStrategyDisplayKey({ name, builtin: true })).toBeDefined()
+        expect(nfqwsBuiltinStrategyDisplayKey({ name, builtin: false })).toBeUndefined()
+      }
+    }
+  })
+
   test("keeps custom and unknown identifiers verbatim", () => {
     expect(
       nfqwsBuiltinStrategyDisplayKey({
@@ -582,7 +621,7 @@ describe("nfqws legacy strategy display names", () => {
       })
     ).toBeUndefined()
     expect(
-      nfqwsBuiltinStrategyDisplayKey({ name: "ver4", builtin: true })
+      nfqwsBuiltinStrategyDisplayKey({ name: "ver11 unknown", builtin: true })
     ).toBeUndefined()
   })
 })

@@ -46,7 +46,9 @@ opkg update
 opkg install curl ca-certificates
 ```
 
-Ошибка `wget: not an http or ftp url: https://...` возникает ещё до запуска установщика, если используемый `wget` не поддерживает HTTPS. Подготовка выше устанавливает загрузчик с поддержкой HTTPS; отключать проверку сертификатов или заменять HTTPS на HTTP не нужно. [Подробнее о HTTPS в Entware](https://github.com/Entware/Entware/wiki/Using-HTTPS-with-opkg).
+Если `install.sh` не скачивается и вы видите `wget: not an http or ftp url: https://...`, установщик ещё не запущен. Проверьте `wget --version`: у GNU Wget `+https` означает поддержку HTTPS, `-https` — её отсутствие. Если команда выводит справку BusyBox вместо версии, используйте `curl` или `wget-ssl` из [Entware](https://github.com/Entware/Entware/wiki/Using-HTTPS-with-opkg).
+
+После запуска установщик и обновление из панели проверяют поддержку HTTPS перед первой загрузкой через `wget`. Отключать проверку сертификатов или переходить на HTTP не нужно.
 
 При использовании wget вместо curl выполните команду первой установки **один раз**:
 

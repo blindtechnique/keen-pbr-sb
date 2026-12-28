@@ -13,15 +13,25 @@ import type { RoutingTestResponseConfigScope } from './routingTestResponseConfig
 import type { RoutingTestRuleDiagnostic } from './routingTestRuleDiagnostic';
 
 export interface RoutingTestResponse {
+  /** Client address used for this evaluation; only matching address-family targets are evaluated. */
+  source_ip?: string;
+  /** Configured DNS policy (domain, list, device, router or unmanaged), not evidence of an actual client DNS request. */
+  client_dns_scope?: string;
+  /** Server tags only. Never includes upstream URLs or credentials. */
+  client_dns_servers?: string[];
   http_probe?: RoutingTestHttpProbe;
   /** The original input value passed to the test. */
   target: string;
   /** true when the target was interpreted as a domain name. */
   is_domain: boolean;
+  /** Target list ID of the active tunnel probe configuration when a local match was found. */
+  probe_list?: string;
+  /** Record types (A or AAAA) for which the diagnostic resolver could not complete the query. Not evidence of an IPv6 outage. */
+  dns_unresolved?: string[];
   /** literal for an IP target; configured_resolver for the configured diagnostic resolver; system_resolver for the platform resolver. This does not identify a downstream dnsmasq upstream server or cache hit.
    */
   dns_source?: string;
-  /** Explicit resolver address actually used by this check; absent for system resolution or invalid configuration. */
+  /** Explicit resolver address actually used by this check; absent for system resolution or invalid configuration. Independent of client DNS policy. */
   dns_server?: string;
   /**
      * Active configuration's owned mark mask, for comparing conntrack marks without foreign bits.

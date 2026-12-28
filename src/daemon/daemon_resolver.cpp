@@ -9,6 +9,7 @@
 #include "../dns/dns_router.hpp"
 #include "../dns/doh_support.hpp"
 #include "../log/logger.hpp"
+#include "../netfilter/set_writer.hpp"
 #ifdef WITH_API
 #include "../api/status_stream.hpp"
 #endif
@@ -32,6 +33,15 @@ static DnsBalancerSettings resolver_proxy_settings(
     DnsBalancerSettings settings;
     settings.ipv6_enabled = generation.ipv6_policy.targets_enabled;
     settings.listen_ip = kDnsProxyListenIp;
+    settings.device_policy = generation.device_policy;
+    if (settings.device_policy) {
+        settings.device_revision = generation.expected_hash +
+            (generation.resolver_type == ResolverType::DNSMASQ_NFTSET ? ":nft" : ":ipset");
+        settings.device_writer = [type = generation.resolver_type] {
+            return type == ResolverType::DNSMASQ_NFTSET
+                ? nfnl::make_nft_writer() : nfnl::make_ipset_writer();
+        };
+    }
     if (registry.proxy_uses_doh()) {
         const auto ca = detect_ca_bundle();
         if (!ca) throw DnsError("Install CA certificates to use DNS-over-HTTPS",
@@ -119,6 +129,24 @@ Daemon::capture_relevant_list_cache_generation(const Config& config) const {
         config.lists ? &*config.lists : nullptr);
 }
 
+RuntimeResolverGenerationInput Daemon::make_resolver_input(
+        const Config& config, const KeeneticDnsCacheView& dns,
+        std::shared_ptr<const ListCacheGenerationSnapshot> lists,
+        ResolverIpv6Policy ipv6, std::vector<std::string> trusted,
+        std::uint64_t generation) const {
+    RuntimeResolverGenerationInput input;
+    input.config = config;
+    input.keenetic_dns = dns;
+    input.list_cache_snapshot = std::move(lists);
+    input.list_max_file_size_bytes = max_file_size_bytes(config);
+    input.resolver_type = firewall_->backend() == FirewallBackend::nftables
+        ? ResolverType::DNSMASQ_NFTSET : ResolverType::DNSMASQ_IPSET;
+    input.ipv6_policy = ipv6;
+    input.trusted_dns_interfaces = std::move(trusted);
+    input.generation = generation;
+    return input;
+}
+
 ResolverGenerationSnapshot Daemon::make_resolver_generation_snapshot(
     std::shared_ptr<const ListCacheGenerationSnapshot>
         list_cache_snapshot,
@@ -129,10 +157,6 @@ ResolverGenerationSnapshot Daemon::make_resolver_generation_snapshot(
         list_cache_snapshot =
             capture_relevant_list_cache_generation(active_config_snapshot_->config);
     }
-    const ResolverType resolver_type =
-        firewall_->backend() == FirewallBackend::nftables
-            ? ResolverType::DNSMASQ_NFTSET
-            : ResolverType::DNSMASQ_IPSET;
     const Ipv6SupportDecision ipv6_decision =
         resolve_ipv6_support(active_config_snapshot_->config);
     log_ipv6_support_decision_once(ipv6_decision);
@@ -141,26 +165,19 @@ ResolverGenerationSnapshot Daemon::make_resolver_generation_snapshot(
             std::move(trusted_dns_interfaces_override),
             internal_vpn_resolution_cache_.active_servers(),
             internal_vpn_resolution_cache_.active_service_targets());
-    RuntimeResolverGenerationInput input;
-    input.config = active_config_snapshot_->config;
-    input.keenetic_dns = keenetic_dns_override
-        ? *keenetic_dns_override
-        : active_keenetic_dns_;
-    input.list_cache_snapshot = std::move(list_cache_snapshot);
-    input.list_max_file_size_bytes = max_file_size_bytes(active_config_snapshot_->config);
-    input.resolver_type = resolver_type;
-    input.ipv6_policy = resolver_ipv6_policy(ipv6_decision);
-    input.trusted_dns_interfaces =
-        std::move(trusted_dns_interfaces);
-    input.generation =
-        runtime_generation_.load(std::memory_order_acquire);
-    return prepare_resolver_generation(input);
+    return prepare_resolver_generation(make_resolver_input(
+        active_config_snapshot_->config,
+        keenetic_dns_override ? *keenetic_dns_override : active_keenetic_dns_,
+        std::move(list_cache_snapshot), resolver_ipv6_policy(ipv6_decision),
+        std::move(trusted_dns_interfaces),
+        runtime_generation_.load(std::memory_order_acquire)));
 }
 
-ResolverGenerationSnapshot Daemon::prepare_resolver_generation(const RuntimeResolverGenerationInput& input) {
+ResolverGenerationSnapshot Daemon::prepare_resolver_generation(RuntimeResolverGenerationInput&& input) {
+    const DnsConfig empty_dns{};
     auto registry = dns_proxy_runtime_.prepare_registry(
-        input.config.dns.value_or(DnsConfig{}), input.keenetic_dns.snapshot);
-    return build_runtime_resolver_generation_snapshot(input, std::move(registry));
+        input.config.dns ? *input.config.dns : empty_dns, input.keenetic_dns.snapshot);
+    return build_runtime_resolver_generation_snapshot(std::move(input), std::move(registry));
 }
 
 void Daemon::update_resolver_config_hash() {

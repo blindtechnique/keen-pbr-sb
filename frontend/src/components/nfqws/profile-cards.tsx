@@ -1,4 +1,3 @@
-import { nfqwsBuiltinTitle } from "@/pages/nfqws-strategy-model"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -23,16 +22,21 @@ export function NfqwsProfileCards({
   onApply,
   onOpen,
   onRestore,
+  unavailable,
 }: {
   readonly profiles: readonly NfqwsProfileEntry[]
   readonly activeName?: string
   readonly onApply: (name: string) => void
   readonly onOpen: (name: string) => void
   readonly onRestore: (name: string) => void
+  readonly unavailable?: (name: string) => string
 }) {
   const { t } = useTranslation()
   const [picked, setPicked] = useState("")
   const selected = profiles.find((p) => p.name === picked)
+  // The active profile is marked by default, without opening a comparison.
+  const marked = selected ?? profiles.find((p) => p.active)
+  const issue = selected && !selected.active && unavailable?.(selected.name)
   if (!profiles.length) return null
 
   return (
@@ -40,37 +44,45 @@ export function NfqwsProfileCards({
       <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
         {t("nfqws.workspace.primary")}
       </h3>
-      <ul className="grid grid-cols-3 gap-1 sm:gap-6">
+      <ul className="grid min-w-0 gap-1 sm:grid-cols-3 sm:gap-4">
         {profiles.map((p) => (
           <li key={p.name} className="min-w-0">
             <button
               type="button"
-              aria-pressed={p === selected}
-              className="flex min-h-11 w-full cursor-pointer flex-col items-start gap-2 rounded-sm py-2 text-left outline-offset-2 max-sm:items-center max-sm:aria-pressed:bg-primary/10"
+              aria-pressed={p === marked}
+              aria-expanded={p === selected}
+              title={
+                p.modified
+                  ? t("nfqws.profiles.modifiedHint")
+                  : t(`nfqws.workspace.short.${p.tier}`)
+              }
+              className="group/choice flex min-h-11 w-full cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-sm px-1 py-2 text-left outline-offset-2 hover:bg-accent focus-visible:bg-accent aria-pressed:bg-primary/10"
               onClick={() => setPicked(p === selected ? "" : p.name)}
             >
-              <span className="flex items-center gap-1.5 text-sm font-medium text-primary sm:text-lg">
+              <span className="flex min-w-0 items-center gap-2 text-base font-medium [overflow-wrap:anywhere] text-primary">
                 <span
                   aria-hidden
                   className={
-                    "hidden size-3.5 rounded-full border sm:block " +
-                    (p === selected
+                    "size-4 shrink-0 rounded-full border-2 " +
+                    (p === marked
                       ? "border-primary bg-primary ring-2 ring-background ring-inset"
                       : "border-muted-foreground")
                   }
                 />
                 {t(`nfqws.profiles.tier.${p.tier}`)}
               </span>
-              <span className="hidden text-sm text-muted-foreground sm:block">
-                {t(`nfqws.workspace.short.${p.tier}`)}
+              <span className="order-last hidden w-full pl-6 text-sm text-muted-foreground group-focus-visible/choice:block sm:block">
+                {p.modified
+                  ? t("nfqws.profiles.modified")
+                  : t(`nfqws.workspace.short.${p.tier}`)}
               </span>
               {p.active && (
-                <span className="text-xs text-green-700 dark:text-green-400">
+                <span className="text-xs font-medium text-green-700 dark:text-green-400">
                   {t("nfqws.profiles.applied")}
                 </span>
               )}
               {p.modified && (
-                <span className="text-xs text-warning-foreground">
+                <span className="text-xs text-warning-foreground sm:hidden">
                   {t("nfqws.profiles.modified")}
                 </span>
               )}
@@ -87,13 +99,14 @@ export function NfqwsProfileCards({
           <div className="space-y-2 rounded-[4px] bg-primary/5 p-3 text-sm [overflow-wrap:anywhere]">
             <strong>
               {!selected.active && activeName ? activeName + " → " : ""}
-              {nfqwsBuiltinTitle(selected.name)}
+              {t(`nfqws.profiles.tier.${selected.tier}`)}
             </strong>
             <p>
               {selected.modified
                 ? t("nfqws.profiles.modifiedHint")
                 : t(`nfqws.profiles.description.${selected.tier}`)}
             </p>
+            {issue && <p role="alert">{issue}</p>}
             <div className="flex flex-wrap items-center gap-2">
               {!selected.active && (
                 <Button onClick={() => onApply(selected.name)}>

@@ -81,13 +81,15 @@ local function small()
     packet(d);assert(action==1)
     tick(1)
     gen=gen or snap("^([%d%-]+)")
-    for i=0,12 do tick(1,d,5+i,9862+i) end
+    for i=0,6 do tick(1,d,5+i,9862+i) end
     tick(4)
 end
 small()
-snap("9874 14 small_replies 1 0")
+snap("9868 8 small_replies 1 0")
 small()
-snap("9874 14 small_replies 2 [1-9]")
+snap("9868 8 small_replies 2 [1-9]")
+local _,fails=read("video-history-v1"):gsub("small_replies","")
+assert(fails==2,"passive history must keep both TCP sockets")
 local session=ms
 command("start "..key.." window")
 command("play "..session.." 1")
@@ -110,6 +112,7 @@ tick(1,w,3,50000)
 tick(1,w,6,120000)
 command("stable "..session.." 1")
 snap("window 0 starting %d+ %-1 120000 2 %-1")
+assert(not read("video-history-v1"):find("120000",1,true),"trial became an ordinary observation")
 command("frame "..session.." 1")
 command("stable "..session.." 1")
 snap("window 0 frame")
@@ -151,6 +154,7 @@ snap("expired 0")
 assert(autostate.gv_tcp[server].nstrategy==1)
 tick(901)
 assert(not read("cdn-v1"):find("\nE ",1,true),"stale CDN retained")
+assert(not read("video-history-v1"):match("\n%d+ "),"passive history retained after expiry")
 -- A stale mailbox must not re-arm after expiry. A different protocol on
 -- the identical address pair is a different choice and has no window slot.
 local function quic(client)
@@ -239,7 +243,7 @@ for _,kind in ipairs({"none","ack","closed","strong","strong"}) do
     end
 end
 tick(4)
-snap("85%.249%.244%.46 tcp gv_tcp 1 2 180 6 tls_timeout 2 [1-9]")
+snap("85%.249%.244%.46 tcp gv_tcp 1 2 180 3 tls_timeout 2 [1-9]")
 
 -- Two IPv6 clients on one prefix must not share a trial. The early window
 -- variant is IPv4-only, so the second candidate here must be slot two.
@@ -266,4 +270,40 @@ v6(v6tv);assert(action==1)
 command("stop "..session.." 2")
 v6(v6phone);assert(action==1)
 assert(not v6("fe80::44").track.lua_state.kpbr_cdn_id)
+tick(4)
+assert(read("video-history-v1"):find(v6key,1,true))
+local bad=flow(phone,server,"x..googlevideo.com")
+packet(bad)
+local quiet=flow()
+packet(quiet)
+for i=0,12 do tick(1,quiet,1+i,50000+i) end
+assert(not read("video-history-v1"):find("x..googlevideo.com",1,true))
+assert(read("video-history-v1"):match(" trickle\n"),"passive TCP plateau not displayed")
+for i=1,5 do tick(1,quiet,13,50012) end
+assert(not read("video-history-v1"):match(" trickle\n"),"idle TCP called a stall")
+for i=1,6 do tick(1,quiet,13+i,50012+i*50000) end
+assert(read("video-history-v1"):match(" growth\n"),"TCP recovery lost")
+local blank=flow()
+packet(blank)
+for i=0,12 do tick(1,blank,1+i,0) end
+tick(4)
+assert(read("video-history-v1"):match(" no_rx\n"),"zero RX confused with missing counters")
+-- More than a full ring of completed connections while the panel is closed.
+-- Let outstanding IPv6 watches finish before counting the next 67 sockets.
+tick(91)
+-- Different ports on one server must not grow the RAM file indefinitely.
+for i=1,67 do
+    local d=flow(phone,server,"r"..i..".googlevideo.com")
+    packet(d)
+    tick(1,d,1,1000)
+    tick(1,d,2,50000)
+    tick(1,d,3,100000)
+end
+tick(4)
+local bounded=read("video-history-v1")
+local _,completed=bounded:gsub(" growth\n","")
+assert(completed==64 and #bounded<=65536,"passive history cap not enforced")
+assert(not bounded:find(" r3.googlevideo.com ",1,true))
+assert(bounded:find(" r4.googlevideo.com ",1,true))
+assert(bounded:find(" r67.googlevideo.com ",1,true))
 print("CDN lab: small replies, source isolation, SYN gate, frame proof, automatic ranking, rollback and expiry passed")

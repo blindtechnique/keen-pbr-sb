@@ -8,6 +8,10 @@
 import type { RoutingTestFirewallCounters } from './routingTestFirewallCounters';
 
 export interface RuleCounterEntry {
+  /** Source address expression from this applied rule. Not evidence of traffic from any specific client. */
+  source_match?: string;
+  /** Applied list identifiers; a shared counter cannot be attributed to a single list. */
+  list_names?: string[];
   /**
      * Zero-based index in the captured applied config, not the current editor.
      * @minimum 0

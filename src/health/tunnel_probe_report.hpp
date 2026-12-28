@@ -39,10 +39,30 @@ struct TunnelProbeReport {
     std::size_t registry_pending{};
     std::vector<std::string> registry_unknown;
     std::vector<IpObservation> ip_observations;
+    // Internal provenance only. Never include a file path in an API response.
+    std::string list_name;
+    std::string list_file;
+    std::string outbound;
+    bool registry_required{true};
 };
 
+struct ProbeAddition {
+    std::string host;
+    std::string outbound;
+    bool registry_required{true};
+};
+
+// Configure once during daemon startup, never from a request or a list path.
+void configure_probe_evidence(const std::string& path);
+bool forget_probe_evidence(const std::string& list, const std::string& file, const std::string& host);
+
+// Bounded private history across restarts. A match is historical
+// evidence of a write, not proof that the route is currently in use.
+std::vector<ProbeAddition> recent_probe_additions(
+    const std::string& list_name, const std::string& list_file);
+
 // Replaces what the last pass left. Safe to call from any thread.
-void publish_tunnel_probe_report(TunnelProbeReport report);
+bool publish_tunnel_probe_report(TunnelProbeReport report);
 
 // A copy of the last report, or a default one before the first pass.
 TunnelProbeReport last_tunnel_probe_report();

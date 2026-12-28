@@ -14,7 +14,8 @@ type StrategyStatus = ComponentProps<typeof StrategiesEditor>["status"]
 async function renderStrategies(
   language: "ru" | "en",
   activeStrategy: string,
-  strategies: StrategyStatus["strategies"]
+  strategies: StrategyStatus["strategies"],
+  inventory: Pick<StrategyStatus, "files" | "blob_files"> = { files: [] }
 ) {
   const i18n = createInstance()
   await i18n.init({
@@ -49,7 +50,7 @@ async function renderStrategies(
               process_running: true,
               queue_active: true,
               version: "1.2.8",
-              files: [],
+              ...inventory,
               strategies,
               active_strategy: activeStrategy,
               rotator_state: {
@@ -90,6 +91,59 @@ describe("nfqws strategy table apply button", () => {
     expect(html).toContain(ruTranslation.nfqws.workspace.hint)
   })
 
+  test("a missing Lua file or blob disables only the affected strategy; gzip is valid", async () => {
+    const strategies = [
+      {
+        name: "Current",
+        builtin: false,
+        overridden: false,
+        content: "NFQWS_ARGS=''",
+      },
+      {
+        name: "Candidate",
+        builtin: false,
+        overridden: false,
+        content:
+          'NFQWS_BASE_ARGS="--lua-init=@/opt/etc/nfqws2/lua/quic-upgrade.lua --blob=one:@/opt/etc/nfqws2/blobs/one.bin"',
+      },
+    ]
+    const files = [
+      { category: "lua" as const, name: "quic-upgrade.lua.gz", size: 90 },
+    ]
+    const check = async (
+      inventory: Pick<StrategyStatus, "files" | "blob_files">
+    ) => {
+      const html = await renderStrategies(
+        "ru",
+        "Current",
+        strategies,
+        inventory
+      )
+      const row = [...html.matchAll(/<tr\b[\s\S]*?<\/tr>/g)]
+        .map(([r]) => r)
+        .find((r) => r.includes("Candidate"))!
+      const apply = row.match(
+        new RegExp(
+          '<button[^>]*aria-label="' +
+            ruTranslation.nfqws.applyStrategy +
+            '"[^>]*>'
+        )
+      )?.[0]
+      expect(apply).toBeDefined()
+      return { row, apply }
+    }
+    const missing = await check({ files: [], blob_files: [] })
+    expect(missing.row).toContain("lua/quic-upgrade.lua")
+    expect(missing.row).toContain("blobs/one.bin")
+    expect(missing.apply).toContain('disabled=""')
+    expect((await check({ files, blob_files: [] })).apply).toContain(
+      'disabled=""'
+    )
+    expect(
+      (await check({ files, blob_files: ["one.bin"] })).apply
+    ).not.toContain('disabled=""')
+    expect((await check({ files })).apply).not.toContain('disabled=""')
+  })
   test.each(["ru", "en"] as const)(
     "the active stock, legacy and custom rows cannot be reapplied in %s",
     async (language) => {

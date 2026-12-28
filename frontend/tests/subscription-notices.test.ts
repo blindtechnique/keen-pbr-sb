@@ -140,7 +140,7 @@ describe("subscription bell notices", () => {
     expect(bell).toContain("logsQuery.data?.subscription_notices")
     expect(bell).toContain("notificationUpdateIds(")
     expect(bell).toMatch(
-      /<Link[\s\S]*?href=\{notice.href\}[\s\S]*?onClick=\{\(\) => setOpen\(false\)\}/
+      /<Link[\s\S]*?href=\{notice.href\}[\s\S]*?onClick=\{\(event\) => \{[^}]*if \(notice\.readOnOpen\) clearMutation\.mutate\(notice\.id\)[^}]*setOpen\(false\)\s*\}\}/
     )
     expect(bell).toContain('t("notifications.subscriptions.loadFailed")')
     expect(bell).not.toContain("postSubscriptionApply")

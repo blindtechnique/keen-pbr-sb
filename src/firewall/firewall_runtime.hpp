@@ -58,6 +58,42 @@ struct PreviousRuntimeFirewall {
     const AppliedListContentState* list_content_state{nullptr};
 };
 
+// Both the immediate refresh and the delayed worker must use the same
+// generation fence. Reject cheaper mismatches before touching local files.
+inline bool can_reuse_runtime_sets(
+    const std::map<std::string, std::string>& previous,
+    const std::map<std::string, std::string>& requested,
+    const std::shared_ptr<const ListCacheGenerationSnapshot>& snapshot) {
+    return !previous.empty() && previous == requested &&
+           (!snapshot || snapshot->local_files_current());
+}
+
+// A probe can append to a local list during prepare_apply. Do not retry
+// PreserveSets (or any commit) here: that failure belongs to the caller.
+template<class Stage, class OnRefusal>
+StagedRuntimeFirewall stage_with_list_refresh(
+    FirewallApplyMode mode,
+    const std::shared_ptr<const ListCacheGenerationSnapshot>& snapshot,
+    Stage&& stage, OnRefusal&& refused) {
+    if (mode != FirewallApplyMode::RulesOnly) return stage(mode);
+    try {
+        auto prepared = stage(mode);
+        if (!snapshot || snapshot->local_files_current()) return prepared;
+        // Release prepared (including its interception transaction) before
+        // asking the backend to start a new one.
+    } catch (const FirewallRulesOnlyError& error) {
+        refused(error);
+    }
+    return stage(FirewallApplyMode::PreserveSets);
+}
+
+// Shared by config publication, rollback and runtime refresh. Never widen
+// the scope of conntrack cleanup when a client bypass exists.
+bool config_forwarded_scope_restricted(
+    const Config& config,
+    const std::vector<InternalVpnServer>& internal_vpn_servers,
+    const std::vector<InternalVpnRuntimeTarget>& internal_vpn_targets);
+
 // Capacity changes alter the schema of existing ipsets. Only iptables needs
 // a destructive replacement; nftables ignores these optional hints.
 FirewallConfigApplyPolicy firewall_config_apply_policy(

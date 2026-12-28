@@ -267,9 +267,16 @@ add_executable(keen-pbr-tests
   test_api_transport_exit_check.cpp
   test_openapi_runtime_contracts.cpp
   test_update_version.cpp
+  test_package_process.cpp
+  test_nfqws_edit_state.cpp
+  test_doctor.cpp
   test_api_test_routing.cpp
   test_api_rule_counters.cpp
   test_api_auth.cpp
+  test_observer.cpp
+  test_config_history.cpp
+  test_dns_client_scope.cpp
+  test_traffic_and_ipv6.cpp
   test_api_config.cpp
   test_backup_restore.cpp
   test_persistent_snapshot.cpp
@@ -285,6 +292,7 @@ add_executable(keen-pbr-tests
   test_update_download_transport.cpp
   test_api_static.cpp
   test_resolver_health.cpp
+  test_rule_edit.cpp
   test_runtime_resolver_generation_snapshot.cpp
   test_resolver_stream_attempt_owner.cpp
   test_system_resolver_hook.cpp
@@ -1386,6 +1394,7 @@ add_test(
 # methods remain a link dependency of ListStreamer.
 add_executable(keen-pbr-runtime-resolver-generation-tests
   test_main.cpp
+  test_rule_edit.cpp
   test_dns_rule_servers.cpp
   test_runtime_resolver_generation_snapshot.cpp
   test_resolver_stream_attempt_owner.cpp
@@ -1591,6 +1600,7 @@ add_executable(keen-pbr-routing-list-review-tests EXCLUDE_FROM_ALL
   test_nftables_builder.cpp
   test_runtime_state_machine.cpp
   test_test_routing.cpp
+  ../src/health/tunnel_probe_report.cpp
   test_firewall_verifier.cpp
   test_firewall_runtime.cpp
   test_list_streamer.cpp
@@ -1688,7 +1698,7 @@ target_include_directories(keen-pbr-routing-list-review-tests PRIVATE
   ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/third_party/doctest
   ${LIBNL_INCLUDE_DIRS} ${LIBNL_ROUTE_INCLUDE_DIRS})
 target_link_libraries(keen-pbr-routing-list-review-tests PRIVATE
-  nlohmann_json::nlohmann_json fmt::fmt-header-only
+  keen-pbr-doh nlohmann_json::nlohmann_json fmt::fmt-header-only
   ${KEEN_PBR_CURL_TARGET} PkgConfig::ZLIB PkgConfig::LIBNL
   PkgConfig::LIBNL_ROUTE Threads::Threads ${LIBRESOLV})
 target_compile_options(keen-pbr-routing-list-review-tests PRIVATE
@@ -2321,6 +2331,7 @@ add_executable(keen-pbr-tunnel-probe-review-tests
   test_tunnel_candidate_scan.cpp
   ../src/health/entry_review.cpp
   ../src/health/tunnel_probe_review.cpp
+  ../src/health/tunnel_probe_report.cpp
   ../src/health/tunnel_probe_task.cpp
   ../src/health/probe_ip.cpp
   ../src/health/probe_registry.cpp
@@ -2346,6 +2357,12 @@ target_include_directories(keen-pbr-tunnel-probe-review-tests PRIVATE
 target_link_libraries(keen-pbr-tunnel-probe-review-tests PRIVATE
   nlohmann_json::nlohmann_json fmt::fmt-header-only Threads::Threads ${KEEN_PBR_CURL_TARGET})
 keen_pbr_apply_project_options(keen-pbr-tunnel-probe-review-tests)
+foreach(target keen-pbr-tunnel-probe-review-tests keen-pbr-tests)
+  keen_pbr_add_probe_ip_registry(${target})
+  if(TARGET PkgConfig::PROBE_CRYPTO)
+    target_sources(${target} PRIVATE test_probe_ip_registry.cpp)
+  endif()
+endforeach()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
   target_link_libraries(keen-pbr-tunnel-probe-review-tests PRIVATE stdc++fs)
 endif()

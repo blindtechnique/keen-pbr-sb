@@ -21,6 +21,19 @@ export type SectionTab<T extends string> = {
   count?: number
 }
 
+function tabKeyIndex(key: string, index: number, length: number) {
+  switch (key) {
+    case "ArrowLeft":
+      return (index - 1 + length) % length
+    case "ArrowRight":
+      return (index + 1) % length
+    case "Home":
+      return 0
+    case "End":
+      return length - 1
+  }
+}
+
 export function SectionTabs<T extends string>({
   inlineOnMobile = false,
   ariaLabel,
@@ -92,23 +105,9 @@ export function SectionTabs<T extends string>({
     event: KeyboardEvent<HTMLButtonElement>,
     index: number
   ) => {
-    if (
-      event.key !== "ArrowLeft" &&
-      event.key !== "ArrowRight" &&
-      event.key !== "Home" &&
-      event.key !== "End"
-    ) {
-      return
-    }
-
+    const nextIndex = tabKeyIndex(event.key, index, tabs.length)
+    if (nextIndex === undefined) return
     event.preventDefault()
-    const nextIndex =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? tabs.length - 1
-          : (index + (event.key === "ArrowLeft" ? -1 : 1) + tabs.length) %
-            tabs.length
     const nextTab = tabs[nextIndex]
     if (!nextTab) {
       return
@@ -202,6 +201,7 @@ function MobileSectionTabs<T extends string>({
   className?: string
 }) {
   const [overflowOpen, setOverflowOpen] = useState(false)
+  const focusSelected = useRef(false)
   const { visible, overflow } = useMemo(
     () => getMobileTabPartition(tabs, value),
     [tabs, value]
@@ -215,6 +215,10 @@ function MobileSectionTabs<T extends string>({
     const indicator = indicatorRef.current
     const activeIndex = visible.findIndex((tab) => tab.value === value)
     const activeTab = buttonRefs.current[activeIndex]
+    if (focusSelected.current) {
+      focusSelected.current = false
+      activeTab?.focus()
+    }
     if (!list || !indicator || !activeTab) {
       return
     }
@@ -245,13 +249,22 @@ function MobileSectionTabs<T extends string>({
         <button
           aria-selected={value === tab.value}
           className={cn(
-            "min-w-0 flex-1 truncate px-2 py-2 text-[14px] leading-[22px] font-normal transition-colors outline-none focus-visible:bg-accent",
+            "min-w-0 flex-auto truncate px-1 py-2 text-[14px] leading-[22px] font-normal transition-colors outline-none focus-visible:bg-accent aria-selected:shrink-0",
             value === tab.value
               ? "text-black dark:text-foreground"
               : "text-[#6e6e6e] dark:text-muted-foreground"
           )}
           key={tab.value}
           onClick={() => onValueChange(tab.value)}
+          onKeyDown={(event) => {
+            const index = tabs.findIndex((item) => item.value === tab.value)
+            const next = tabKeyIndex(event.key, index, tabs.length)
+            if (next === undefined) return
+            event.preventDefault()
+            if (tabs[next]?.value === value) return
+            focusSelected.current = true
+            onValueChange(tabs[next]!.value)
+          }}
           ref={(element) => {
             buttonRefs.current[index] = element
           }}

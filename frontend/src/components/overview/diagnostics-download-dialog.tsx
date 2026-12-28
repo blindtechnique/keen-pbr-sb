@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import type {
@@ -20,6 +20,8 @@ import {
 import { Label } from "@/components/ui/label"
 import { downloadJson, formatDownloadTimestamp } from "@/lib/download"
 
+import { overviewSummary } from "@/lib/diagnostic-summary"
+
 export function DiagnosticsDownloadDialog({
   open,
   onOpenChange,
@@ -38,32 +40,14 @@ export function DiagnosticsDownloadDialog({
   dnsCheckStatus: DnsCheckStatus
 }) {
   const { t } = useTranslation()
-  const [hideListsContent, setHideListsContent] = useState(false)
-
-  const diagnosticsPayload = useMemo(() => {
-    const generatedAt = new Date().toISOString()
-
-    return {
-      generated_at: generatedAt,
-      config: hideListsContent ? redactConfigLists(config) : config,
-      service_health: serviceHealth,
-      routing_health: routingHealth,
-      outbounds_status: runtimeOutbounds,
-      dnscheck_status: {
-        status: dnsCheckStatus,
-      },
-    }
-  }, [
-    config,
-    dnsCheckStatus,
-    hideListsContent,
-    routingHealth,
-    runtimeOutbounds,
-    serviceHealth,
-  ])
+  const [includeLists, setIncludeLists] = useState(false)
+  const close = (next: boolean) => {
+    setIncludeLists(false)
+    onOpenChange(next)
+  }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
@@ -84,7 +68,7 @@ export function DiagnosticsDownloadDialog({
               {t("overview.diagnosticsDownload.modal.items.routingHealth")}
             </li>
             <li>{t("overview.diagnosticsDownload.modal.items.outbounds")}</li>
-            <li>{t("overview.diagnosticsDownload.modal.items.names")}</li>
+            <li>{t("overview.diagnosticsDownload.modal.items.dns")}</li>
           </ol>
 
           <p className="text-sm text-muted-foreground">
@@ -93,21 +77,29 @@ export function DiagnosticsDownloadDialog({
 
           <Label className="flex cursor-pointer items-start gap-2 text-sm">
             <Checkbox
-              checked={hideListsContent}
-              onCheckedChange={(checked) =>
-                setHideListsContent(Boolean(checked))
-              }
+              checked={includeLists}
+              onCheckedChange={(checked) => setIncludeLists(checked === true)}
             />
             <span>
-              {t("overview.diagnosticsDownload.modal.hideListsOption")}
+              {t("overview.diagnosticsDownload.modal.includeListsOption")}
             </span>
           </Label>
 
           <Button
             className="w-full"
             onClick={() => {
-              downloadDiagnosticsFile(diagnosticsPayload)
-              onOpenChange(false)
+              downloadDiagnosticsFile({
+                generated_at: new Date().toISOString(),
+                ...overviewSummary(
+                  config,
+                  serviceHealth,
+                  routingHealth,
+                  runtimeOutbounds,
+                  dnsCheckStatus,
+                  includeLists
+                ),
+              })
+              close(false)
             }}
           >
             {t("overview.diagnosticsDownload.modal.downloadAction")}
@@ -116,29 +108,6 @@ export function DiagnosticsDownloadDialog({
       </DialogContent>
     </Dialog>
   )
-}
-
-function redactConfigLists(config: ConfigObject): ConfigObject {
-  if (!config.lists) {
-    return config
-  }
-
-  const redactedLists = Object.fromEntries(
-    Object.entries(config.lists).map(([name, listConfig]) => [
-      name,
-      {
-        ...listConfig,
-        url: listConfig.url ? "<redacted>" : undefined,
-        domains: listConfig.domains ? ["<redacted>"] : undefined,
-        ip_cidrs: listConfig.ip_cidrs ? ["<redacted>"] : undefined,
-      },
-    ])
-  )
-
-  return {
-    ...config,
-    lists: redactedLists,
-  }
 }
 
 function downloadDiagnosticsFile(payload: Record<string, unknown>) {

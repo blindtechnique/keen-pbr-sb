@@ -101,6 +101,8 @@ export function getDnsServerDeleteImpactItems(
     })
   }
 
+  if (impact.deviceCount)
+    items.push({ label: t("deviceDns.deleted", { total: impact.deviceCount }) })
   if (impact.usesBootstrap) items.push({ label: t("doh.bootstrapDelete") })
   return items
 }

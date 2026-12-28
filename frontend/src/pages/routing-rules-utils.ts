@@ -17,6 +17,7 @@ export type RouteRuleDraft = ConfigUnknownFieldsDraft & {
   id: string
   displayName: string
   enabled: boolean
+  activeWindow: string
   list: string[]
   outbound: string
   failurePolicy: RouteFailurePolicy
@@ -42,6 +43,7 @@ function normalizeRouteRulesForComparison(rules: readonly RouteRule[]) {
     return {
       ...rest,
       enabled: rule.enabled ?? true,
+      active_window: rule.active_window || undefined,
       list: rule.list ?? [],
       ...normalizeRouteFailurePolicy(failure_policy, fallback_outbound),
     }
@@ -63,6 +65,7 @@ export const emptyRouteRuleDraft: RouteRuleDraft = {
   id: "",
   displayName: "",
   enabled: true,
+  activeWindow: "",
   list: [],
   outbound: "",
   failurePolicy: "inherit",
@@ -125,6 +128,7 @@ export function toRouteRuleDraft(rule: RouteRule): RouteRuleDraft {
     id: rule.id ?? "",
     displayName: rule.display_name ?? "",
     enabled: rule.enabled ?? true,
+    activeWindow: rule.active_window ?? "",
     list: rule.list ?? [],
     outbound: rule.outbound,
     failurePolicy: rule.failure_policy ?? "inherit",
@@ -144,6 +148,7 @@ export function normalizeRouteRuleDraft(draft: RouteRuleDraft): RouteRule {
     id: trimToUndefined(draft.id),
     display_name: trimToUndefined(draft.displayName),
     enabled: draft.enabled,
+    active_window: draft.activeWindow || undefined,
     list: draft.list,
     outbound: draft.outbound,
     ...normalizeRouteFailurePolicy(draft.failurePolicy, draft.fallbackOutbound),

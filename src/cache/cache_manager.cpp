@@ -816,9 +816,8 @@ bool ListCacheGenerationSnapshot::covers_file(
     return it != files_.end() && it->second.path == path;
 }
 
-std::map<std::string, std::string>
-ListCacheGenerationSnapshot::fingerprints() const {
-    std::map<std::string, std::string> result;
+void ListCacheGenerationSnapshot::finalize_fingerprints() {
+    auto& result = fingerprints_;
     for (const auto& [name, handle] : entries_) {
         if (!handle) {
             result.emplace(name, std::string{});
@@ -845,7 +844,6 @@ ListCacheGenerationSnapshot::fingerprints() const {
         auto& tag = result.at(name);
         tag += ":local:" + file.digest + ":" + file.path;
     }
-    return result;
 }
 
 CacheManager::CacheManager(const std::filesystem::path& cache_dir,
@@ -1442,6 +1440,7 @@ CacheManager::capture_generation(
             snapshot->files_.emplace(entry.first, std::move(*file));
         }
     }
+    snapshot->finalize_fingerprints();
     return snapshot;
 }
 

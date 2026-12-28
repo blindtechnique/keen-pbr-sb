@@ -1,4 +1,5 @@
 #include "status.hpp"
+#include "terminal.hpp"
 
 #include "../cache/cache_manager.hpp"
 #include "../config/routing_state.hpp"
@@ -50,21 +51,32 @@ std::string fwmark_hex(uint32_t v) {
 std::string pad_dots(const std::string& prefix,
                      const std::string& suffix,
                      size_t width = 72) {
-    if (prefix.size() + suffix.size() + 1 >= width) {
-        return prefix + " " + suffix;
+    const terminal::Style s(STDOUT_FILENO);
+    const auto sep = suffix.find(' ');
+    const auto code = suffix.substr(0, sep);
+    const char* color = code == "OK" ? s.success : code == "MISMATCH" ? s.warning : s.error;
+    std::string label = suffix;
+    if (s.russian) {
+        label = code == "OK" ? "В норме" : code == "MISSING" ? "Нет" :
+                code == "MISMATCH" ? "Не совпадает" : "Ошибка";
+        if (sep != std::string::npos) label += suffix.substr(sep);
     }
-    return prefix + " " + std::string(width - prefix.size() - suffix.size() - 1, '.') + " " + suffix;
+    const size_t used = s.tty ? terminal::columns(prefix) + terminal::columns(label)
+                              : prefix.size() + suffix.size();
+    const auto dots = used + 1 >= width ? "" : std::string(width - used - 1, '.') + " ";
+    return prefix + " " + dots + color + label + s.reset;
 }
 
 std::string outbound_type_label(OutboundType t) {
+    const terminal::Style s(STDOUT_FILENO);
     switch (t) {
-        case OutboundType::INTERFACE: return "interface";
-        case OutboundType::TABLE: return "table";
-        case OutboundType::BLACKHOLE: return "blackhole";
-        case OutboundType::IGNORE: return "ignore";
-        case OutboundType::URLTEST: return "urltest";
+        case OutboundType::INTERFACE: return s.label("интерфейс", "interface");
+        case OutboundType::TABLE: return s.label("таблица", "table");
+        case OutboundType::BLACKHOLE: return s.label("сброс", "blackhole");
+        case OutboundType::IGNORE: return s.label("пропуск", "ignore");
+        case OutboundType::URLTEST: return s.label("группа", "urltest");
     }
-    return "unknown";
+    return s.label("неизвестно", "unknown");
 }
 
 struct UrltestRuleInfo {
@@ -284,15 +296,16 @@ int count_failed_checks(const RoutingHealthReport& report,
 }
 
 void print_header(const RoutingHealthReport& report, const std::string& config_path) {
-    std::cout << "keen-pbr status - config: " << config_path << "\n";
+    const terminal::Style s(STDOUT_FILENO);
+    std::cout << s.label("  Конфигурация: ", "keen-pbr status - config: ") << config_path << "\n";
     if (report.firewall_backend.has_value()) {
-        std::cout << "Firewall backend: " << firewall_backend_name(*report.firewall_backend) << "\n";
+        std::cout << s.label("  Файрвол: ", "Firewall backend: ") << firewall_backend_name(*report.firewall_backend) << "\n";
     } else {
-        std::cout << "Firewall backend: (unknown)\n";
+        std::cout << s.label("  Файрвол: неизвестен\n", "Firewall backend: (unknown)\n");
     }
 
     if (!report.error.empty()) {
-        std::cout << "Health check error: " << report.error << "\n";
+        std::cout << s.label("  Ошибка диагностики: ", "Health check error: ") << report.error << "\n";
     }
 }
 
@@ -301,6 +314,12 @@ void print_runtime_status(const std::optional<RuntimeStatusContext>& runtime) {
         return;
     }
 
+    const terminal::Style s(STDOUT_FILENO);
+    if (s.tty) {
+        std::cout << '\n';
+        terminal::runtime_indicators(std::cout, s, runtime->state, runtime->routing_runtime_active);
+        return;
+    }
     std::cout << "Runtime: " << runtime->state
               << " (routing "
               << (runtime->routing_runtime_active ? "active" : "inactive")
@@ -320,7 +339,8 @@ void print_outbound_section(const Config& config,
         rules_by_mark[pr.fwmark].push_back(&pr);
     }
 
-    std::cout << "\nOutbounds:\n";
+    const terminal::Style s(STDOUT_FILENO);
+    s.section(std::cout, "Подключения:", "Outbounds:");
 
     const auto& outbounds = config.outbounds.value_or(std::vector<Outbound>{});
     for (const auto& ob : outbounds) {
@@ -344,27 +364,27 @@ void print_outbound_section(const Config& config,
 
         std::cout << "  " << ob.tag << " [" << outbound_type_label(ob.type) << "]";
         if (ob.type == OutboundType::INTERFACE) {
-            std::cout << " iface=" << ob.interface.value_or("")
+            std::cout << s.label(" ", " iface=") << ob.interface.value_or("")
                       << " fwmark=" << fwmark_hex(fwmark);
             if (table_id.has_value()) {
-                std::cout << " table=" << *table_id;
+                std::cout << s.label(" табл.=", " table=") << *table_id;
             }
         } else if (ob.type == OutboundType::TABLE) {
             if (table_id.has_value()) {
-                std::cout << " table=" << *table_id;
+                std::cout << s.label(" табл.=", " table=") << *table_id;
             }
             std::cout << " fwmark=" << fwmark_hex(fwmark);
         } else if (ob.type == OutboundType::URLTEST) {
             std::cout << " fwmark=" << fwmark_hex(fwmark);
             if (table_id.has_value()) {
-                std::cout << " table=" << *table_id;
+                std::cout << s.label(" табл.=", " table=") << *table_id;
             }
         }
         std::cout << "\n";
 
         if (route_it != routes_by_outbound.end()) {
             for (const auto* rt : route_it->second) {
-                const std::string route_desc = "route   " + format_route_brief(*rt);
+                const std::string route_desc = s.label("маршрут ", "route   ") + format_route_brief(*rt);
                 std::cout << "    " << pad_dots(route_desc, check_status_label(rt->status)) << "\n";
                 if (rt->status != CheckStatus::ok) {
                     print_detail_if_needed(rt->detail, "      ");
@@ -379,7 +399,7 @@ void print_outbound_section(const Config& config,
                 if (!families.empty()) {
                     suffix += " " + families;
                 }
-                const std::string rule_desc = keen_pbr3::format("rule    {}/{} -> table={} pri={}",
+                const std::string rule_desc = keen_pbr3::format(s.label("правило {}/{} → табл. {} приоритет {}", "rule    {}/{} -> table={} pri={}"),
                                                                 fwmark_hex(pr->fwmark),
                                                                 fwmark_hex(pr->fwmask),
                                                                 pr->expected_table,
@@ -395,11 +415,12 @@ void print_outbound_section(const Config& config,
 
 void print_firewall_section(const std::vector<DisplayFirewallRule>& firewall_rules,
                             const RoutingHealthReport& report) {
-    std::cout << "\nFirewall:\n";
+    const terminal::Style s(STDOUT_FILENO);
+    s.section(std::cout, "Правила файрвола:", "Firewall:");
     const bool chain_ok = report.firewall_chain.chain_present &&
                           report.firewall_chain.prerouting_hook_present;
     std::cout << "  "
-              << pad_dots("chain   KeenPbrTable / prerouting hook",
+              << pad_dots(s.label("цепочка KeenPbrTable / PREROUTING", "chain   KeenPbrTable / prerouting hook"),
                           chain_ok ? "OK" : "MISSING")
               << "\n";
     if (!chain_ok) {
@@ -407,11 +428,11 @@ void print_firewall_section(const std::vector<DisplayFirewallRule>& firewall_rul
     }
 
     for (const auto& fr : firewall_rules) {
-        std::string rule_desc = "rule    " + fr.set_name + " -> ";
+        std::string rule_desc = s.label("правило ", "rule    ") + fr.set_name + " -> ";
         if (fr.action == "mark") {
             rule_desc += "MARK " + fwmark_hex(fr.expected_fwmark.value_or(0));
             if (fr.selected_outbound) {
-                rule_desc += " selected=" + *fr.selected_outbound;
+                rule_desc += s.label(" выход=", " selected=") + *fr.selected_outbound;
             }
         } else if (fr.action == "drop") {
             rule_desc += "DROP";
@@ -430,17 +451,18 @@ void print_firewall_section(const std::vector<DisplayFirewallRule>& firewall_rul
 void print_ppe_deoffload_section(const RoutingHealthReport& report) {
     if (!report.ppe_deoffload.has_value()) return;
     const auto& ppe = *report.ppe_deoffload;
-    std::cout << "\nPPE de-offload:\n";
-    std::cout << "  mode=" << ppe_deoffload_mode_name(ppe.mode)
-              << " state=" << ppe_deoffload_state_name(ppe.state)
+    const terminal::Style s(STDOUT_FILENO);
+    s.section(std::cout, "Исключения из ускорения PPE:", "PPE de-offload:");
+    std::cout << s.label("  режим=", "  mode=") << ppe_deoffload_mode_name(ppe.mode)
+              << s.label(" состояние=", " state=") << ppe_deoffload_state_name(ppe.state)
               << "\n";
     if (!ppe.desired_tcp_ports.empty() || !ppe.applied_tcp_ports.empty()) {
-        std::cout << "  TCP desired=";
+        std::cout << s.label("  TCP задано=", "  TCP desired=");
         for (std::size_t i = 0; i < ppe.desired_tcp_ports.size(); ++i) {
             if (i != 0U) std::cout << ",";
             std::cout << ppe.desired_tcp_ports[i];
         }
-        std::cout << " applied=";
+        std::cout << s.label(" применено=", " applied=");
         for (std::size_t i = 0; i < ppe.applied_tcp_ports.size(); ++i) {
             if (i != 0U) std::cout << ",";
             std::cout << ppe.applied_tcp_ports[i];
@@ -448,18 +470,18 @@ void print_ppe_deoffload_section(const RoutingHealthReport& report) {
         std::cout << "\n";
     }
     if (ppe.desired_quic || ppe.applied_quic) {
-        std::cout << "  QUIC/443 desired="
-                  << (ppe.desired_quic ? "yes" : "no")
-                  << " applied=" << (ppe.applied_quic ? "yes" : "no")
+        std::cout << s.label("  QUIC/443 задано=", "  QUIC/443 desired=")
+                  << (ppe.desired_quic ? s.label("да", "yes") : s.label("нет", "no"))
+                  << s.label(" применено=", " applied=") << (ppe.applied_quic ? s.label("да", "yes") : s.label("нет", "no"))
                   << "\n";
     }
     if (ppe.counters.available) {
-        std::cout << "  packets prerouting="
+        std::cout << s.label("  пакетов prerouting=", "  packets prerouting=")
                   << ppe.counters.prerouting_packets
                   << " forward=" << ppe.counters.forward_packets
                   << " tcp=" << ppe.counters.tcp_packets
                   << " quic=" << ppe.counters.quic_packets
-                  << " observed_at="
+                  << s.label(" время=", " observed_at=")
                   << ppe.counters.observed_at_unix_seconds << "\n";
     }
     print_detail_if_needed(ppe.detail, "  ");
@@ -469,18 +491,20 @@ void print_overall_summary(const RoutingHealthReport& report,
                             const std::vector<DisplayFirewallRule>& firewall_rules,
                             bool runtime_ok) {
     const int failed = count_failed_checks(report, firewall_rules);
-    std::cout << "\nOverall: ";
+    const terminal::Style s(STDOUT_FILENO);
+    std::cout << "\n" << s.label("Итог: ", "Overall: ");
     if (!report.error.empty()) {
-        std::cout << "ERROR\n";
+        std::cout << s.error << s.label("Ошибка", "ERROR") << s.reset << "\n";
     } else if (failed == 0 && report.overall_ok && runtime_ok) {
-        std::cout << "OK\n";
+        std::cout << s.success << s.label("Исправно", "OK") << s.reset << "\n";
     } else if (failed == 0) {
-        std::cout << "DEGRADED\n";
+        std::cout << s.warning << s.label("Нужна проверка", "DEGRADED") << s.reset << "\n";
     } else {
-        std::cout << "DEGRADED (" << failed << " check(s) failed)\n";
+        std::cout << s.warning << s.label("Нужна проверка", "DEGRADED") << s.reset << " (" << failed
+                  << s.label(" проверок с ошибками)\n", " check(s) failed)\n");
     }
 
-    std::cout << "Status values: OK / MISSING / MISMATCH / ERROR\n";
+    if (!s.tty) std::cout << "Status values: OK / MISSING / MISMATCH / ERROR\n";
 }
 
 int render_status_report(const Config& config,
@@ -839,8 +863,9 @@ int run_status_command(const nlohmann::json& response) {
             !result.contains("runtime_state") ||
             !result.contains("routing_runtime_active")) {
             std::cerr
-                << "keen-pbr status: incompatible daemon response; "
-                   "restart keen-pbr after upgrading the package\n";
+                << terminal::Style(STDERR_FILENO).label(
+                    "Сервис вернул несовместимый ответ. Перезапустите keen-pbr после обновления.\n",
+                    "keen-pbr status: incompatible daemon response; restart keen-pbr after upgrading the package\n");
             return 1;
         }
 
@@ -855,15 +880,17 @@ int run_status_command(const nlohmann::json& response) {
             std::move(runtime));
     } catch (const ConfigError& error) {
         std::cerr
-            << "keen-pbr status: incompatible daemon configuration: "
+            << terminal::Style(STDERR_FILENO).label("Несовместимая конфигурация сервиса: ", "keen-pbr status: incompatible daemon configuration: ")
             << error.what()
-            << "; restart keen-pbr after upgrading the package\n";
+            << terminal::Style(STDERR_FILENO).label(". Перезапустите keen-pbr после обновления.\n",
+                "; restart keen-pbr after upgrading the package\n");
         return 1;
     } catch (const nlohmann::json::exception& error) {
         std::cerr
-            << "keen-pbr status: incompatible daemon response: "
+            << terminal::Style(STDERR_FILENO).label("Несовместимый ответ сервиса: ", "keen-pbr status: incompatible daemon response: ")
             << error.what()
-            << "; restart keen-pbr after upgrading the package\n";
+            << terminal::Style(STDERR_FILENO).label(". Перезапустите keen-pbr после обновления.\n",
+                "; restart keen-pbr after upgrading the package\n");
         return 1;
     }
 }

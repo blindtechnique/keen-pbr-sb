@@ -2,6 +2,7 @@ import type {
   ConfigStateResponseListRefreshState,
   HealthResponse,
   SubscriptionNotice,
+  ProbeNotice,
 } from "@/api/generated/model"
 import type { NfqwsUpdateStatus } from "@/api/nfqws"
 import { presentNotificationMessage } from "@/components/layout/notification-message"
@@ -17,15 +18,18 @@ export type Notice = {
   id: string
   level: "error" | "warning" | "info"
   text: string
+  title?: string
   details?: string
   href?: string
   actionLabel?: string
   timestamp?: string
+  readOnOpen?: boolean
 }
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
 
 export type NotificationCurrentState = {
+  probeNotices?: readonly ProbeNotice[]
   service?: Pick<HealthResponse, "build" | "commit" | "runtime_state">
 }
 
@@ -273,6 +277,34 @@ export function collectNotices(
     dismissedIds
   )
 
+  for (const { id, outbound, domains, ips } of currentState?.probeNotices ??
+    []) {
+    if (!domains && !ips) continue
+    const domainCount = t("notifications.probeDomains", { count: domains })
+    const ipCount = t("notifications.probeIps", { count: ips })
+    const items =
+      domains && ips
+        ? t("notifications.probeBoth", { domains: domainCount, ips: ipCount })
+        : domains
+          ? domainCount
+          : ipCount
+    addSyntheticNotice(
+      notices,
+      {
+        id,
+        level: "info",
+        title: t("notifications.probeTitle"),
+        text: outbound
+          ? t("notifications.probeRouted", { outbound, items })
+          : t("notifications.probeOther", { items }),
+        actionLabel: t("notifications.probeOpen"),
+        href: "/nfqws?tab=probe",
+        readOnOpen: true,
+      },
+      dismissedIds
+    )
+  }
+
   for (const subscription of subscriptionNotices) {
     addSyntheticNotice(
       notices,
@@ -292,6 +324,9 @@ export function collectNotices(
       continue
     }
     const [, timestamp, marker, text] = match
+    // The durable unread batch supersedes this warning. Do not resurrect
+    // a read batch from yesterday's log or count the same write twice.
+    if (/^Tunnel probe routed \d+ host\(s\) through '/.test(text)) continue
     // Old releases logged leaving broken as WARN. A requested restart is
     // progress, not proof of a fresh failure or of completed recovery. Leave
     // routine progress in the journal without producing a new bell notice.

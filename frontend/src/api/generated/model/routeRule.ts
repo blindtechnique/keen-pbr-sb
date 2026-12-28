@@ -9,6 +9,13 @@ import type { RouteRuleFailurePolicy } from './routeRuleFailurePolicy';
 
 export interface RouteRule {
   /**
+     * Optional weekly window, ISO weekdays (Monday=1) and a fixed UTC offset. Start inclusive, end exclusive. Overnight windows belong to their starting day. Outside the window skip this rule. Time-based routing is not a wall-clock access control or a client disconnect.
+
+     * @maxLength 25
+     * @pattern ^[1-7]{1,7}@[0-2][0-9]:[0-5][0-9]-[0-2][0-9]:[0-5][0-9][+-][01][0-9]:[0-5][0-9]$
+     */
+  active_window?: string;
+  /**
      * Optional stable technical identifier. New clients generate it automatically; legacy rules without an id remain valid.
 
      * @maxLength 24

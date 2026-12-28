@@ -137,7 +137,7 @@ export function ListContentImport({
   const pending = state.status === "pending" || state.status === "reading"
   return (
     <details
-      className="rounded-md border border-border p-3"
+      className="min-w-0 space-y-2"
       onToggle={(event) => {
         if (!event.currentTarget.open) invalidate()
       }}

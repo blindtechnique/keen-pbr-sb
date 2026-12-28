@@ -1,6 +1,7 @@
 #ifdef WITH_API
 
 #include "handler_config.hpp"
+#include <keen-pbr/version.hpp>
 #include "config_validation_json.hpp"
 #include "maintenance_api.hpp"
 #include "generated/api_types.hpp"
@@ -516,6 +517,8 @@ std::string commit_prepared_config_impl(
         std::string rollback_payload;
         bool config_matched_snapshot = false;
         bool single_rule_write = false;
+        unsigned changed_sections = 0;
+        ConfigHistory::Details history_details{};
         std::optional<std::string>
             previous_transport_revision;
         try {
@@ -580,6 +583,16 @@ std::string commit_prepared_config_impl(
                     rule_edit::single_list_switch(active, prepared.config) &&
                     serialize_config_for_persistence(active) == mutations.front().before.content &&
                     serialize_config_for_persistence(prepared.config) == prepared.serialized;
+            }
+            for (const auto& mutation : mutations) {
+                if (mutation.kind != backup::PersistentTargetKind::config) continue;
+                if (single_rule_write) {
+                    changed_sections = ConfigHistory::route;
+                    history_details[0].modified = 1;
+                } else {
+                    changed_sections = ConfigHistory::changes(
+                        mutation.before.content, prepared.serialized, &history_details);
+                }
             }
             rollback_payload =
                 backup::make_operation_snapshot(
@@ -1214,6 +1227,9 @@ std::string commit_prepared_config_impl(
                 lifecycle.id, "commit_and_apply");
             ctx.lifecycle_operations->finish(lifecycle.id);
         }
+        if (committed_transport_revision != previous_transport_revision)
+            changed_sections |= ConfigHistory::transports;
+        if (!apply_result.rolled_back) ctx.config_history->record(changed_sections, history_details);
         config_operation.finish();
         return response.dump();
     } catch (const MaintenanceLockError& error) {
@@ -1289,6 +1305,43 @@ static void register_config_handler_impl(
     std::function<void(const std::string&, const std::string&)>
         write_config_file,
     ConfigSaveRuntimeOptions runtime_options) {
+    server.get("/api/config/history", [&ctx]() -> std::string {
+        return ctx.config_history->snapshot().dump();
+    });
+
+    // Never hand the observer a general-purpose status/config document.
+    server.get("/api/observer", [&ctx]() -> std::string {
+        const auto health = ctx.get_service_health();
+        nlohmann::json status{
+            {"service", health.status},
+            {"resolver", health.resolver_live_status},
+            {"draft", health.config_is_draft},
+            {"version", KEEN_PBR3_VERSION_FULL_STRING},
+        };
+        for (const auto* state : {"applying", "broken", "restart_required", "running",
+                                  "shutting_down", "starting", "stopped"}) {
+            if (health.runtime_state == state) status["runtime"] = state;
+        }
+        const auto history = ctx.config_history->snapshot();
+        if (!history.empty()) status["last_change"] = history.front().at("at");
+        if (ctx.get_runtime_outbounds_fn) {
+            try {
+                const auto inventory = ctx.get_runtime_outbounds();
+                unsigned healthy = 0, degraded = 0, unavailable = 0;
+                for (const auto& exit : inventory.outbounds) {
+                    if (exit.status == api::ResolverLiveStatus::HEALTHY) ++healthy;
+                    if (exit.status == api::ResolverLiveStatus::DEGRADED) ++degraded;
+                    if (exit.status == api::ResolverLiveStatus::UNAVAILABLE) ++unavailable;
+                }
+                status["exits"] = {{"total", inventory.outbounds.size()}, {"healthy", healthy},
+                                   {"degraded", degraded}, {"unavailable", unavailable}};
+            } catch (const std::exception&) {
+                // The observer can still see service status without exit diagnostics.
+            }
+        }
+        return status.dump();
+    });
+
     // GET /api/config - return current config and whether it is staged in memory
     server.get("/api/config", [&ctx]() -> std::string {
         const auto visible_snapshot =

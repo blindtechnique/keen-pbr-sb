@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 #include "../src/dns/doh_plan.hpp"
+#include "../src/dns/device_dns_plan.hpp"
+#include "../src/dns/device_dns_policy.hpp"
 #include "../src/dns/dns_router.hpp"
 #include "../src/dns/dns_proxy_runtime.hpp"
 #include "../src/dns/doh_bootstrap.hpp"
@@ -122,6 +124,77 @@ static DnsConfig doh_config() {
         {"tag":"plain","address":"9.9.9.9"}],
       "fallback":["cloud"]
     })").get<DnsConfig>();
+}
+
+TEST_CASE("device DoH: same resolver as router, own LAN listeners and no plain fallback") {
+    const auto dns = doh_config();
+    auto groups = DnsServerRegistry(dns).proxy_groups();
+    REQUIRE(groups.size() == 1);
+    dns_clients::DevicePolicy devices;
+    devices.doh = {{"192.168.10.4","cloud"},{"192.168.10.5","cloud"},{"fd00::7","cloud"}};
+    const auto relays = dns_clients::device_relays(devices, {{"192.168.10.1",24},{"fd00::1",64}});
+    append_device_dns(groups, make_doh_plan(dns), devices, relays);
+    REQUIRE(groups.size() == 3);
+    CHECK(groups.front().clients.empty());
+    CHECK(groups.front().lan_address.empty());
+    CHECK(groups[1].lan_address == "192.168.10.1");
+    CHECK(groups[1].clients.size() == 2);
+    CHECK(groups[2].lan_address == "fd00::1");
+    CHECK(groups[2].clients.size() == 1);
+    for (const auto& group : groups) {
+        REQUIRE(group.upstreams.size() == 1);
+        CHECK(group.upstreams.front().kind == DnsBalancerUpstreamKind::Doh);
+        CHECK(group.upstreams.front().detour == "vpn");
+        CHECK(group.upstreams.front().url == "https://dns.example/dns-query");
+    }
+}
+
+TEST_CASE("device DNS: static and encrypted assignments cannot share an upstream") {
+    dns_clients::DevicePolicy devices;
+    devices.doh = {{"192.168.10.4","cloud"}};
+    devices.plain = {{"192.168.10.5","9.9.9.9"},{"192.168.10.6","9.9.9.9"}};
+    const auto relays = dns_clients::device_relays(devices, {{"192.168.10.1",24}});
+    std::vector<DnsBalancerGroup> groups;
+    append_device_dns(groups, make_doh_plan(doh_config()), devices, relays);
+    REQUIRE(groups.size() == 2);
+    REQUIRE(groups[0].upstreams.size() == 1);
+    CHECK(groups[0].upstreams.front().kind == DnsBalancerUpstreamKind::Doh);
+    REQUIRE(groups[1].upstreams.size() == 1);
+    CHECK(groups[1].upstreams.front() == DnsBalancerUpstream::plain("9.9.9.9"));
+    CHECK(groups[1].clients.size() == 2);
+    CHECK(groups[0].port != groups[1].port);
+}
+
+TEST_CASE("device DNS: equal publications reuse the policy and failed reload restores DNS selection") {
+    using namespace fake_dns;
+    FakeDnsServer local([](const Bytes& q, bool) { return make_reply(q, 0, {a_rr("192.0.2.21")}); });
+    FakeDnsServer device([](const Bytes& q, bool) { return make_reply(q, 0, {a_rr("192.0.2.22")}); });
+    DnsBalancerGroup group;
+    group.port = unused_udp_port();
+    group.lan_address = "127.0.0.1";
+    group.clients = {group.lan_address};
+    group.upstreams = {DnsBalancerUpstream::plain(group.lan_address, device.port())};
+    const auto settings = [&](bool pin) {
+        DeviceDnsPolicyBuilder builder;
+        builder.policy.router_port = local.port();
+        if (pin) builder.pin("example.test");
+        DnsBalancerSettings result;
+        result.device_revision = pin ? "pinned" : "personal";
+        result.device_policy = std::move(builder).finish();
+        return result;
+    };
+    DnsProxyRuntime runtime;
+    const auto lookup = [&] {
+        return dns_query("127.0.0.1", group.port, "m.example.test", kDnsTypeA, kDnsClassIN, 500ms).addresses;
+    };
+    REQUIRE(runtime.apply({group}, settings(true), [] { return 0; }) == 0);
+    CHECK(runtime.matches({group}, settings(true)));
+    CHECK_FALSE(runtime.matches({group}, settings(false)));
+    CHECK(lookup() == std::vector<std::string>{"192.0.2.21"});
+    REQUIRE(runtime.apply({group}, settings(false), [] { return 7; }) == 7);
+    CHECK(lookup() == std::vector<std::string>{"192.0.2.21"});
+    REQUIRE(runtime.apply({group}, settings(false), [] { return 0; }) == 0);
+    CHECK(lookup() == std::vector<std::string>{"192.0.2.22"});
 }
 
 TEST_CASE("DoH plan is deterministic and never marks the local endpoint") {

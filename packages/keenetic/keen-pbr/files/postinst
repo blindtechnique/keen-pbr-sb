@@ -107,21 +107,6 @@ done
     echo "Unsafe durable nfqws rotator reporter path" >&2
     exit 1
 }
-install_atomic_data \
-    "$NFQWS_ROTATOR_REPORTER_SOURCE" \
-    "$NFQWS_ROTATOR_REPORTER" || exit 1
-[ -f "$NFQWS_ROTATOR_REPORTER" ] &&
-    [ ! -L "$NFQWS_ROTATOR_REPORTER" ] &&
-    cmp "$NFQWS_ROTATOR_REPORTER_SOURCE" \
-        "$NFQWS_ROTATOR_REPORTER" >/dev/null 2>&1 || {
-    echo "Durable nfqws rotator reporter verification failed" >&2
-    exit 1
-}
-# This untracked schema-versioned copy is a future nfqws boot dependency even
-# after keen-pbr itself is removed. Persist the rename and its directory entry
-# now; upgrades may refresh implementation details within the v1 wire schema.
-sync
-
 [ ! -L /opt/var/lib/keen-pbr/rescue ] &&
     { [ ! -e /opt/var/lib/keen-pbr/rescue ] ||
       [ -d /opt/var/lib/keen-pbr/rescue ]; } || exit 1
@@ -226,6 +211,21 @@ fi
 if [ -x /opt/usr/lib/keen-pbr/dnsmasq-package.sh ]; then
     /opt/usr/lib/keen-pbr/dnsmasq-package.sh restore || exit 1
 fi
+. /opt/usr/lib/keen-pbr/nfqws-observer-update.sh || exit 1
+kpbr_observer_replace "" install_atomic_data \
+    "$NFQWS_ROTATOR_REPORTER_SOURCE" \
+    "$NFQWS_ROTATOR_REPORTER" || exit 1
+[ -f "$NFQWS_ROTATOR_REPORTER" ] &&
+    [ ! -L "$NFQWS_ROTATOR_REPORTER" ] &&
+    cmp "$NFQWS_ROTATOR_REPORTER_SOURCE" \
+        "$NFQWS_ROTATOR_REPORTER" >/dev/null 2>&1 || {
+    echo "Durable nfqws rotator reporter verification failed" >&2
+    exit 1
+}
+# This untracked schema-versioned copy is a future nfqws boot dependency even
+# after keen-pbr itself is removed. Persist the rename and its directory entry
+# now; upgrades may refresh implementation details within the v1 wire schema.
+sync
 if ! KEEN_PBR_PACKAGE_POSTINST=1 \
      /opt/etc/init.d/S79transport-manager start; then
     echo "Failed to start transport-manager service" >&2

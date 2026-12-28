@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next"
 import logoUrl from "@/assets/logo.png"
 import { useLanguage } from "@/components/language-provider"
 import { Button } from "@/components/ui/button"
+import { ObserverPage } from "@/components/observer-page"
 import {
   Select,
   SelectContent,
@@ -34,6 +35,7 @@ import {
   AuthStatusContext,
   TrustedLocalConnectionRevocationContext,
 } from "@/lib/auth-status-context"
+import { startPanelTiming } from "@/lib/config-apply-timing"
 import { cn } from "@/lib/utils"
 
 const LANGUAGE_OPTIONS = [
@@ -221,6 +223,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, [])
 
   const refresh = useCallback(async () => {
+    const finish = startPanelTiming("auth-status")
     try {
       const response = await fetch("/api/auth/status", { cache: "no-store" })
       if (!response.ok) throw new Error(String(response.status))
@@ -240,6 +243,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       if (!hasTrustedStatus.current) {
         setStatusUnavailable(true)
       }
+    } finally {
+      finish()
     }
   }, [revokeTrustedLocalConnection])
 
@@ -325,6 +330,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     }
     setPending(true)
     setError(null)
+    const finish = startPanelTiming("login")
     try {
       if (status?.provider === "keenetic") {
         const freshStatus = await refreshCredentialTransportStatus(
@@ -342,12 +348,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
         }
         setStatus(freshStatus)
       }
+      const credentials = webCredentials(internal, username, password, entware)
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          webCredentials(internal, username, password, entware)
-        ),
+        body: JSON.stringify(credentials),
       })
       if (!response.ok) {
         const body = await response.json().catch(() => null)
@@ -392,6 +397,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setPassword("")
       setError({ message: t("auth.unavailable") })
     } finally {
+      finish()
       setPending(false)
     }
   }
@@ -453,6 +459,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       </AuthPage>
     )
   }
+  if (status.observerSession) return <ObserverPage />
   if (!status.enabled || status.authenticated) {
     return (
       <TrustedLocalConnectionRevocationContext.Provider

@@ -44,6 +44,28 @@ std::string file_contents(const std::filesystem::path& path) {
 }
 }
 
+TEST_CASE("subscription preview compares provider snapshots without changing a subscription") {
+    const auto body = old_link + "\n" + new_link;
+    const auto before = subscription_refresh_metadata(body, plan_subscription_import(body, {}, {}), 1);
+    const auto frozen = before.dump();
+    const auto plan = plan_subscription_import(changed_link + "\n" + new_link, {}, {});
+    const auto delta = subscription_inventory_delta(before, plan);
+    REQUIRE(delta.has_value());
+    CHECK(delta->changed == 1);
+    CHECK(delta->unchanged == 1);
+    CHECK(delta->removed == 0);
+    CHECK(delta->added == 0);
+    const auto missing = subscription_inventory_delta(before, plan_subscription_import(old_link, {}, {}));
+    REQUIRE(missing.has_value());
+    CHECK(missing->removed == 1);
+    const auto added = subscription_inventory_delta({{"_inventory", json::array()}}, plan);
+    REQUIRE(added.has_value());
+    CHECK(added->added == 2);
+    CHECK_FALSE(subscription_inventory_delta(json::object(), plan).has_value());
+    CHECK_FALSE(subscription_inventory_delta(before, plan_subscription_import("broken", {}, {})).has_value());
+    CHECK(before.dump() == frozen);
+}
+
 TEST_CASE("subscription background refresh chooses one due source and respects persisted interval") {
     RefreshDirectory directory;
     auto now = std::int64_t{100};

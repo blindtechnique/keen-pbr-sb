@@ -144,9 +144,14 @@ std::vector<std::string> read_tail(const std::string& path,
 }
 
 nlohmann::json notification_state_json(const NotificationDismissalState& state) {
-    return {{"revision", state.revision},
-            {"log_ids", state.log_ids},
-            {"update_ids", state.update_ids}};
+    nlohmann::json result{{"revision", state.revision},
+                          {"log_ids", state.log_ids},
+                          {"update_ids", state.update_ids}};
+    for (const auto& batch : state.probe_batches) {
+        result["probe_notices"].push_back({{"id", batch.id()}, {"outbound", batch.outbound},
+            {"domains", batch.domains - batch.read_domains}, {"ips", batch.ips - batch.read_ips}});
+    }
+    return result;
 }
 
 struct NotificationTail {
@@ -343,18 +348,22 @@ void apply_stored_log_settings() {
     }
 }
 
+void publish_notification_snapshot(StatusStream& stream, const NotificationStateStore& store) {
+    stream.publish_notification_state(notification_state_json(store.snapshot()));
+}
+
 NotificationHandlers make_notification_handlers(
     StatusStream* status_stream, const std::string& config_path,
-    std::function<nlohmann::json()> subscription_sources) {
-    std::string load_error;
-    const auto state_path =
-        (std::filesystem::path(config_path).parent_path() / "notifications.json").string();
-    auto notifications = std::make_shared<NotificationStateStore>(state_path, &load_error);
-    if (!load_error.empty()) Logger::instance().warn("{}", load_error);
-    if (status_stream) {
-        status_stream->publish_notification_state(
-            notification_state_json(notifications->snapshot()));
+    std::function<nlohmann::json()> subscription_sources,
+    std::shared_ptr<NotificationStateStore> notifications) {
+    if (!notifications) {
+        std::string load_error;
+        const auto state_path =
+            (std::filesystem::path(config_path).parent_path() / "notifications.json").string();
+        notifications = std::make_shared<NotificationStateStore>(state_path, &load_error);
+        if (!load_error.empty()) Logger::instance().warn("{}", load_error);
     }
+    if (status_stream) publish_notification_snapshot(*status_stream, *notifications);
 
     NotificationHandlers handlers;
     handlers.get = [notifications, subscription_sources]() {
@@ -402,8 +411,10 @@ NotificationHandlers make_notification_handlers(
 void register_logs_handler(ApiServer& server,
                            StatusStream* status_stream,
                            const std::string& config_path,
-                           std::function<nlohmann::json()> subscription_sources) {
-    auto notifications = make_notification_handlers(status_stream, config_path, std::move(subscription_sources));
+                           std::function<nlohmann::json()> subscription_sources,
+                           std::shared_ptr<NotificationStateStore> store) {
+    auto notifications = make_notification_handlers(status_stream, config_path,
+        std::move(subscription_sources), std::move(store));
     server.get("/api/notifications", std::move(notifications.get));
     server.post("/api/notifications/dismiss", std::move(notifications.dismiss));
 

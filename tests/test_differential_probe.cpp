@@ -151,7 +151,10 @@ TEST_CASE("differential: exact IP on both legs with original TLS name; DNS or TL
             transport.by_interface["eth3"] = [reason]() -> HttpTransportResponse {
                 throw HttpTransportError("local failure", reason);
             };
-            CHECK(run_differential_probe(transport, request).verdict == DifferentialVerdict::inconclusive);
+            const auto response = run_differential_probe(transport, request);
+            CHECK(response.verdict == DifferentialVerdict::inconclusive);
+            CHECK(response.direct.failure_kind ==
+                  (reason == HttpTransportError::Reason::tls ? "tls" : "resolve"));
         }
     }
 }
@@ -246,6 +249,7 @@ TEST_CASE("differential: a probe that could not be pinned proves nothing") {
                                     DifferentialPath{0x10000U, "nwg1"}, 1000U);
 
     CHECK(leg.outcome == kUnattributed);
+    CHECK(leg.failure_kind == "bind");
     CHECK(leg.detail.find("nwg1") != std::string::npos);
 }
 

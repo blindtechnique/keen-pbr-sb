@@ -114,6 +114,7 @@ DifferentialLeg probe_one_path(HttpTransport& transport,
         // produce an outcome about whatever routing the mark happened to pick,
         // and there would be no way to tell afterwards.
         leg.outcome = PathOutcome::unattributed;
+        leg.failure_kind = "bind";
         leg.detail = "no device to pin this leg to, so it proves nothing";
         return leg;
     }
@@ -162,6 +163,7 @@ DifferentialLeg probe_one_path(HttpTransport& transport,
     } catch (const HttpTransportBindError& error) {
         // The one error that must never be read as a failure of the target.
         leg.outcome = PathOutcome::unattributed;
+        leg.failure_kind = "bind";
         leg.detail = std::string{"could not pin the probe to "} + path.interface +
                      ": " + error.what();
         return leg;
@@ -170,10 +172,15 @@ DifferentialLeg probe_one_path(HttpTransport& transport,
         if (!pinned_ip.empty() && error.reason() != HttpTransportError::Reason::timeout &&
             error.reason() != HttpTransportError::Reason::connect) {
             leg.outcome = PathOutcome::unattributed;
+            if (error.reason() == HttpTransportError::Reason::tls) leg.failure_kind = "tls";
+            if (error.reason() == HttpTransportError::Reason::resolve) leg.failure_kind = "resolve";
+            if (error.reason() == HttpTransportError::Reason::mark) leg.failure_kind = "bind";
             leg.detail = error.what();
             return leg;
         }
         leg.outcome = PathOutcome::unreachable;
+        if (error.reason() == HttpTransportError::Reason::timeout) leg.failure_kind = "timeout";
+        if (error.reason() == HttpTransportError::Reason::connect) leg.failure_kind = "connect";
         leg.detail = error.what();
         return leg;
     }

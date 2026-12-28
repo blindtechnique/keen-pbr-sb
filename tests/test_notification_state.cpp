@@ -67,6 +67,66 @@ nlohmann::json notification_document() {
 
 } // namespace
 
+TEST_CASE("probe batches survive quiet passes and restarts without storing addresses") {
+    NotificationDirectory directory;
+    std::string error;
+    const auto path = directory.file();
+    write_notification_fixture(path, notification_document().dump());
+    std::string first;
+    {
+        NotificationStateStore store(path, &error);
+        REQUIRE(error.empty());
+        REQUIRE(store.record_probe("AWG bound", {"private.test", "203.0.113.7", "2001:db8::1"}, error));
+        const auto snapshot = store.snapshot();
+        REQUIRE(snapshot.probe_batches.size() == 1);
+        first = snapshot.probe_batches.front().id();
+        CHECK(snapshot.probe_batches.front().domains == 1);
+        CHECK(snapshot.probe_batches.front().ips == 2);
+        const auto body = notification_file_text(path);
+        CHECK(body.find("private.test") == std::string::npos);
+        CHECK(body.find("203.0.113") == std::string::npos);
+        CHECK(body.find("2001:db8") == std::string::npos);
+        REQUIRE(store.record_probe("AWG bound", {}, error));
+        CHECK(notification_file_text(path) == body);
+    }
+    NotificationStateStore store(path, &error);
+    REQUIRE(error.empty());
+    REQUIRE(store.snapshot().probe_batches.size() == 1);
+    REQUIRE(store.record_probe("AWG bound", {"new.test", "new2.test"}, error));
+    REQUIRE(store.record_probe("backup", {"198.51.100.1"}, error));
+    REQUIRE(store.dismiss({}, {first}, error));
+    auto latest = store.snapshot();
+    REQUIRE(latest.probe_batches.size() == 2);
+    CHECK(latest.probe_batches.at(0).outbound == "backup");
+    const auto& awg = latest.probe_batches.at(1);
+    CHECK(awg.domains - awg.read_domains == 2);
+    CHECK(awg.ips == awg.read_ips);
+    REQUIRE(store.dismiss({}, {first}, error));
+    CHECK(store.snapshot().revision == latest.revision);
+    REQUIRE(store.dismiss({}, {awg.id(), latest.probe_batches[0].id()}, error));
+    NotificationStateStore read(path, &error);
+    CHECK(read.snapshot().probe_batches.empty());
+    CHECK(read.snapshot().log_ids == std::vector<std::string>{"log:known"});
+    CHECK(read.snapshot().update_ids == std::vector<std::string>{"update:known"});
+    REQUIRE(read.record_probe("AWG bound", {"private.test"}, error));
+    REQUIRE(read.dismiss({}, {first, awg.id()}, error));
+    CHECK(read.snapshot().probe_batches.size() == 1);
+}
+
+TEST_CASE("probe storage is bounded without evicting unread exits") {
+    NotificationDirectory directory;
+    NotificationStateStore store(directory.file());
+    std::string error;
+    for (std::size_t n=0; n<kProbeNoticeRouteLimit+3; ++n)
+        REQUIRE(store.record_probe("exit-" + std::to_string(n), {"example.test"}, error));
+    const auto state = store.snapshot();
+    REQUIRE(state.probe_batches.size() == kProbeNoticeRouteLimit+1);
+    CHECK(state.probe_batches.front().outbound.empty());
+    CHECK(state.probe_batches.front().domains == 3);
+    CHECK(state.probe_batches.back().outbound == "exit-0");
+    CHECK(std::filesystem::file_size(directory.file()) <= kNotificationStateMaxBytes);
+}
+
 TEST_CASE("notification dismissals: a missing file is an ordinary empty state") {
     NotificationDirectory directory;
     std::string error = "old error";

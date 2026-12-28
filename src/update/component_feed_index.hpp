@@ -37,7 +37,7 @@ std::vector<FeedPackageEntry> parse_opkg_packages_index(
 // Throws std::runtime_error on a corrupt stream or when the limit is hit:
 // a feed index that does not fit the budget is not one to act on.
 std::string gunzip_to_string(const std::string& compressed,
-                             std::size_t max_bytes);
+                             std::size_t max_bytes, bool require_single_member = false);
 
 // The entry for exactly this package and version, if the feed still lists
 // it. Feeds such as nfqws2-keenetic publish only their latest version, so

@@ -32,6 +32,18 @@ for (const language of ["ru", "en"] as const) {
             registry_unknown: ["pending.example"],
             held_back: ["pending.example", "negative.example"],
             routed: ["added.example"],
+            ip_observations: [{
+              address: "203.0.113.8",
+              host: "edge.example",
+              outbound: "vpn",
+              samples: 1,
+              differences: 0,
+              observed_at_ms: 1000,
+              status: "inconclusive",
+              direct_result: "tls",
+              tunnel_result: "response",
+              tunnel_http: 403,
+            }],
           }}
         />
       </I18nextProvider>
@@ -44,6 +56,10 @@ for (const language of ["ru", "en"] as const) {
     )
     expect(html.split("pending.example")).toHaveLength(2)
     expect(html).toContain("added.example")
+    expect(html).toContain("TCP/443")
+    expect(html).toContain(t("probeTls"))
+    expect(html).toContain("HTTP 403")
+    expect(html).toContain(t("probeScope"))
     const legacy = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <TunnelProbeResult

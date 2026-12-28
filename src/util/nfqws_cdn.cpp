@@ -6,6 +6,7 @@
 #include <ctime>
 #include <fstream>
 #include <limits>
+#include <set>
 #include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -33,6 +34,21 @@ bool endpoint(const std::string& client, const std::string& server,
             (protocol == "udp" && pool == "yt_quic"));
 }
 bool slot(int n) { return n >= 0 && n <= 4096; }
+bool video_host(const std::string& host) {
+    constexpr char suffix[] = ".googlevideo.com";
+    constexpr auto length = sizeof(suffix) - 1;
+    if (host == "googlevideo.com") return true;
+    if (host.size() <= length || host.size() > 253 ||
+        host.compare(host.size()-length, length, suffix) != 0 ||
+        host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.") != std::string::npos)
+        return false;
+    for (std::size_t start = 0; start <= host.size()-length;) {
+        const auto end = host.find('.', start);
+        if (end == start || end-start > 63 || host[start]=='-' || host[end-1]=='-') return false;
+        start = end+1;
+    }
+    return true;
+}
 } // namespace
 
 Json parse_cdn_report(const std::string& text, const std::string& generation, std::int64_t now) {
@@ -90,6 +106,42 @@ Json parse_cdn_report(const std::string& text, const std::string& generation, st
     }
     if (!trial.is_null()) trial["scores"] = std::move(scores);
     return {{"generation",gen},{"ack",ack},{"time",time},{"endpoints",rows},{"trial",trial}};
+}
+
+Json parse_video_history(const std::string& text, const std::string& generation,
+                         std::int64_t published) {
+    if (text.empty() || text.size() > 65536 || text.back() != '\n') return nullptr;
+    std::istringstream input(text);
+    std::string line, gen, extra;
+    std::int64_t stamp{};
+    if (!std::getline(input, line)) return nullptr;
+    std::istringstream header(line);
+    if (!(header >> gen >> stamp) || header >> extra || gen != generation ||
+        stamp <= 0 || stamp != published) return nullptr;
+    constexpr std::int64_t max_safe = 9007199254740991LL;
+    std::set<std::int64_t> ids;
+    Json rows = Json::array();
+    while (std::getline(input,line)) {
+        std::istringstream row(line);
+        std::string client, server, proto, pool, name, reason;
+        std::int64_t id{}, start{}, seen{}, sample{}, base{}, rx{}, tx{};
+        int variant{}, retries{}, first{};
+        if (!(row >> id >> client >> server >> proto >> pool >> variant >> name >>
+              start >> seen >> sample >> base >> rx >> tx >> retries >> first >> reason) ||
+            row >> extra || id <= 0 || id > max_safe || rows.size() >= 128 ||
+            !ids.insert(id).second || !endpoint(client,server,proto,pool) ||
+            !video_host(name) || variant < 1 || variant > 64 ||
+            start <= 0 || start > seen || seen-start > 95 || seen > stamp || stamp-seen >= 900 ||
+            (sample && (sample < start || sample > seen)) || base < 0 || base > rx ||
+            rx > max_safe || tx < 0 || tx > max_safe || retries < 0 ||
+            first < -1 || (first >= 0 && (first > sample-start || rx-base < 32768)) ||
+            (!sample && (rx || tx)) || !token(reason)) return nullptr;
+        rows.push_back({{"id",id},{"client",client},{"server",server},{"protocol",proto},
+            {"pool",pool},{"variant",variant},{"hostname",name},{"started",start},
+            {"seen",seen},{"sample",sample},{"base",base},{"bytes",rx},{"packets",tx},
+            {"retries",retries},{"first32",first},{"reason",reason}});
+    }
+    return rows;
 }
 
 std::int64_t cdn_uptime_ms() noexcept {

@@ -683,6 +683,7 @@ private:
 
 #ifdef KEEN_PBR3_TESTING
     friend class IptablesBuilderTest;
+    friend class DnsClientScopeTest;
     // Allow test access to build_proto_port_fragment
     friend struct IptablesBuilderTestHelper;
 #endif

@@ -8,6 +8,7 @@ import { CdnLab } from "@/components/nfqws/cdn-lab"
 import { ThemeProvider } from "@/components/theme-provider"
 import { UpsertPage } from "@/components/shared/upsert-page"
 import { Toaster } from "@/components/ui/sonner"
+import { fileInventory } from "@/lib/nfqws-studio"
 import { parseNfqwsConfig } from "@/lib/nfqws-config"
 
 const client = new QueryClient({
@@ -18,6 +19,23 @@ const source =
 export function Fixture() {
   const [form, change] = useState(() => parseNfqwsConfig(source))
   const [version, setVersion] = useState("")
+  const [upgraded, setUpgraded] = useState(false)
+  const inventory = fileInventory([
+    "lua/zapret-lib.lua.gz",
+    "lua/zapret-antidpi.lua.gz",
+    "lua/zapret-auto.lua.gz",
+    ...(upgraded ? ["lua/quic-upgrade.lua.gz"] : []),
+    "blobs/http1.bin",
+    "blobs/stun1.bin",
+    "blobs/stun2.bin",
+    "blobs/zero64.bin",
+    ...["quic_initial", "tls_clienthello"].flatMap((name) =>
+      Array.from(
+        { length: 8 },
+        (_, i) => "blobs/" + name + (i ? i + 1 : "") + ".bin"
+      )
+    ),
+  ])
   const [draft, setDraft] = useState<string>()
   return (
     <main className="mx-auto max-w-3xl p-3">
@@ -29,6 +47,16 @@ export function Fixture() {
       <output id="choice">{version}</output>
       <ActivityPanel
         events={[
+          {
+            time: 1800000001,
+            pool: "yt_quic",
+            server: "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff",
+            protocol: "udp",
+            slot: 2,
+            next: 2,
+            bytes: 190000,
+            reason: "auto_recovered",
+          },
           {
             time: 1800000000,
             pool: "yt_quic",
@@ -42,15 +70,18 @@ export function Fixture() {
         ]}
       />
       <Studio
-        form={form}
         source={source}
-        change={change}
+        onSubmit={(content) => change(parseNfqwsConfig(content))}
+        onCancel={() => change(parseNfqwsConfig(source))}
         refresh={() => {}}
-        files={[]}
-        version="1.5.2"
+        inventory={inventory}
+        version={upgraded ? "1.6.5" : "1.5.2"}
         strategies={[]}
         blockLists={false}
       />
+      <button id="simulate-upgrade" onClick={() => setUpgraded(!upgraded)}>
+        Сменить набор файлов
+      </button>
       <CdnLab />
       <output className="break-all" id="draft">
         {form.NFQWS_ARGS} {form.NFQWS_ARGS_CUSTOM}

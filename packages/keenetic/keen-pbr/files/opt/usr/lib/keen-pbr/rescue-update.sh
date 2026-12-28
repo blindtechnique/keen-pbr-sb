@@ -1192,12 +1192,23 @@ restart_runtime() {
     "$KEEN_PBR_INIT" restart >/dev/null 2>&1 || return 1
 }
 
-opkg_install_archive() {
+rescue_opkg_install() {
     archive=$1
     valid_ipk_file "$archive" || return 2
     PKG_UPGRADE=1 \
         KEEN_PBR_REPLACE_DNSMASQ_DEFAULTS=N \
         "$OPKG" --force-reinstall --tmp-dir "${TMPDIR:-/tmp}" install "$archive"
+}
+
+opkg_install_archive() {
+    local helper="${ROOT}/opt/usr/lib/keen-pbr/nfqws-observer-update.sh"
+    # Load before opkg: downgrading to a pre-hook IPK removes this file.
+    if [ -f "$helper" ] && [ ! -L "$helper" ]; then
+        . "$helper" || return 1
+        kpbr_observer_replace "$ROOT" rescue_opkg_install "$1"
+    else
+        rescue_opkg_install "$1"
+    fi
 }
 
 INSTALL_COMPENSATED=0

@@ -1276,9 +1276,11 @@ export function CatalogPage() {
                               )}
                             >
                               {t(
-                                list.already_installed
-                                  ? "pages.catalog.setup.willReuse"
-                                  : "pages.catalog.setup.willAdd"
+                                setupInstallState?.singleListUpdate
+                                  ? "pages.catalog.setup.willUpdate"
+                                  : list.already_installed
+                                    ? "pages.catalog.setup.willReuse"
+                                    : "pages.catalog.setup.willAdd"
                               )}
                             </span>
                           </div>
@@ -1288,6 +1290,7 @@ export function CatalogPage() {
                   </div>
 
                   {setupInstallState &&
+                  !setupInstallState.singleListUpdate &&
                   setupInstallState.installed.length > 0 ? (
                     <Alert>
                       <ShieldCheckIcon className="size-4" />
@@ -1369,9 +1372,11 @@ export function CatalogPage() {
                 ? t("pages.catalog.setup.applying")
                 : setupInstallState?.noChanges
                   ? t("pages.catalog.setup.alreadyInstalledButton")
-                  : setupPreview
-                    ? t("pages.catalog.naming.confirm")
-                    : t("pages.catalog.setup.preview")}
+                  : setupInstallState?.singleListUpdate
+                    ? t("pages.catalog.setup.updateList")
+                    : setupPreview
+                      ? t("pages.catalog.naming.confirm")
+                      : t("pages.catalog.setup.preview")}
             </Button>
           </DialogFooter>
         </DialogContent>

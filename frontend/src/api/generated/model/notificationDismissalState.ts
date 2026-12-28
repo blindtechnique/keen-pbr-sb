@@ -5,8 +5,14 @@
  * REST API for the keen-pbr policy-based routing daemon.
  * OpenAPI spec version: 3.0.0
  */
+import type { ProbeNotice } from './probeNotice';
 
 export interface NotificationDismissalState {
+  /**
+     * Unread additions across passes and restarts. No host names or IP addresses.
+     * @maxItems 65
+     */
+  probe_notices?: ProbeNotice[];
   /**
      * Persisted revision; stale responses cannot undo a dismissal.
      * @minimum 0

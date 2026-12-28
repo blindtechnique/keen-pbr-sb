@@ -152,12 +152,10 @@ bool local_probe_endpoint(const Config& config, const std::string& ip) {
     return local;
 }
 
-// Optional operator-verified evidence, never populated by DNS, the domain
-// registry, the probing task or the API. A plain list is not proof.
-// One record: exact canonical IP <TAB> Unix seconds of IP confirmation.
-bool independently_confirmed_ip(const std::string& ip, std::uint64_t now_ms) {
-    if (!public_probe_ip(ip)) return false;
-    const int fd = ::open("/opt/etc/keen-pbr/probe-ip-confirmations.tsv",
+// Sources are provisioned independently by root, never by DNS or a probe.
+static bool trusted_ip_file(const char* path, const std::string& ip, std::uint64_t now_ms,
+                            bool imported = false) {
+    const int fd = ::open(path,
                           O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return false;
     struct stat st{};
@@ -168,7 +166,14 @@ bool independently_confirmed_ip(const std::string& ip, std::uint64_t now_ms) {
     const auto count = trusted ? ::read(fd, data.data(), data.size()) : -1;
     ::close(fd);
     if (count < 0 || static_cast<std::size_t>(count) != data.size()) return false;
+    if (imported && data.rfind("# keen-pbr-ip-evidence-v1\n", 0) != 0) return false;
     return confirmed_in_ip_records(data, ip, now_ms);
+}
+
+bool independently_confirmed_ip(const std::string& ip, std::uint64_t now_ms) {
+    if (!public_probe_ip(ip)) return false;
+    return trusted_ip_file("/opt/etc/keen-pbr/probe-ip-confirmations.tsv", ip, now_ms) ||
+           trusted_ip_file("/opt/etc/keen-pbr/probe-ip-registry.tsv", ip, now_ms, true);
 }
 
 bool confirmed_in_ip_records(const std::string& data, const std::string& ip, std::uint64_t now_ms) {
@@ -224,6 +229,23 @@ IpObservation* IpObservations::next(
 
 bool IpObservations::record(IpObservation& item, const DifferentialProbeReport& report,
                             bool observe_only, bool confirmed, std::uint64_t now) {
+    const auto describe = [](const DifferentialLeg& leg, auto& code) -> std::string {
+        code.reset();
+        if (leg.outcome == PathOutcome::unattributed) {
+            if (leg.failure_kind == "bind" || leg.failure_kind == "tls" ||
+                leg.failure_kind == "resolve") return leg.failure_kind;
+            return "unknown";
+        }
+        if (leg.status_code >= 100 && leg.status_code <= 599) {
+            code = leg.status_code;
+            return leg.outcome == PathOutcome::reachable ? "response" : "redirect";
+        }
+        if (leg.failure_kind == "connect" || leg.failure_kind == "timeout")
+            return leg.failure_kind;
+        return leg.outcome == PathOutcome::unreachable ? "no_response" : "unknown";
+    };
+    item.direct_result = describe(report.direct, item.direct_http);
+    item.tunnel_result = describe(report.tunnel, item.tunnel_http);
     ++item.samples;
     item.observed_at_ms = static_cast<std::int64_t>(now);
     if (report.direct.outcome == PathOutcome::reachable) {

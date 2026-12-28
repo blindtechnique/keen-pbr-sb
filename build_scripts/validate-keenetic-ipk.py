@@ -33,6 +33,7 @@ REQUIRED_EXECUTABLES = {
     "opt/etc/ndm/netfilter.d/099-keen-pbr-nfqws-tcp.sh",
     "opt/etc/ndm/netfilter.d/110-keen-pbr-nfqws-tcp.sh",
     "opt/usr/lib/keen-pbr/nfqws-tcp-window.sh",
+    "opt/usr/lib/keen-pbr/nfqws-observer-update.sh",
     "opt/etc/ndm/netfilter.d/50-keen-pbr-routing.sh",
     "opt/usr/lib/keen-pbr/self-update.sh",
     "opt/usr/lib/keen-pbr/release-verify.sh",

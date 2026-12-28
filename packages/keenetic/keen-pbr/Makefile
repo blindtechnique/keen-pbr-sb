@@ -61,6 +61,7 @@ endef
 CMAKE_OPTIONS += \
 	-DKEEN_PBR_RELEASE:STRING=$(KEEN_PBR_RELEASE) \
 	-DKEEN_PBR_COMMIT:STRING=$(KEEN_PBR_COMMIT) \
+	-DPROBE_IP_PUBLIC_KEY:STRING=$(PROBE_IP_PUBLIC_KEY) \
 	-DKEEN_PBR_DEFAULT_CONFIG_PATH:STRING=/opt/etc/keen-pbr/config.json \
 	-DKEEN_PBR_CONTROL_SOCKET:STRING=/opt/var/run/keen-pbr/control.sock \
 	-DKEEN_PBR_RESOLVER_FALLBACK_CONFIG:STRING=/opt/etc/keen-pbr/dnsmasq-fallback.conf \
@@ -126,6 +127,7 @@ define Package/keen-pbr/install
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/keenetic/keen-pbr/files/opt/etc/init.d/S52keen-pbr-ssh-guard $(1)/opt/etc/init.d/S52keen-pbr-ssh-guard
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/keenetic/keen-pbr/files/opt/etc/init.d/S53keen-pbr-nfqws-tcp $(1)/opt/etc/init.d/S53keen-pbr-nfqws-tcp
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/keenetic/keen-pbr/files/opt/usr/lib/keen-pbr/nfqws-tcp-window.sh $(1)/opt/usr/lib/keen-pbr/nfqws-tcp-window.sh
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/keenetic/keen-pbr/files/opt/usr/lib/keen-pbr/nfqws-observer-update.sh $(1)/opt/usr/lib/keen-pbr/nfqws-observer-update.sh
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/packages/keenetic/keen-pbr/files/opt/usr/lib/keen-pbr/nfqws-tcp-window.awk $(1)/opt/usr/lib/keen-pbr/nfqws-tcp-window.awk
 	$(INSTALL_DATA) $(PKG_INSTALL_DIR)/opt/usr/lib/keen-pbr/libkeen-pbr-connndmmark.so $(1)/opt/usr/lib/keen-pbr/libkeen-pbr-connndmmark.so
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/keenetic/keen-pbr/files/opt/etc/ndm/netfilter.d/099-keen-pbr-nfqws-tcp.sh $(1)/opt/etc/ndm/netfilter.d/099-keen-pbr-nfqws-tcp.sh

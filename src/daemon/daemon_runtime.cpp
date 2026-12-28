@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <thread>
+#include <utility>
 #include <unistd.h>
 
 #include "../config/routing_state.hpp"
@@ -39,6 +40,34 @@
 #include "system_resolver_hook.hpp"
 
 namespace keen_pbr3 {
+
+void Daemon::check_rule_schedule() {
+    const auto now = std::time(nullptr);
+    const auto before = rule_schedule_checked_at_;
+    rule_schedule_checked_at_ = now;
+    if (before / 60 == now / 60 || !routing_runtime_active()) return;
+    const auto snapshot = config_store_.pin_active_snapshot();
+    if (snapshot && route_window_changed(snapshot->config, before, now)) {
+        // Rebuild only from committed state through the existing single writer.
+        // Never save a staged edit, bypass lifecycle admission or mutate in a timer.
+        schedule_netfilter_runtime_refresh(NetfilterRefreshReason::full);
+    }
+}
+
+void Daemon::update_rule_schedule() {
+    const auto snapshot = config_store_.pin_active_snapshot();
+    const auto& config = snapshot->config;
+    const bool needed = config.route && config.route->rules &&
+        std::any_of(config.route->rules->begin(), config.route->rules->end(),
+                    [](const auto& r) { return route_rule_enabled(r) && r.active_window; });
+    if (!needed && rule_schedule_task_id_ >= 0) {
+        scheduler_->cancel(std::exchange(rule_schedule_task_id_, -1));
+    } else if (needed && rule_schedule_task_id_ < 0) {
+        check_rule_schedule();
+        rule_schedule_task_id_ = scheduler_->schedule_repeating(
+            std::chrono::seconds{5}, [this]() { check_rule_schedule(); }, "route-schedule");
+    }
+}
 
 namespace {
 
@@ -1172,14 +1201,13 @@ void Daemon::apply_firewall(
     // refresh that races a list download must stream, and this is where it
     // finds out. Downgrading here is silent by design - it is the ordinary
     // path, not an error.
-    const auto requested_fingerprints = list_cache_snapshot
+    auto requested_fingerprints = list_cache_snapshot
         ? list_cache_snapshot->fingerprints()
         : std::map<std::string, std::string>{};
     FirewallApplyMode effective_mode = mode;
     if (effective_mode == FirewallApplyMode::RulesOnly &&
-        (applied_list_fingerprints_.empty() ||
-         (list_cache_snapshot && !list_cache_snapshot->local_files_current()) ||
-         requested_fingerprints != applied_list_fingerprints_)) {
+        !can_reuse_runtime_sets(applied_list_fingerprints_, requested_fingerprints,
+                                list_cache_snapshot)) {
         Logger::instance().verbose(
             "Firewall refresh streams lists: cache generation differs from "
             "the one the live sets were loaded from");
@@ -1194,8 +1222,9 @@ void Daemon::apply_firewall(
         active_config_snapshot_->config.daemon->ipv6_enabled.value_or(true);
     OutboundFamilyReachabilitySnapshot family_reachability;
     OutboundReachabilitySnapshot reachability;
-    for (const auto& outbound : active_config_snapshot_->config.outbounds.value_or(
-             std::vector<Outbound>{})) {
+    const auto& config_outbounds = active_config_snapshot_->config.outbounds;
+    static const std::vector<Outbound> empty_outbounds;
+    for (const auto& outbound : config_outbounds ? *config_outbounds : empty_outbounds) {
         if (outbound.type == OutboundType::INTERFACE) {
             const auto families = interface_outbound_family_reachability(outbound, main_routes);
             family_reachability.emplace(outbound.tag, families);
@@ -1229,61 +1258,33 @@ void Daemon::apply_firewall(
             previous,
             &failure_health, &family_reachability);
     };
-    // One fallback, at most: a RulesOnly preflight that fails has touched
-    // nothing, so restaging with PreserveSets is the same transaction the
-    // daemon always used to run. A second RulesOnly failure is impossible by
-    // construction and a PreserveSets failure is a real error.
-    StagedRuntimeFirewall staged;
-    try {
-        staged = stage_with(effective_mode);
-        if (effective_mode == FirewallApplyMode::RulesOnly &&
-            list_cache_snapshot && !list_cache_snapshot->local_files_current()) {
-            effective_mode = FirewallApplyMode::PreserveSets;
-            staged = stage_with(effective_mode);
-        }
-    } catch (const FirewallRulesOnlyError& error) {
-        if (effective_mode != FirewallApplyMode::RulesOnly) throw;
-        // An NDMS netfilter rebuild leaving the dispatchers in need of
-        // repair is routine, and this very fallback repairs it - the
-        // operator's bell must not present a designed self-heal as a
-        // warning. A refusal about the daemon's own bookkeeping is one.
-        if (error.external_repair()) {
-            Logger::instance().info(
-                "Set-reusing firewall refresh is not possible, streaming "
-                "lists instead: {}",
-                error.what());
-        } else {
-            Logger::instance().warn(
-                "Set-reusing firewall refresh hit an unexpected refusal, "
-                "streaming lists instead: {}",
-                error.what());
-        }
-        effective_mode = FirewallApplyMode::PreserveSets;
-        staged = stage_with(effective_mode);
-    }
+    auto staged = stage_with_list_refresh(
+        effective_mode, list_cache_snapshot, stage_with,
+        [](const FirewallRulesOnlyError& error) {
+            // An NDMS netfilter rebuild is a routine self-heal. A refusal
+            // about the daemon's own bookkeeping still deserves a warning.
+            if (error.external_repair()) {
+                Logger::instance().info(
+                    "Set-reusing firewall refresh is not possible, streaming "
+                    "lists instead: {}",
+                    error.what());
+            } else {
+                Logger::instance().warn(
+                    "Set-reusing firewall refresh hit an unexpected refusal, "
+                    "streaming lists instead: {}",
+                    error.what());
+            }
+        });
     // The backend may already have repaired its ordinary mangle dispatcher
     // during prepare_apply(). Meta-specific preflight still completes before
     // any Meta filter publication or exact conntrack deletion, so failure
     // leaves the previously committed Meta policy authoritative.
-    const auto route_config = active_config_snapshot_->config.route.value_or(RouteConfig{});
-    const bool has_explicit_inbound_scope =
-        route_config.inbound_interfaces.has_value() &&
-        !route_config.inbound_interfaces->empty();
-    const bool has_native_vpn_bypass = std::any_of(
-        effective_interface_servers.begin(),
-        effective_interface_servers.end(),
-        [](const InternalVpnServer& server) {
-            return !server.process_clients;
-        }) || std::any_of(
-        runtime_targets.begin(),
-        runtime_targets.end(),
-        [](const InternalVpnRuntimeTarget& target) {
-            return internal_vpn_target_bypasses_routing(target);
-        });
+    const bool unrestricted = !config_forwarded_scope_restricted(
+        active_config_snapshot_->config, effective_interface_servers, runtime_targets);
     meta_activation = prepare_meta_udp443_activation_or_throw(
         staged.rule_states,
         staged.list_content_state,
-        !has_explicit_inbound_scope && !has_native_vpn_bypass);
+        unrestricted);
 
     staged = commit_runtime_firewall_with_rules_only_fallback(
         *firewall_,
@@ -1305,12 +1306,11 @@ void Daemon::apply_firewall(
                     "refusal, streaming lists instead: {}",
                     error.what());
             }
-            effective_mode = FirewallApplyMode::PreserveSets;
-            auto fallback = stage_with(effective_mode);
+            auto fallback = stage_with(FirewallApplyMode::PreserveSets);
             meta_activation = prepare_meta_udp443_activation_or_throw(
                 fallback.rule_states,
                 fallback.list_content_state,
-                !has_explicit_inbound_scope && !has_native_vpn_bypass);
+                unrestricted);
             return fallback;
         });
     meta_policy_committed = true;
@@ -1349,7 +1349,7 @@ void Daemon::apply_firewall(
     // Under RulesOnly the sets were not reloaded, so the digests they were
     // loaded from are the ones already recorded - and those equal the
     // requested ones, or the mode would have been downgraded above.
-    applied_list_fingerprints_ = requested_fingerprints;
+    applied_list_fingerprints_ = std::move(requested_fingerprints);
     reconcile_native_vpn_direct_egress_conntrack(
         native_vpn_direct_egress_snat_selectors);
 

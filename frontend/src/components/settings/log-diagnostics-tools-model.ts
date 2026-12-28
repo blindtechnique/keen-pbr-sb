@@ -1,9 +1,13 @@
-export type JsonPrimitive = boolean | number | string | null
+import {
+  configSummary,
+  serviceSummary,
+  routingSummary,
+  outboundSummary,
+  extraSummary,
+  type JsonValue,
+} from "../../lib/diagnostic-summary"
 
-export type JsonValue =
-  | JsonPrimitive
-  | JsonValue[]
-  | { [key: string]: JsonValue }
+export type { JsonPrimitive, JsonValue } from "../../lib/diagnostic-summary"
 
 export type FetchLike = (
   input: RequestInfo | URL,
@@ -12,7 +16,7 @@ export type FetchLike = (
 
 export const LOG_DIAGNOSTICS_ENDPOINTS = {
   router: "/api/system/router",
-  logs: "/api/logs?lines=5000",
+  logs: "/api/logs?lines=1",
   service_health: "/api/health/service",
   routing_health: "/api/health/routing",
   runtime_outbounds: "/api/runtime/outbounds",
@@ -36,15 +40,14 @@ export type DiagnosticSectionCapture =
       endpoint: string
       http_status: number | null
       error: string
-      details?: JsonValue
     }
 
 export type LogDiagnosticsBundle = {
-  format_version: 1
+  format_version: 2
   generated_at: string
   privacy: {
     list_contents_redacted: boolean
-    contains_log_lines: true
+    contains_log_lines: false
   }
   sections: Record<LogDiagnosticsSectionName, DiagnosticSectionCapture>
 }
@@ -71,102 +74,45 @@ export async function collectLogDiagnostics({
   includeListContents = false,
   requestTimeoutMs = 10_000,
 }: CollectLogDiagnosticsOptions = {}): Promise<LogDiagnosticsBundle> {
-  const capture = (name: LogDiagnosticsSectionName) =>
-    captureJsonEndpoint(
+  const capture = async (
+    name: LogDiagnosticsSectionName
+  ): Promise<DiagnosticSectionCapture> => {
+    const raw = await captureJsonEndpoint(
       LOG_DIAGNOSTICS_ENDPOINTS[name],
       fetcher,
       requestTimeoutMs
     )
-
-  const [
-    router,
-    logs,
-    serviceHealth,
-    routingHealth,
-    runtimeOutbounds,
-    runtimeInterfaces,
-    tasks,
-    transports,
-    rawConfig,
-  ] = await Promise.all([
-    capture("router"),
-    capture("logs"),
-    capture("service_health"),
-    capture("routing_health"),
-    capture("runtime_outbounds"),
-    capture("runtime_interfaces"),
-    capture("tasks"),
-    capture("transports"),
-    capture("config"),
-  ])
-  const config = includeListContents
-    ? rawConfig
-    : redactListContentsCapture(rawConfig)
-
+    if (!raw.ok) return raw
+    const summarize = (): JsonValue => {
+      switch (name) {
+        case "config":
+          return configSummary(raw.data, includeListContents)
+        case "service_health":
+          return serviceSummary(raw.data)
+        case "routing_health":
+          return routingSummary(raw.data)
+        case "runtime_outbounds":
+          return outboundSummary(raw.data)
+        default:
+          return extraSummary(name, raw.data)
+      }
+    }
+    return { ...raw, data: summarize() }
+  }
+  const names = Object.keys(
+    LOG_DIAGNOSTICS_ENDPOINTS
+  ) as LogDiagnosticsSectionName[]
+  const entries = await Promise.all(
+    names.map(async (name) => [name, await capture(name)] as const)
+  )
   return {
-    format_version: 1,
+    format_version: 2,
     generated_at: generatedAt.toISOString(),
     privacy: {
       list_contents_redacted: !includeListContents,
-      contains_log_lines: true,
+      contains_log_lines: false,
     },
-    sections: {
-      router,
-      logs,
-      service_health: serviceHealth,
-      routing_health: routingHealth,
-      runtime_outbounds: runtimeOutbounds,
-      runtime_interfaces: runtimeInterfaces,
-      tasks,
-      transports,
-      config,
-    },
-  }
-}
-
-function redactListContentsCapture(
-  capture: DiagnosticSectionCapture
-): DiagnosticSectionCapture {
-  if (!capture.ok || !isRecord(capture.data)) {
-    return capture
-  }
-
-  const wrappedConfig = isRecord(capture.data.config)
-    ? capture.data.config
-    : capture.data
-  const lists = wrappedConfig.lists
-  if (!isRecord(lists)) {
-    return capture
-  }
-
-  const redactedLists: Record<string, JsonValue> = {}
-  for (const [name, rawList] of Object.entries(lists)) {
-    if (!isRecord(rawList)) {
-      redactedLists[name] = rawList as JsonValue
-      continue
-    }
-
-    redactedLists[name] = {
-      ...rawList,
-      ...(typeof rawList.url === "string" ? { url: "<redacted>" } : {}),
-      ...(Array.isArray(rawList.domains) ? { domains: ["<redacted>"] } : {}),
-      ...(Array.isArray(rawList.ip_cidrs) ? { ip_cidrs: ["<redacted>"] } : {}),
-    }
-  }
-
-  return {
-    ...capture,
-    data: {
-      ...capture.data,
-      ...(wrappedConfig === capture.data
-        ? { lists: redactedLists }
-        : {
-            config: {
-              ...wrappedConfig,
-              lists: redactedLists,
-            },
-          }),
-    },
+    sections: Object.fromEntries(entries) as LogDiagnosticsBundle["sections"],
   }
 }
 
@@ -210,59 +156,47 @@ async function captureJsonEndpoint(
   fetcher: FetchLike,
   timeoutMs: number
 ): Promise<DiagnosticSectionCapture> {
-  let response: Response
   const controller = new AbortController()
   let timeout: ReturnType<typeof setTimeout> | undefined
   try {
-    response = await Promise.race([
-      fetcher(endpoint, jsonRequest(controller.signal)),
+    return await Promise.race([
+      (async (): Promise<DiagnosticSectionCapture> => {
+        const response = await fetcher(endpoint, jsonRequest(controller.signal))
+        const parsed = await parseResponseBody(response)
+        if (!response.ok || !parsed.ok) {
+          return {
+            ok: false,
+            endpoint,
+            http_status: response.status,
+            error: response.ok ? "invalid_response" : "http_error",
+          }
+        }
+        return {
+          ok: true,
+          endpoint,
+          http_status: response.status,
+          data: parsed.value,
+        }
+      })(),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(
           () => {
             controller.abort()
-            reject(new Error(`Request timed out after ${timeoutMs} ms`))
+            reject(controller.signal.reason)
           },
           Math.max(1, timeoutMs)
         )
       }),
     ])
-  } catch (error) {
+  } catch {
     return {
       ok: false,
       endpoint,
       http_status: null,
-      error: errorText(error),
+      error: controller.signal.aborted ? "timeout" : "request_failed",
     }
   } finally {
-    if (timeout) {
-      clearTimeout(timeout)
-    }
-  }
-
-  const parsed = await parseResponseBody(response)
-  if (!response.ok) {
-    return {
-      ok: false,
-      endpoint,
-      http_status: response.status,
-      error: errorMessage(response.status, parsed),
-      ...(parsed.ok ? { details: parsed.value } : {}),
-    }
-  }
-  if (!parsed.ok) {
-    return {
-      ok: false,
-      endpoint,
-      http_status: response.status,
-      error: parsed.error,
-    }
-  }
-
-  return {
-    ok: true,
-    endpoint,
-    http_status: response.status,
-    data: parsed.value,
+    if (timeout) clearTimeout(timeout)
   }
 }
 

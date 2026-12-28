@@ -191,6 +191,31 @@ TEST_CASE("dns_wire: parse CNAME chain") {
     CHECK(r.addresses[1].addr[0] == 5);
 }
 
+TEST_CASE("dns_wire: device routing only uses the requested alias chain, even out of order") {
+    Bytes q = header(44, 0x0100, 1, 0);
+    append(q, question("WWW.example.com", 1));
+    ParsedResponse request, response;
+    REQUIRE(parse_query(view(q), request));
+    Bytes m = header(44, 0x8180, 1, 3);
+    append(m, question("www.example.com", 1));
+    append(m, rr(enc("edge.c.org"), 1, 30, {1,2,3,4}));
+    append(m, rr(enc("other.test"), 5, 10, enc("unrelated.net")));
+    append(m, rr(kPtrQname, 5, 10, enc("EDGE.c.org")));
+    REQUIRE(parse_routed_response(view(m), request, response));
+    REQUIRE(response.cname_chain.size() == 1);
+    CHECK(response.cname_chain.front() == "edge.c.org");
+    REQUIRE(response.addresses.size() == 1);
+    auto other_id = request;
+    other_id.id++;
+    CHECK_FALSE(parse_routed_response(view(m), other_id, response));
+    auto other_question = request;
+    other_question.qname = "someone.else";
+    CHECK_FALSE(parse_routed_response(view(m), other_question, response));
+    m[7] = 4;
+    append(m, rr(enc("unrelated.net"), 1, 30, {4,3,2,1}));
+    CHECK_FALSE(parse_routed_response(view(m), request, response));
+}
+
 TEST_CASE("dns_wire: parse AAAA answer") {
     Bytes m = header(1, 0x8180, 1, 1);
     append(m, question("v6.example.com", 28));

@@ -597,6 +597,36 @@ std::string IptablesFirewall::build_dns_nat_script(
         iface_frags.push_back("");
     }
 
+    std::vector<std::pair<std::string,std::string>> dns_selectors;
+    if (dns_redirect) {
+        if (!dns_clients::valid(prefilter.dns_only_clients) ||
+            !dns_clients::valid_relays(prefilter.dns_only_clients, prefilter.device_dns_relays))
+            throw std::invalid_argument("Invalid DNS client selection");
+        if (!prefilter.dns_only_clients) {
+            for (const auto& fragment : iface_frags) dns_selectors.emplace_back(fragment, "");
+        } else for (const auto& host : *prefilter.dns_only_clients) {
+            if (dns_clients::family(host) != (ipv6 ? AF_INET6 : AF_INET)) continue;
+            std::string address;
+            const auto relay = prefilter.device_dns_relays.find(host);
+            if (relay != prefilter.device_dns_relays.end()) {
+                const auto& local = relay->second.address;
+                address = (ipv6 ? "[" + local + "]" : local) + ":" + std::to_string(relay->second.port);
+            }
+            bool matched_pool = false;
+            for (const auto& fragment : iface_frags) {
+                if (fragment.compare(0, 4, " -s ") == 0) {
+                    if (!matched_pool && dns_clients::in_pool(host, fragment.substr(4))) {
+                        dns_selectors.emplace_back(" -s " + host, address);
+                        matched_pool = true;
+                    }
+                } else {
+                    dns_selectors.emplace_back(fragment + " -s " + host, address);
+                }
+            }
+        }
+    }
+
+
     std::string s;
     s += "*nat\n";
     if (dns_redirect) {
@@ -658,11 +688,13 @@ std::string IptablesFirewall::build_dns_nat_script(
                 DNS_NAT_CHAIN_NAME,
                 set_name);
         }
-        for (const auto& iface_frag : iface_frags) {
+        for (const auto& [iface_frag, server] : dns_selectors) {
+            const std::string action = server.empty() ? "REDIRECT --to-ports 53" :
+                "DNAT --to-destination " + server;
             for (const char* proto : {"udp", "tcp"}) {
                 s += keen_pbr3::format(
-                    "-A {}{} -p {} --dport 53 -j REDIRECT --to-ports 53\n",
-                    DNS_NAT_CHAIN_NAME, iface_frag, proto);
+                    "-A {}{} -p {} --dport 53 -j {}\n",
+                    DNS_NAT_CHAIN_NAME, iface_frag, proto, action);
             }
         }
     }

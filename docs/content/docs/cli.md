@@ -24,7 +24,8 @@ Options:
 Commands:
   service
   status
-  web-password set|status|remove
+  doctor
+  web-password set|status|remove|entware-on|entware-off
   download
   generate-resolver-config <res>
   resolver-config-hash
@@ -65,11 +66,12 @@ IPv4 packet is classified directly there.
 |---|---|
 | `service` | Start the routing service in the foreground. |
 | `status` | Show routing, route table, rule, and firewall verification status, then exit. |
-| `web-password set\|status\|remove` | [Set, check or disable the extra panel password](#separate-web-panel-password). |
+| `doctor` | Print a local routing health report (JSON). Exit 0: checks OK, 1: attention, 2: incomplete or unavailable. No config, hostnames or raw logs. |
+| `web-password set\|status\|remove\|entware-on\|entware-off` | [Set, check or disable the extra panel password](#separate-web-panel-password). |
 | `download` | Download all URL-backed lists into cache, then exit. |
 | `generate-resolver-config <res>` | Print generated resolver config to stdout. Supported resolvers: `dnsmasq-ipset`, `dnsmasq-nftset`. |
 | `resolver-config-hash` | Print the MD5 hash of the generated domain-to-ipset mapping, then exit. |
-| `test-routing <ip-or-domain>` | Compare expected and actual routing for the given IP or domain. |
+| `test-routing <ip-or-domain>` | Explain routing decisions, active rules and observations for an IP or domain. |
 
 ## Separate web panel password
 
@@ -195,13 +197,21 @@ Example output:
 6aa71fa9012013b242460b9d1e173d82
 ```
 
-Test expected vs actual routing:
+Explain how a route is chosen:
 
 ```bash {filename="bash"}
 keen-pbr test-routing google.com
 ```
 
-Example output:
+This uses the active configuration. For names, the test queries DNS and explains IPv4 and IPv6 separately. The resolver shown is the one queried, not necessarily its upstream; caches may intervene. IP literals skip DNS. The command does not contact the website.
+
+- **Configured path:** matching lists, the first applicable rule and competing rules. The result can remain uncertain when a rule needs a port, a device or other packet context.
+- **Active rules:** kernel set matches, the group member published for that address family and the kernel route lookup. `OK` does not mean that the site loaded.
+- **Observations:** when available, the daemon reports connections to that IP and compares only the service's mark bits. Sites can share an IP. The nfqws2 profile conditions do not prove packet processing. Use the panel for a separate reachability test.
+
+The daemon keeps the 256 most recent distinct probe additions for the current list file in memory. The reason describes the past addition, not present reachability. After a restart, for manual entries or when the source differs, only list membership may be known.
+
+Excerpt:
 
 ```text
 Target: google.com

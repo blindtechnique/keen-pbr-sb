@@ -36,21 +36,19 @@ inline bool same_lists(const Config& base, const Config& next) {
     return true;
 }
 
-inline bool only_existing_rules_changed(const Config& base, const Config& next) {
-    if (!base.route || !next.route || !base.route->rules || !next.route->rules ||
-        base.route->rules->size() != next.route->rules->size()) return false;
-    bool changed = false;
-    for (std::size_t i = 0; i < next.route->rules->size(); ++i) {
-        const auto& a = base.route->rules->at(i);
-        const auto& b = next.route->rules->at(i);
-        // The panel materializes defaults (enabled=true and list=[]) when
-        // saving older rules. Compare exactly what the generators consume.
-        if (a.id != b.id || route_rule_lists(a) != route_rule_lists(b) ||
-            route_rule_enabled(a) != route_rule_enabled(b) ||
-            a._config_unknown_fields != b._config_unknown_fields) return false;
-        changed = changed || nlohmann::json(a) != nlohmann::json(b);
-    }
-    return changed && base.schema_version == next.schema_version &&
+// Bind every generated field so a schema extension fails compilation here
+// rather than silently widening the single-switch shortcut. Keep optional
+// defaults and opaque fields distinct; only the outbound is compared separately.
+inline auto rule_fields_except_outbound(const RouteRule& rule) {
+    const auto& [window, dest, dport, label, dscp, enabled, failure, fallback, id,
+                 lists, outbound, proto, source, sport, extensions] = rule;
+    (void)outbound;
+    return std::tie(window, dest, dport, label, dscp, enabled, failure, fallback, id,
+                    lists, proto, source, sport, extensions);
+}
+
+inline bool same_non_rule_sections(const Config& base, const Config& next) {
+    return base.route && next.route && base.schema_version == next.schema_version &&
         base._config_unknown_fields == next._config_unknown_fields &&
         base.route->_config_unknown_fields == next.route->_config_unknown_fields &&
         base.route->inbound_interfaces == next.route->inbound_interfaces &&
@@ -65,20 +63,39 @@ inline bool only_existing_rules_changed(const Config& base, const Config& next) 
         same_section(base.ui_preferences, next.ui_preferences) && same_lists(base, next);
 }
 
+inline bool comparable_rules(const Config& base, const Config& next) {
+    return base.route && next.route && base.route->rules && next.route->rules &&
+           base.route->rules->size() == next.route->rules->size();
+}
+
+inline bool only_existing_rules_changed(const Config& base, const Config& next) {
+    if (!comparable_rules(base, next)) return false;
+    bool changed = false;
+    for (std::size_t i = 0; i < next.route->rules->size(); ++i) {
+        const auto& a = base.route->rules->at(i);
+        const auto& b = next.route->rules->at(i);
+        // The panel materializes defaults (enabled=true and list=[]) when
+        // saving older rules. Compare exactly what the generators consume.
+        if (a.id != b.id || a.active_window != b.active_window ||
+            route_rule_lists(a) != route_rule_lists(b) ||
+            route_rule_enabled(a) != route_rule_enabled(b) ||
+            a._config_unknown_fields != b._config_unknown_fields) return false;
+        changed = changed || a.outbound != b.outbound ||
+                  rule_fields_except_outbound(a) != rule_fields_except_outbound(b);
+    }
+    return changed && same_non_rule_sections(base, next);
+}
+
 // A direct (draftless) save may take the rules-only path only for this
 // narrow delta. Preserve rule order, optional fields and unknown extensions.
 inline bool single_list_switch(const Config& base, const Config& next) {
-    if (!base.route || !next.route || !base.route->rules || !next.route->rules ||
-        !base.lists || !base.outbounds ||
-        base.route->rules->size() != next.route->rules->size()) return false;
+    if (!comparable_rules(base, next) || !base.lists || !base.outbounds) return false;
     bool found = false;
     for (std::size_t i = 0; i < base.route->rules->size(); ++i) {
         const auto& a = base.route->rules->at(i);
         const auto& b = next.route->rules->at(i);
-        if (a.outbound == b.outbound) {
-            if (nlohmann::json(a) != nlohmann::json(b)) return false;
-            continue;
-        }
+        if (rule_fields_except_outbound(a) != rule_fields_except_outbound(b)) return false;
+        if (a.outbound == b.outbound) continue;
         const auto& names = route_rule_lists(a);
         if (found || !a.id || a.id->empty() || !route_rule_enabled(a) ||
             names.size() != 1 || !base.lists->count(names.front())) return false;
@@ -87,12 +104,9 @@ inline bool single_list_switch(const Config& base, const Config& next) {
                 [&](const auto& outbound) { return outbound.tag == tag; });
         };
         if (!configured(a.outbound) || !configured(b.outbound)) return false;
-        auto switched = a;
-        switched.outbound = b.outbound;
-        if (nlohmann::json(switched) != nlohmann::json(b)) return false;
         found = true;
     }
-    return found && only_existing_rules_changed(base, next);
+    return found && same_non_rule_sections(base, next);
 }
 
 } // namespace keen_pbr3::rule_edit

@@ -12,6 +12,10 @@ import {
   useGetRuntimeOutbounds,
   useGetTransports,
 } from "@/api/queries"
+import {
+  readLightweightDashboard,
+  saveLightweightDashboard,
+} from "@/api/dashboard-services"
 import { selectConfig } from "@/api/selectors"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -50,6 +54,7 @@ export function OverviewPage() {
   const siteCheckRef = useRef<HTMLDivElement>(null)
   const [dnsCheckStatus, setDnsCheckStatus] = useState<DnsCheckStatus>("idle")
   const [isDiagnosticsDialogOpen, setIsDiagnosticsDialogOpen] = useState(false)
+  const [lightweight, setLightweight] = useState(readLightweightDashboard)
   const serviceHealthQuery = useGetHealthService()
   const configQuery = useGetConfig()
   const routingHealthQuery = useGetHealthRouting({
@@ -211,7 +216,7 @@ export function OverviewPage() {
         service={serviceHealth}
         serviceQueryFailed={serviceHealthQuery.isError}
       >
-        <RouterInfoPanel />
+        <RouterInfoPanel lightweight={lightweight} />
       </SystemStatusSummary>
 
       {showFirstRun ? <FirstRunCard /> : null}
@@ -274,7 +279,13 @@ export function OverviewPage() {
             id={dashboardSectionIds.service}
             tabIndex={-1}
           >
-            <ServicesStatusCard />
+            <ServicesStatusCard
+              lightweight={lightweight}
+              onLightweightChange={(enabled) => {
+                setLightweight(enabled)
+                saveLightweightDashboard(enabled)
+              }}
+            />
           </div>
           {/* Под службами, в той же колонке: «куда уходит трафик» — вопрос,
               который задают после «работает ли всё». */}

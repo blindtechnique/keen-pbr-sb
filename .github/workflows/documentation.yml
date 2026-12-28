@@ -1,0 +1,37 @@
+name: Documentation and dependencies
+
+on:
+  pull_request:
+  push:
+    branches: [alpha, main]
+    paths:
+      - "*.md"
+      - "docs/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - "site/**"
+      - "third_party/**"
+      - "frontend/package.json"
+      - "frontend/bun.lock"
+      - "version.mk"
+      - "install.sh"
+      - ".github/workflows/**"
+      - "build_scripts/check_docs.py"
+      - "build_scripts/tests/test_check_docs.py"
+  schedule:
+    - cron: "48 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check documentation test cases and workflow permissions
+        run: python3 -m unittest build_scripts.tests.test_check_docs build_scripts.tests.test_workflow_permissions
+      - name: Check repository links, installation instructions and bundled license files
+        run: python3 build_scripts/check_docs.py

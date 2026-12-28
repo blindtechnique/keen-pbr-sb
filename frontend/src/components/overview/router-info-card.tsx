@@ -14,11 +14,15 @@ import {
  * read-only: the controls it used to share the card with now live in the
  * services card, so this stays a place to look rather than to click.
  */
-export function RouterInfoPanel() {
+export function RouterInfoPanel({
+  lightweight = false,
+}: {
+  lightweight?: boolean
+}) {
   const { t } = useTranslation()
 
   const metadataQuery = useQuery(routerMetadataQueryOptions())
-  const metricsQuery = useQuery(routerMetricsQueryOptions())
+  const metricsQuery = useQuery(routerMetricsQueryOptions(lightweight))
   const info = routerInfoView(metadataQuery.data, metricsQuery.data)
   const isLoading =
     !info.available && (metadataQuery.isLoading || metricsQuery.isLoading)

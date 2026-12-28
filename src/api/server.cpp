@@ -2000,6 +2000,10 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
             {"authenticated", authenticated},
             {"trusted_local_connection", local_decision.trusted},
         };
+        if (auth.enabled) response["observer_available"] = true;
+        if (session_method && state->sessions.access(cookie_value(req, "keen_pbr_session")) ==
+                              SessionAccess::observe)
+            response["observer_session"] = true;
         if (auth.entware_enabled) {
             if (entware_login_available()) response["entware_login_available"] = true;
             if (session_method == LoginMethod::entware) response["entware_session"] = true;
@@ -2259,7 +2263,14 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
         // before cpp-httplib admitted req.body. The handler retains the rate
         // limiter and credential verifier; it must not redo router discovery.
         try {
-            const auto body = nlohmann::json::parse(req.body);
+            const auto request = nlohmann::json::parse(req.body);
+            const bool observe = request.contains("observer_credentials");
+            if (observe && (request.size() != 1 || !request.at("observer_credentials").is_object())) {
+                res.status = 400;
+                res.set_content(R"({"error":"invalid login request"})", "application/json");
+                return;
+            }
+            const auto& body = observe ? request.at("observer_credentials") : request;
             const auto outcome = state->verify_credentials(
                 auth, auth_generation, body, std::nullopt, *login_attempt);
             if (!outcome.ok) {
@@ -2308,7 +2319,8 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
                                             AuthSessionRegistry::Clock::now(),
                                             body.contains("internal_password") ? LoginMethod::internal :
                                             body.contains("entware_password") ? LoginMethod::entware :
-                                                                                LoginMethod::primary)) {
+                                                                                LoginMethod::primary,
+                                            observe ? SessionAccess::observe : SessionAccess::manage)) {
                     res.status = 503;
                     res.set_content(
                         R"({"error":"session limit reached"})",
@@ -2801,6 +2813,11 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
             req.path == "/api/auth/logout" ||
             (req.method == "POST" && req.path == "/api/system/update") ||
             req.path == "/api/system/ndms/interfaces" ||
+            req.path == "/api/observer" ||
+            req.path == "/api/config/history" ||
+            req.path == "/api/connections/traffic" ||
+            req.path == "/api/connections/traffic/day" ||
+            req.path == "/api/runtime/interfaces/ipv6-check" ||
             req.path == "/api/routing/counters" ||
             req.path == "/api/routing/registry-consent";
         if (no_store_sensitive_path ||
@@ -2916,8 +2933,14 @@ ApiServer::ApiServer(const ApiConfig& config) : impl_(std::make_unique<Impl>()) 
             return httplib::Server::HandlerResponse::Unhandled;
         }
         const auto token = cookie_value(req, "keen_pbr_session");
-        const bool valid = state->sessions.contains(token);
-        if (valid) {
+        const auto access = state->sessions.access(token);
+        if (access) {
+            if (!allows_panel_request(*access, req.method, req.path)) {
+                res.status = 403;
+                res.set_header("Cache-Control", "no-store");
+                res.set_content(R"({"error":"observer_session"})", "application/json");
+                return httplib::Server::HandlerResponse::Handled;
+            }
             // Enforced here rather than in each privileged handler. A guard
             // every handler has to remember to call is a guard that a new
             // handler will not have.

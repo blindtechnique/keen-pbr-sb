@@ -4,13 +4,15 @@
 #include "runtime_state_store.hpp"
 
 #include <algorithm>
+#include <ctime>
 
 namespace keen_pbr3 {
 
 // Resolve only from the published firewall, not a pending URLTest winner or
 // tunnel_probe.outbound (the latter seeds a rule when it is first created).
 inline TunnelProbeSetupResult resolve_applied_tunnel_probe_setup(
-    const Config& config, const RuntimeStateSnapshot& runtime) {
+    const Config& config, const RuntimeStateSnapshot& runtime,
+    std::time_t now = std::time(nullptr)) {
     using Refusal = TunnelProbeRefusal;
     if (!config.tunnel_probe || !config.tunnel_probe->enabled.value_or(false)) {
         return {{}, Refusal::disabled};
@@ -28,6 +30,7 @@ inline TunnelProbeSetupResult resolve_applied_tunnel_probe_setup(
     const auto& marks = firewall.get_outbound_marks();
     const auto& rules = *config.route->rules;
     std::optional<std::string> target;
+    std::optional<std::string> notice_tag;
     for (std::size_t index = 0; index < rules.size(); ++index) {
         const auto& rule = rules[index];
         const auto& lists = route_rule_lists(rule);
@@ -37,8 +40,17 @@ inline TunnelProbeSetupResult resolve_applied_tunnel_probe_setup(
         const auto state = std::find_if(states.begin(), states.end(),
             [index](const RuleState& s) { return s.rule_index == index; });
         if (state == states.end() || state->list_names != lists ||
-            state->outbound_tag != rule.outbound || state->action_type != RuleActionType::Mark ||
-            state->fwmark == 0) {
+            state->outbound_tag != rule.outbound) {
+            return {{}, Refusal::route_unavailable};
+        }
+        // A scheduled sibling is harmless only once the firewall has actually
+        // retired it. Never guess a winner while the boundary is publishing.
+        if (!in_route_window(rule.active_window, now)) {
+            if (state->action_type != RuleActionType::Skip)
+                return {{}, Refusal::route_unavailable};
+            continue;
+        }
+        if (state->action_type != RuleActionType::Mark || state->fwmark == 0) {
             return {{}, Refusal::route_unavailable};
         }
         // One host annotation affects both families. Never claim one path
@@ -53,9 +65,22 @@ inline TunnelProbeSetupResult resolve_applied_tunnel_probe_setup(
         }
         if (target && *target != leaf) return {{}, Refusal::ambiguous_list_route};
         target = leaf;
+        if (!notice_tag) notice_tag = state->outbound_tag;
+        else if (*notice_tag != state->outbound_tag) notice_tag->clear();
     }
     if (!target) return {{}, Refusal::no_active_list_route};
-    return resolve_tunnel_probe_setup(config, target);
+    auto result = resolve_tunnel_probe_setup(config, target);
+    if (result.setup && config.outbounds) {
+        const auto& tag = notice_tag && !notice_tag->empty() ? *notice_tag : *target;
+        for (const auto& outbound : *config.outbounds) {
+            if (outbound.tag != tag) continue;
+            const auto& label = outbound.display_name;
+            result.setup->notice_route = label && !label->empty() && label->size() <= 128
+                ? *label : tag;
+            break;
+        }
+    }
+    return result;
 }
 
 } // namespace keen_pbr3

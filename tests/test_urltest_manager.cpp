@@ -555,7 +555,30 @@ TEST_CASE("initial urltest probe commits through the controller callback") {
     CHECK(changes.front().reason ==
           UrltestSelectionChangeReason::initial);
 
+    const auto probe = [&] {
+        manager.trigger_immediate_test("automatic");
+        auto round = commits.pop();
+        return manager.commit_probe_results(round.tag, round.generation, std::move(round.results));
+    };
+    SUBCASE("a slower round resets the streak") {
+        transport->prefer_primary(false);
+        CHECK_FALSE(probe());
+        transport->prefer_primary(true);
+        CHECK_FALSE(probe());
+        CHECK(manager.get_state("automatic")->latency_challenger.empty());
+    }
+    SUBCASE("an outage switches immediately without waiting for a second sample") {
+        transport->set_primary_available(false);
+        REQUIRE(probe());
+        CHECK(manager.get_selected("automatic") == "backup");
+        REQUIRE(changes.size() == 2);
+        CHECK(changes.back().reason == UrltestSelectionChangeReason::previous_unhealthy);
+        return;
+    }
     transport->prefer_primary(false);
+    REQUIRE_FALSE(probe());
+    CHECK(manager.get_selected("automatic") == "primary");
+    CHECK(changes.size() == 1);
     manager.trigger_immediate_test("automatic");
     auto changed = commits.pop();
 
@@ -1315,6 +1338,10 @@ TEST_CASE("urltest deferred selection holds its generation until the asynchronou
         });
     manager_ptr = &manager;
     manager.register_urltest(make_urltest_outbound(), "backup");
+    auto first = commits.pop();
+    REQUIRE_FALSE(manager.commit_probe_results(first.tag, first.generation, std::move(first.results)));
+    REQUIRE(manager.get_selected(first.tag) == "backup");
+    manager.trigger_immediate_test(first.tag);
     auto initial = commits.pop();
     REQUIRE(manager.commit_probe_results(initial.tag, initial.generation,
                                          std::move(initial.results)));
@@ -1385,6 +1412,10 @@ TEST_CASE("urltest deferred rollback keeps its cursor and resumes pending health
         });
     manager_ptr = &manager;
     manager.register_urltest(make_urltest_outbound(), "backup");
+    auto first = commits.pop();
+    REQUIRE_FALSE(manager.commit_probe_results(first.tag, first.generation, std::move(first.results)));
+    REQUIRE(manager.get_selected(first.tag) == "backup");
+    manager.trigger_immediate_test(first.tag);
     auto initial = commits.pop();
     REQUIRE(manager.commit_probe_results(initial.tag, initial.generation,
                                          std::move(initial.results)));
@@ -1418,6 +1449,11 @@ TEST_CASE("urltest deferred rollback keeps its cursor and resumes pending health
     auto trailing = commits.pop();
     CHECK(manager.get_selected(initial.tag) == "backup");
     CHECK(trailing.generation != initial.generation);
+    REQUIRE_FALSE(manager.commit_probe_results(trailing.tag, trailing.generation,
+                                         std::move(trailing.results)));
+    CHECK(manager.get_selected(trailing.tag) == "backup");
+    manager.trigger_immediate_test(trailing.tag);
+    trailing = commits.pop();
     REQUIRE(manager.commit_probe_results(trailing.tag, trailing.generation,
                                          std::move(trailing.results)));
     CHECK(manager.get_selected(initial.tag) == "primary");
@@ -1457,6 +1493,10 @@ TEST_CASE("urltest deferred terminal cannot release a later registration probe")
         });
     manager_ptr = &manager;
     manager.register_urltest(make_urltest_outbound(), "backup");
+    auto first = commits.pop();
+    REQUIRE_FALSE(manager.commit_probe_results(first.tag, first.generation, std::move(first.results)));
+    REQUIRE(manager.get_selected(first.tag) == "backup");
+    manager.trigger_immediate_test(first.tag);
     auto old = commits.pop();
     REQUIRE(manager.commit_probe_results(old.tag, old.generation,
                                          std::move(old.results)));
@@ -1476,6 +1516,11 @@ TEST_CASE("urltest deferred terminal cannot release a later registration probe")
     CHECK(current->probe_inflight);
     CHECK_FALSE(current->selection_pending);
     CHECK(current->selected_outbound == "backup");
+    REQUIRE_FALSE(manager.commit_probe_results(fresh.tag, fresh.generation,
+                                         std::move(fresh.results)));
+    CHECK(manager.get_selected(fresh.tag) == "backup");
+    manager.trigger_immediate_test(fresh.tag);
+    fresh = commits.pop();
     REQUIRE(manager.commit_probe_results(fresh.tag, fresh.generation,
                                          std::move(fresh.results)));
     CHECK(manager.get_state(fresh.tag)->selection_pending);

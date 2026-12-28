@@ -760,7 +760,7 @@ export function SoftwareUpdateCard() {
             ) : null}
             {showUpdateLog ? (
               <details
-                className="space-y-2 rounded-md border p-3"
+                className="min-w-0 space-y-2"
                 open={status?.success !== false || status?.running === true}
               >
                 <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">

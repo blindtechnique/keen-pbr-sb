@@ -442,7 +442,13 @@ TEST_CASE("a concurrent routing test does not enter a second nfqws scan") {
     CHECK(body.at("nfqws").at("matches").empty());
 }
 
-TEST_CASE("nfqws gzip lists are unknown to the bounded text cache") {
+TEST_CASE("nfqws cache accepts complete bounded gzip only") {
+    const unsigned char bytes[] = {31,139,8,0,0,0,0,0,0,10,75,173,72,204,45,200,
+        73,213,75,206,207,229,2,0,245,247,220,128,12,0,0,0};
+    const std::string valid(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+    REQUIRE(nfqws_cached_list_footprint_for_testing(valid).has_value());
+    CHECK_FALSE(nfqws_cached_list_footprint_for_testing(valid + valid).has_value());
+    CHECK_FALSE(nfqws_cached_list_footprint_for_testing(valid.substr(0, 27)).has_value());
     const std::string compressed("\x1f\x8b\x08\x00", 4);
     CHECK_FALSE(nfqws_cached_list_footprint_for_testing(compressed).has_value());
     CHECK(nfqws_cached_list_footprint_for_testing("# empty list\n").has_value());

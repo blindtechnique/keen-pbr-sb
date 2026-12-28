@@ -10,7 +10,7 @@ import type { RoutingTestFirewallCountersScope } from './routingTestFirewallCoun
 import type { RoutingTestFirewallCountersStatus } from './routingTestFirewallCountersStatus';
 
 /**
- * Request-local read-only evidence for the actual realized rule and address family. No periodic collection, counter reset, routing mutation or traffic generation. An unreadable or ambiguous association is not zero traffic. This is not a per-site measurement or proof of connectivity.
+ * Read-only evidence for the actual realized rule and address family. No counter reset, routing mutation or traffic generation. An unreadable or ambiguous association is not zero traffic. This is not a per-site measurement or proof of connectivity.
 
  */
 export interface RoutingTestFirewallCounters {

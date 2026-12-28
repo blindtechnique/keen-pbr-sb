@@ -8,6 +8,17 @@ export function TunnelProbeResult({
   state: TunnelProbeStateResponse
 }) {
   const { t } = useTranslation()
+  const pathResult = (result?: string, code?: number) => {
+    if (result === "redirect") return t("pages.settings.general.probeRedirect", { code })
+    if (code) return "HTTP " + code
+    if (result === "bind") return t("pages.settings.general.probeBind")
+    if (result === "tls") return t("pages.settings.general.probeTls")
+    if (result === "resolve") return t("pages.settings.general.probeResolve")
+    if (result === "connect") return t("pages.settings.general.probeConnect")
+    if (result === "timeout") return t("pages.settings.general.probeTimeout")
+    if (result === "no_response") return t("pages.settings.general.probeSilent")
+    return t("pages.settings.general.probeIpsPending")
+  }
   const routed = state.routed ?? []
   const unknown = state.registry_unknown ?? []
   const heldBack = (state.held_back ?? []).filter(
@@ -33,6 +44,7 @@ export function TunnelProbeResult({
             {t("pages.settings.general.probeIpsTitle")} (
             {state.ip_observations.length})
           </summary>
+          <p>{t("pages.settings.general.probeScope")}</p>
           <ul className="divide-y">
             {state.ip_observations.map((item) => (
               <li
@@ -47,6 +59,14 @@ export function TunnelProbeResult({
                   {item.outbound} ·{" "}
                   {new Date(item.observed_at_ms).toLocaleString()}
                 </p>
+                {(item.direct_result || item.tunnel_result) && (
+                  <p>
+                    {t("pages.settings.general.probePaths", {
+                      direct: pathResult(item.direct_result, item.direct_http),
+                      tunnel: pathResult(item.tunnel_result, item.tunnel_http),
+                    })}
+                  </p>
+                )}
                 <p>
                   {t("pages.settings.general.probeIpsCounts", {
                     count: item.samples,

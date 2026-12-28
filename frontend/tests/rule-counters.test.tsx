@@ -12,10 +12,17 @@ import {
 } from "../src/components/rules/rule-counters"
 import { AdvancedRoutingDiagnostics } from "../src/components/overview/advanced-routing-diagnostics"
 import {
+  counterDevice,
+  counterMatches,
   isRuleCountersResponse,
   runRuleCounters,
   type RuleCountersState,
 } from "../src/components/rules/rule-counters-model"
+import {
+  daySnapshot,
+  deviceSnapshot,
+  trafficBuckets,
+} from "../src/components/rules/traffic-snapshot"
 import { enTranslation } from "../src/i18n/en"
 import { ruTranslation } from "../src/i18n/ru"
 
@@ -78,6 +85,80 @@ async function render(children: ReactNode, language = "ru") {
     <I18nextProvider i18n={i18n}>{children}</I18nextProvider>
   )
 }
+test("Traffic assigns physical rows to one list and never divides or double counts", () => {
+  const shot = response()
+  const rule = shot.rules[0]
+  rule.list_names = ["example", "two"]
+  const sample = rule.ipv4.rules[0]
+  sample.set_name = "kpbr4S_example"
+  rule.ipv4.rules.push({
+    ...sample,
+    set_name: "kpbr4d_two",
+    position: 8,
+    bytes: "17",
+  })
+  rule.ipv4.total = 2
+  expect(
+    trafficBuckets(shot, "list").map((r) => [r.name, r.bytes.toString()])
+  ).toEqual([
+    ["example", "18446744073709551615"],
+    ["two", "17"],
+  ])
+  expect(trafficBuckets(shot, "rule")[0].bytes.toString()).toBe(
+    "18446744073709551632"
+  )
+  rule.ipv4.truncated = true
+  expect(trafficBuckets(shot, "list").every((r) => !r.measured)).toBe(true)
+  rule.ipv4.truncated = false
+  shot.rules.push({ ...rule, rule_index: 1 })
+  expect(trafficBuckets(shot, "list").every((r) => !r.measured)).toBe(true)
+})
+
+test("Daily traffic keeps exact integer totals and rejects a malformed response", () => {
+  const day = {
+    date: "2026-01-03",
+    since: 2,
+    updated: 61,
+    rules_at: 60,
+    partial: false,
+    rules_partial: false,
+    devices: [
+      { source: "a", tx_bytes: "9007199254740992", rx_bytes: "0" },
+      { source: "b", tx_bytes: "9007199254740993", rx_bytes: "0" },
+    ],
+    lists: [],
+    rules: [],
+  }
+  expect(daySnapshot(day)?.devices[0].source).toBe("b")
+  expect(
+    daySnapshot({ ...day, lists: [{ name: "a", bytes: "-4", packets: "2" }] })
+  ).toBeNull()
+  expect(daySnapshot({ ...day, rules_at: -1 })).toBeNull()
+})
+
+test("Missing device counters are not measured zeros", () => {
+  const shot = {
+    snapshot_at: 12,
+    truncated: true,
+    sources: [
+      { source: "192.0.2.1", counted: 0, flows: 4 },
+      {
+        source: "fd00::1",
+        counted: 1,
+        flows: 2,
+        rx_bytes: "9007199254740993",
+        tx_bytes: "0",
+      },
+    ],
+  }
+  expect(deviceSnapshot(shot)?.sources.map((r) => r.source)).toEqual([
+    "fd00::1",
+    "192.0.2.1",
+  ])
+  shot.sources[1].rx_bytes = "-1"
+  expect(deviceSnapshot(shot)).toBeNull()
+})
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (error: Error) => void
@@ -89,6 +170,33 @@ function deferred<T>() {
 }
 
 describe("MET-01 rule counters", () => {
+  test("filters only explicit host rules and preserves shared counters", () => {
+    const row = {
+      ...response().rules[0],
+      source_match: "192.0.2.1/32",
+      list_names: ["one", "two"],
+    }
+    expect(counterMatches(row, "192.0.2.1", "two")).toBe(true)
+    expect(counterMatches(row, "192.0.2.1", "other")).toBe(false)
+    expect(counterMatches(row, "192.0.2.2", "one")).toBe(false)
+    expect(counterDevice("2001:db8::1/128")).toBe("2001:db8::1")
+    for (const spec of [
+      "!192.0.2.1",
+      "192.0.2.1,192.0.2.2",
+      "192.0.2.0/24",
+      "2001:db8::/64",
+      "fd00:::1",
+      "::::",
+    ])
+      expect(counterDevice(spec)).toBeUndefined()
+    expect(
+      isRuleCountersResponse({
+        ...response(),
+        rules: [{ ...row, list_names: [{}] }],
+      })
+    ).toBe(false)
+  })
+
   test("closed and opened idle panel perform no requests", async () => {
     const fetch = spyOn(globalThis, "fetch")
     try {

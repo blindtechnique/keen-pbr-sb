@@ -48,6 +48,7 @@ const simpleFields = new Set([
   "src_port",
   "dest_port",
   "dest_addr",
+  "active_window",
   "failure_policy",
   "fallback_outbound",
 ])
@@ -56,6 +57,7 @@ const simpleFields = new Set([
 // Never reinterpret a subnet or advanced/future selector as one whole device.
 export function deviceRuleAddress(rule: RouteRule): string | undefined {
   if (
+    rule.active_window != null ||
     (rule.list?.length ?? 0) > 0 ||
     rule.proto ||
     rule.dscp != null ||

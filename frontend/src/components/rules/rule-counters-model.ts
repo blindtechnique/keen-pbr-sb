@@ -86,8 +86,49 @@ export function isRuleCountersResponse(
       typeof rule.outbound === "string" &&
       typeof rule.outbound_name === "string" &&
       typeof rule.enabled === "boolean" &&
+      (rule.source_match == null || typeof rule.source_match === "string") &&
+      (rule.list_names == null ||
+        (Array.isArray(rule.list_names) &&
+          rule.list_names.every(
+            (name: unknown) => typeof name === "string"
+          ))) &&
       evidence(rule.ipv4, "ipv4") &&
       evidence(rule.ipv6, "ipv6")
+  )
+}
+
+// Match only explicit single hosts, never distribute the counters of a
+// subnet, exclusion, or comma-separated address group to its members.
+export function counterDevice(source?: string | null) {
+  const match = source?.trim()
+  if (!match || /[!,\s-]/.test(match)) return undefined
+  const [addr, bits = "", ...extra] = match.split("/")
+  if (!addr || extra.length || match.endsWith("/")) return undefined
+  if (addr.includes(":")) {
+    if (!/^[\da-f:]+$/i.test(addr) || (bits && bits !== "128")) return undefined
+    try {
+      return new URL("http://[" + addr + "]/").hostname.slice(1, -1)
+    } catch {
+      return undefined
+    }
+  } else if (
+    !/^(\d{1,3}\.){3}\d{1,3}$/.test(addr) ||
+    addr.split(".").some((part) => Number(part) > 255) ||
+    (bits && bits !== "32")
+  ) {
+    return undefined
+  }
+  return addr
+}
+
+export function counterMatches(
+  rule: RuleCountersResponse["rules"][number],
+  device: string,
+  list: string
+) {
+  return (
+    (!device || counterDevice(rule.source_match) === device) &&
+    (!list || rule.list_names?.includes(list) === true)
   )
 }
 

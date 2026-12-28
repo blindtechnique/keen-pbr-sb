@@ -66,6 +66,8 @@ import {
   protoOptions,
   toRouteRuleDraft,
 } from "@/pages/routing-rules-utils"
+import { RouteWindowEditor } from "@/components/rules/route-window-editor"
+import { validRouteWindow } from "@/lib/route-window"
 import { isSemanticallyDirty } from "@/lib/semantic-dirty"
 import { semanticJsonEqual } from "@/lib/semantic-json"
 import { getTagNameValidationError } from "@/lib/tag-name-validation"
@@ -329,6 +331,9 @@ function RoutingRuleForm({
         clearFormServerErrors(form)
         if (targetUnavailable) {
           return { form: t("common.ruleEditTargetChanged"), fields: {} }
+        }
+        if (!validRouteWindow(value.activeWindow)) {
+          return { form: t("routeWindow.invalid"), fields: {} }
         }
         const displayNameError = validateDisplayName(value.displayName, t)
         if (displayNameError) {
@@ -611,6 +616,15 @@ function RoutingRuleForm({
                 </div>
               </FieldContent>
             </Field>
+          )}
+        </form.Field>
+
+        <form.Field name="activeWindow">
+          {(field) => (
+            <RouteWindowEditor
+              value={field.state.value}
+              onChange={(v) => field.handleChange(v)}
+            />
           )}
         </form.Field>
 

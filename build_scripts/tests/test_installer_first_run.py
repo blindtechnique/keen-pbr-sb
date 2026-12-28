@@ -139,7 +139,7 @@ esac
                 archive.addfile(member, io.BytesIO(data))
 
     def run_shell(self, tail, overrides="", cleanup=False):
-        names = ("cleanup", "read_dns_override_state", "restore_dns_setup", "configure_dns",
+        names = ("step", "done_message", "finish_screen", "cleanup", "read_dns_override_state", "restore_dns_setup", "configure_dns",
                  "ask_dns_setup", "choose_optional_setup", "prepare_first_install_dns", "prepare_first_install_retry",
                  "verify_installed_runtime", "legacy_update_space_check", "install_package_transactionally", "remember_initial_nfqws_config", "configure_nfqws2")
         definitions = self.map_paths("\n".join(function(name) for name in names))
@@ -378,7 +378,7 @@ if [ "$1" = install ]; then
     esac
 fi
 case "$1" in''', 1))
-        tail = SOURCE[SOURCE.index('\nif [ "$UPDATE_ONLY" = "1" ]; then\n    say "Устанавливаю обновление'):]
+        tail = SOURCE.split('\nbootstrap_rescue_helpers\n', 1)[1]
         overrides = f'''
 ask() {{ printf '%s\\n' Y; }}
 choose_sing_box() {{ :; }}
@@ -593,7 +593,7 @@ mv() {
 
     def test_update_only_does_not_prompt_or_configure_dns(self):
         # Execute the actual entrypoint after download/bootstrap boundaries.
-        tail = SOURCE[SOURCE.index('\nif [ "$UPDATE_ONLY" = "1" ]; then\n    say "Устанавливаю обновление'):]
+        tail = SOURCE.split('\nbootstrap_rescue_helpers\n', 1)[1]
         result = self.run_shell(tail, "UPDATE_ONLY=1\ninstall_package_transactionally() { say update-only; }")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.effects_text(), "")

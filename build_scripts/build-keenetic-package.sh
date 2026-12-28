@@ -81,7 +81,11 @@ for dependency in libopenssl libsodium; do
         exit 1
     fi
 done
+case "${PROBE_IP_PUBLIC_KEY:-}" in
+    *[!0-9a-f]*) echo "Invalid IP registry public key" >&2; exit 1 ;;
+esac
 make package/keen-pbr/compile V=s "-j$KEEN_PBR_JOBS" \
+    PROBE_IP_PUBLIC_KEY="${PROBE_IP_PUBLIC_KEY:-}" \
     NINJA="$NINJA_WRAPPER" \
     KEEN_PBR_SRC="$WORKSPACE" \
     KEEN_PBR_FRONTEND_DIST="$FRONTEND_DIST" \

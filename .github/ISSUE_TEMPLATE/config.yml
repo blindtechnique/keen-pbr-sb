@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Сообщить об уязвимости приватно
+    url: https://github.com/blindtechnique/keen-pbr-sb/security/policy
+    about: Не публикуйте уязвимости, ключи или конфигурации в открытых обращениях.
+  - name: Совместимость и диагностика установки
+    url: https://github.com/blindtechnique/keen-pbr-sb/blob/main/docs/compatibility.md
+    about: Сверьте архитектуру Entware и подготовьте безопасный отчёт перед обращением.

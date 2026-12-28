@@ -2,7 +2,10 @@
 
 #include "../src/cache/cache_manager.hpp"
 #include "../src/cmd/test_routing.hpp"
+#include "../src/cmd/terminal.hpp"
+#include "../src/cmd/interactive_menu.hpp"
 #include "../src/daemon/config_store.hpp"
+#include "../src/daemon/routing_probe_evidence.hpp"
 #include "../src/util/blocking_executor.hpp"
 #include "../src/util/bounded_operation_admission.hpp"
 
@@ -33,6 +36,79 @@
 #include <vector>
 
 using namespace keen_pbr3;
+
+TEST_CASE("CLI quick help keeps command names in both languages and honors plain text") {
+    terminal::Style style(-1);
+    CHECK_FALSE(style.tty);
+    style.russian = true;
+    std::ostringstream ru, en;
+    terminal::help(ru, style, "keen-pbr", "example", "/opt/test.json");
+    style.russian = false;
+    terminal::help(en, style, "keen-pbr", "example", "/opt/test.json");
+    CHECK(ru.str().find("Проверка маршрута") != std::string::npos);
+    CHECK(en.str().find("Route checks") != std::string::npos);
+    for (const auto& text : {ru.str(), en.str()}) {
+        CHECK(text.find('\033') == std::string::npos);
+        CHECK(text.find("--source") != std::string::npos);
+        CHECK(text.find("--probe") != std::string::npos);
+        CHECK(text.find("recover-persistent-state") != std::string::npos);
+    }
+}
+
+TEST_CASE("CLI menu uses read-only actions, refreshes and shows a missing service") {
+    terminal::Style style(-1);
+    style.russian = true;
+    std::ostringstream out;
+    std::istringstream answers("3\n2\nhttps://bad.example\n2\nexample.org\n\n1\n\n6\n0\n");
+    int checks = 0;
+    std::vector<terminal::Action> actions;
+    std::string chosen;
+    const auto rc = terminal::menu(answers, out, style, "3.5.0", {"alpha", "stable"},
+        [&] {
+            if (!checks++) return doctor::unavailable("3.5.0");
+            return doctor::Report{{{"diagnosis", "ok"}, {"runtime", "running"},
+                {"active", true}, {"backend", "iptables"}, {"chain", true}, {"prerouting", true}}, 0};
+        },
+        [&](terminal::Action action, const std::string& address) {
+            actions.push_back(action);
+            if (action == terminal::Action::route) chosen = address;
+        });
+    CHECK(rc == 0);
+    const std::vector<terminal::Action> want{terminal::Action::route,
+                                           terminal::Action::status, terminal::Action::help};
+    CHECK(actions == want);
+    CHECK(chosen == "example.org");
+    CHECK(checks >= 2);
+    CHECK(out.str().find("нет ответа") != std::string::npos);
+    CHECK(out.str().find("без ошибок") != std::string::npos);
+    CHECK(out.str().find("Канал: Alpha   Обновления: Stable") != std::string::npos);
+    CHECK(out.str().find('\033') == std::string::npos);
+    CHECK_FALSE(terminal::interactive(2));
+}
+
+TEST_CASE("CLI menu never changes panel access on EOF or without confirmation") {
+    terminal::Style style(-1);
+    std::ostringstream out;
+    std::vector<terminal::Action> actions;
+    const auto run = [&](const char* input) {
+        std::istringstream answers(input);
+        terminal::menu(answers, out, style, "test", {}, [] { return doctor::unavailable("test"); },
+            [&](terminal::Action action, const auto&) { actions.push_back(action); });
+    };
+    run("5\n");
+    run("5\n\n0\n");
+    run("5\nn\n0\n");
+    CHECK(actions.empty());
+#ifdef WITH_API
+    run("4\n\n5\nд\n0\n");
+    REQUIRE(actions.size() == 2);
+    CHECK(actions[0] == terminal::Action::access);
+    CHECK(actions[1] == terminal::Action::password);
+#else
+    run("5\ny\n0\n");
+    CHECK(actions.empty());
+#endif
+}
 
 namespace {
 
@@ -416,6 +492,13 @@ TEST_CASE("compute_test_routing resolves domain through configured system resolv
     CHECK(result.entries[1].ip == "2001:db8::53");
     CHECK(result.entries[0].expected_rule_index == 0U);
     CHECK(result.entries[1].expected_rule_index == 1U);
+    const auto payload = routing_cli_payload(result);
+    CHECK(payload.at("dns_server") == server.address());
+    CHECK(payload.at("dns_unresolved").empty());
+    CHECK(payload.at("entries")[0].at("list_matches").size() == 2);
+    CHECK(payload.at("entries")[0].at("candidates").size() == 2);
+    CHECK(payload.at("entries")[1].at("candidates").size() == 1);
+    CHECK(payload.dump().find(temp_dir.string()) == std::string::npos);
     CHECK_FALSE(result.dns_error.has_value());
     REQUIRE(result.rule_diagnostics.size() == 2);
     const auto& ip_diagnostic = result.rule_diagnostics[0];
@@ -944,6 +1027,132 @@ TEST_CASE("test-routing uses the published destination family mark and leaf") {
     std::filesystem::remove_all(temp_dir);
 }
 
+TEST_CASE("probe provenance and CLI trace use the exact list, file and matched suffix") {
+    Config config;
+    config.tunnel_probe.emplace();
+    config.tunnel_probe->list = "auto-test";
+    config.lists.emplace();
+    auto& file = (*config.lists)["auto-test"].file;
+    file = "/sample/domains";
+    TunnelProbeReport report;
+    report.list_name = "auto-test";
+    report.list_file = "/sample/domains";
+    report.outbound = "past-exit";
+    report.routed = {"example.org"};
+    publish_tunnel_probe_report(report);
+    publish_tunnel_probe_report({});
+
+    TestRoutingResult result;
+    result.target = "www.example.org";
+    result.is_domain = true;
+    result.resolved_ips = {"192.0.2.1"};
+    result.dns_source = "configured_resolver";
+    result.dns_server = "192.0.2.53";
+    result.dns_unresolved = {"IPv6"};
+    auto& row = result.entries.emplace_back();
+    row.ip = result.resolved_ips.front();
+    row.ok = true;
+    row.group_member = "current-exit";
+    row.list_matches = {{"manual", "www.example.org"}, {"auto-test", "example.org"}};
+    attach_probe_evidence(result, config);
+    CHECK(result.probe_list == "auto-test");
+    CHECK(row.probe_reason == "registry");
+    CHECK(row.probe_outbound == "past-exit");
+    const auto payload = routing_cli_payload(result);
+    CHECK(payload.dump().find("/sample/") == std::string::npos);
+    std::ostringstream capture;
+    auto* out = std::cout.rdbuf(capture.rdbuf());
+    const int status = run_test_routing_command(nlohmann::json{{"result", payload}});
+    std::cout.rdbuf(out);
+    CHECK(status == 0);
+    CHECK(capture.str().find("DNS: 192.0.2.53; unresolved IPv6") != std::string::npos);
+    CHECK(capture.str().find("List: manual via www.example.org") != std::string::npos);
+    CHECK(capture.str().find("tunnel answered (past-exit), registry confirmed") != std::string::npos);
+    CHECK(capture.str().find("Published group member: current-exit") != std::string::npos);
+
+    report.registry_required = false;
+    publish_tunnel_probe_report(report);
+    attach_probe_evidence(result, config);
+    CHECK(row.probe_reason == "connectivity");
+    row.list_matches.back().via = "www.example.org";
+    attach_probe_evidence(result, config);
+    CHECK(row.probe_reason == "membership");
+    CHECK_FALSE(row.probe_outbound);
+    row.list_matches.back().via = "example.org";
+    file = "/sample/different";
+    attach_probe_evidence(result, config);
+    CHECK(row.probe_reason == "membership");
+    CHECK_FALSE(row.probe_outbound);
+    config.tunnel_probe.reset();
+    attach_probe_evidence(result, config);
+    CHECK_FALSE(result.probe_list);
+    CHECK_FALSE(row.probe_reason);
+    publish_tunnel_probe_report({});
+}
+
+TEST_CASE("published mark identifies active group member per family, never a later selection") {
+    const auto temp = make_temp_dir();
+    CacheManager cache(temp / "cache");
+    cache.ensure_dir();
+    Config config = build_test_config();
+    Outbound a, b, group;
+    a.tag = "path4";
+    a.type = OutboundType::TABLE;
+    a.table = 100;
+    b = a;
+    b.tag = "path6";
+    b.table = 101;
+    group.tag = "pool";
+    group.type = OutboundType::URLTEST;
+    group.outbound_groups.emplace();
+    group.outbound_groups->emplace_back().outbounds = {a.tag, b.tag};
+    config.outbounds = std::vector<Outbound>{a, b, group};
+    RouteRule rule;
+    rule.outbound = group.tag;
+    config.route = RouteConfig{};
+    config.route->rules = std::vector<RouteRule>{rule};
+    const OutboundMarkMap marks{{a.tag, 0x30000}, {b.tag, 0x40000}};
+    RuleState state;
+    state.rule_index = 0;
+    state.outbound_tag = group.tag;
+    state.action_type = RuleActionType::Mark;
+    state.fwmark = marks.at(a.tag);
+    state.fwmark_ipv6 = marks.at(b.tag);
+    std::string mismatch;
+    SUBCASE("two members") {}
+    SUBCASE("IPv6 mark outside the group") {
+        config.outbounds->back().outbound_groups->front().outbounds = {a.tag};
+        mismatch = b.tag;
+    }
+    SUBCASE("IPv4 mark outside the group") {
+        config.outbounds->back().outbound_groups->front().outbounds = {b.tag};
+        mismatch = a.tag;
+    }
+    SUBCASE("IPv4 mark no longer allocated") {
+        state.fwmark = 0xff0000;
+        mismatch = "(unknown)";
+    }
+    const std::vector<RuleState> states{state};
+    for (bool v6 : {false, true}) {
+        const auto result = compute_test_routing(config, cache,
+            v6 ? "2001:db8::11" : "203.0.113.1", &states, std::nullopt,
+            FirewallBackend::iptables, {}, &marks);
+        REQUIRE(result.entries.size() == 1);
+        const auto& row = result.entries.front();
+        if (v6 ? mismatch == b.tag : (!mismatch.empty() && mismatch != b.tag)) {
+            CHECK(row.actual_outbound == mismatch);
+            CHECK_FALSE(row.group_member);
+            CHECK_FALSE(row.ok);
+        } else {
+            CHECK(row.group_member == (v6 ? b.tag : a.tag));
+            CHECK(row.ok);
+            CHECK(routing_cli_payload(result).at("entries")[0].at("group_member") ==
+                  (v6 ? b.tag : a.tag));
+        }
+    }
+    std::filesystem::remove_all(temp);
+}
+
 TEST_CASE("test-routing list lookups stay on one cache generation") {
     const auto temp_dir = make_temp_dir();
     const auto slow_file = temp_dir / "slow-local-list.txt";
@@ -1255,6 +1464,58 @@ TEST_CASE("compute_test_routing uses captured nft backend and realized names by 
     std::filesystem::remove_all(temp_dir);
 }
 
+TEST_CASE("device routing uses source selectors, DNS priorities and one address family") {
+    const auto temp = make_temp_dir();
+    CacheManager cache(temp);
+    cache.ensure_dir();
+    auto config = build_test_config();
+    TestDnsServer server({"10.0.0.53"}, {"2001:db8::53"});
+    config.dns->system_resolver.emplace().address = server.address();
+    auto& enforcement = config.dns->client_dns_enforcement.emplace();
+    enforcement.enabled = true;
+    enforcement.only_clients = std::vector<std::string>{"192.168.1.44"};
+    auto& assignment = enforcement.device_servers.emplace().emplace_back();
+    assignment.client = "192.168.1.44";
+    assignment.server = "secure";
+    RouteRule phone;
+    phone.src_addr = "192.168.1.44/32";
+    phone.outbound = "tunnel";
+    config.route.emplace().rules = std::vector<RouteRule>{phone};
+    const std::vector<RuleState> states;
+    auto test = [&](std::string ip) {
+        return compute_test_routing(config, cache, "www.example.com", &states, {},
+                                    FirewallBackend::iptables, {}, nullptr, ip);
+    };
+    auto selected = test(assignment.client);
+    REQUIRE(selected.entries.size() == 1);
+    CHECK(selected.entries.front().expected_outbound == "tunnel");
+    CHECK(selected.client_dns_scope == "device");
+    CHECK(selected.client_dns_servers == std::vector<std::string>{"secure"});
+    CHECK(selected.rule_diagnostics.front().rule.src_addr == phone.src_addr);
+    auto other = test("192.168.1.45");
+    REQUIRE(other.entries.size() == 1);
+    CHECK(other.entries.front().expected_outbound == "(default)");
+    CHECK(other.client_dns_scope == "unmanaged");
+    const auto v6 = test("2001:db8::44");
+    REQUIRE(v6.resolved_ips.size() == 1);
+    CHECK(v6.resolved_ips.front() == "2001:db8::53");
+    CHECK(v6.entries.front().expected_outbound == "(default)");
+    CHECK(v6.dns_unresolved.empty());
+    CHECK_THROWS(compute_test_routing(config, cache, "2001:db8::53", &states, {},
+                                     FirewallBackend::iptables, {}, nullptr, "192.168.1.44"));
+    (*config.lists)["sites"].domains = std::vector<std::string>{"example.com"};
+    auto& binding = config.dns->rules.emplace().emplace_back();
+    binding.list = {"sites"};
+    binding.server = "list-resolver";
+    CHECK(test(assignment.client).client_dns_servers == std::vector<std::string>{"list-resolver"});
+    auto& direct = config.dns->servers.emplace().emplace_back();
+    direct.tag = "pinned";
+    direct.domains = std::vector<std::string>{"www.example.com"};
+    CHECK(test(assignment.client).client_dns_servers == std::vector<std::string>{"pinned"});
+    CHECK_THROWS(test("192.168.1.44/24"));
+    std::filesystem::remove_all(temp);
+}
+
 TEST_CASE("test-routing reports packet selectors as insufficient context") {
     const auto temp_dir = make_temp_dir();
     const auto bin_dir = temp_dir / "bin";
@@ -1417,6 +1678,22 @@ TEST_CASE("test-routing keeps active config aligned with live rule state when a 
     CHECK(result.entries.front().expected_outbound != "draft-vpn");
     CHECK(result.entries.front().ok);
     std::filesystem::remove_all(temp_dir);
+}
+
+TEST_CASE("CLI trace preserves origin and timings without printing private URLs") {
+    TestRoutingResult result;
+    result.client_dns_scope = "device";
+    CHECK(routing_cli_payload(result).at("client_dns_scope") == "device");
+    CHECK_FALSE(routing_cli_payload(result).contains("http_probe"));
+    result.client_dns_scope.reset();
+    auto& probe = result.http_probe.emplace();
+    probe.url = "https://example.com/?private=1";
+    probe.http_status = 204;
+    probe.elapsed_ms = 25;
+    const auto payload = routing_cli_payload(result);
+    CHECK(payload.at("http_probe").at("http_status") == 204);
+    CHECK(payload.at("http_probe").at("elapsed_ms") == 25);
+    CHECK(payload.dump().find("private") == std::string::npos);
 }
 
 TEST_CASE("daemon test-routing response is rendered as a human-readable table") {

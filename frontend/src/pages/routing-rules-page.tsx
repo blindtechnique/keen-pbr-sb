@@ -1,5 +1,6 @@
 import { Plus, Save, SparklesIcon } from "lucide-react"
 import { useMemo, useState } from "react"
+import { routeWindowLabel } from "@/lib/route-window"
 import { useTranslation } from "react-i18next"
 import { useLocation } from "wouter"
 
@@ -624,6 +625,12 @@ function getRouteRuleRow(
   outboundDisplayNames: ReadonlyMap<string, string> = new Map()
 ) {
   const conditions = [
+    {
+      label: t("routeWindow.label"),
+      value: rule.active_window
+        ? routeWindowLabel(rule.active_window, t("routeWindow.days").split(" "))
+        : undefined,
+    },
     {
       label: t("pages.routingRules.criteriaLabels.lists"),
       value: formatListReferenceLabels(rule.list ?? [], lists),

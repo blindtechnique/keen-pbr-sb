@@ -123,7 +123,10 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
         source_result.source && !source.isp_interface.empty() && source.isp_interface != setup.interface;
     const auto now_ip = ip_active ? io_.clock_unix_ms() : 0U;
     const auto ip_context = key + (setup.ip_observe_only ? "\nobserve" : "\nstrict");
-    if (!ip_active || ip_context_ != ip_context) ips_.reset();
+    if (!ip_active || ip_context_ != ip_context) {
+        ips_.reset();
+        single_probe_ip_turn_ = false;
+    }
     ip_context_ = ip_context;
     ips_.expire(now_ip);
     if (source_result.source) {
@@ -218,8 +221,33 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
         }
     }
 
+    const auto allowed = [](const auto& routed, const auto& never,
+                            const std::string& host, const std::string& ip) {
+        return !nfqws::match_hostlist(never, host) &&
+               std::find(never.begin(), never.end(), ip) == never.end() &&
+               std::find(routed.begin(), routed.end(), ip) == routed.end();
+    };
+    IpObservation* item = nullptr;
+    if (ip_active && !ips_.rows().empty()) {
+        const auto routed = parse_host_list_file(*existing);
+        const auto never = parse_host_list_file(*excluded);
+        item = ips_.next(now_ip, [&](const IpObservation& row) {
+            return allowed(routed, never, row.host, row.address) &&
+                   !local_probe_endpoint(config, row.address);
+        });
+    }
+    // Reserve at most one slot for a due IP. With a single slot alternate
+    // with the domain queue, whose existing review/retry rotation is preserved.
     std::size_t candidate_budget = setup.max_probes_per_pass;
-    bool review_this_pass = !due_reviews.empty();
+    if (item && candidate_budget) {
+        if (candidate_budget > 1 || (due_reviews.empty() && (!scan_ || !scan_->has_runnable_candidate()))) {
+            --candidate_budget;
+        } else {
+            if (single_probe_ip_turn_) --candidate_budget;
+            single_probe_ip_turn_ = !single_probe_ip_turn_;
+        }
+    }
+    bool review_this_pass = candidate_budget && !due_reviews.empty();
     if (review_this_pass && candidate_budget == 1U && scan_ && scan_->has_runnable_candidate()) {
         review_this_pass = single_probe_review_turn_;
         single_probe_review_turn_ = !single_probe_review_turn_;
@@ -306,26 +334,17 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
         if (setup.require_registry_confirmation && io_.registry_status)
             outcome.registry = io_.registry_status();
     }
-    // Domain probes and review take priority. IP comparisons can only
-    // consume one unused slot; they never expand the per-pass budget.
     std::optional<IpProbeTarget> promote;
-    const auto allowed = [](const auto& routed, const auto& never,
-                            const std::string& host, const std::string& ip) {
-        return !nfqws::match_hostlist(never, host) &&
-               std::find(never.begin(), never.end(), ip) == never.end() &&
-               std::find(routed.begin(), routed.end(), ip) == routed.end();
-    };
     if (ip_active && !outcome.target_changed && target_is_current()) {
-        IpObservation* item = nullptr;
-        if (outcome.probed < setup.max_probes_per_pass && !ips_.rows().empty()) {
-            const auto routed = parse_host_list_file(*existing);
-            const auto never = parse_host_list_file(*excluded);
-            item = ips_.next(now_ip, [&](const IpObservation& row) {
-                return allowed(routed, never, row.host, row.address) &&
-                       !local_probe_endpoint(config, row.address);
-            });
+        // Exclusions may have changed during the domain checks.
+        if (item && outcome.probed < setup.max_probes_per_pass) {
+            std::lock_guard<std::mutex> guard(tunnel_probe_list_io_mutex());
+            const auto current = read_limited(setup.list_file);
+            const auto never = read_limited(setup.exclude_file);
+            if (!current || !never || !allowed(parse_host_list_file(*current),
+                    parse_host_list_file(*never), item->host, item->address)) item = nullptr;
         }
-        if (item) {
+        if (item && outcome.probed < setup.max_probes_per_pass) {
             DifferentialProbeRequest req;
             req.url = "https://" + item->host + "/";
             req.direct = {0, source.isp_interface};

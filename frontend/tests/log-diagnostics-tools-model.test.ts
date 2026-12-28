@@ -47,11 +47,11 @@ describe("log diagnostics collector", () => {
     releaseRequests?.()
     const bundle = await collecting
 
-    expect(bundle.format_version).toBe(1)
+    expect(bundle.format_version).toBe(2)
     expect(bundle.generated_at).toBe("2026-07-26T10:11:12.000Z")
     expect(bundle.privacy).toEqual({
       list_contents_redacted: true,
-      contains_log_lines: true,
+      contains_log_lines: false,
     })
     expect(Object.keys(bundle.sections)).toEqual(
       Object.keys(LOG_DIAGNOSTICS_ENDPOINTS)
@@ -60,7 +60,7 @@ describe("log diagnostics collector", () => {
       ok: true,
       endpoint: "/api/system/router",
       http_status: 200,
-      data: { endpoint: "/api/system/router" },
+      data: { available: null, arch: "unknown" },
     })
   })
 
@@ -90,20 +90,9 @@ describe("log diagnostics collector", () => {
     const redacted = await collectLogDiagnostics({ fetcher })
     expect(redacted.sections.config).toMatchObject({
       ok: true,
-      data: {
-        config: {
-          lists: {
-            private_list: {
-              url: "<redacted>",
-              domains: ["<redacted>"],
-              ip_cidrs: ["<redacted>"],
-              refresh_interval: "1d",
-            },
-          },
-        },
-      },
+      data: { list_count: 1 },
     })
-
+    expect(JSON.stringify(redacted)).not.toContain("private")
     const complete = await collectLogDiagnostics({
       fetcher,
       includeListContents: true,
@@ -112,17 +101,11 @@ describe("log diagnostics collector", () => {
     expect(complete.sections.config).toMatchObject({
       ok: true,
       data: {
-        config: {
-          lists: {
-            private_list: {
-              url: "https://example.test/private.txt",
-              domains: ["private.example"],
-              ip_cidrs: ["10.0.0.0/8"],
-            },
-          },
-        },
+        lists: [{ domains: ["private.example"], ip_cidrs: ["10.0.0.0/8"] }],
       },
     })
+    expect(JSON.stringify(complete)).not.toContain("private_list")
+    expect(JSON.stringify(complete)).not.toContain("private.txt")
   })
 
   test("times out one stalled endpoint without blocking the remaining bundle", async () => {
@@ -143,7 +126,7 @@ describe("log diagnostics collector", () => {
       ok: false,
       endpoint: "/api/health/routing",
       http_status: null,
-      error: "Request timed out after 5 ms",
+      error: "timeout",
     })
     expect(bundle.sections.service_health).toMatchObject({ ok: true })
   })
@@ -171,7 +154,7 @@ describe("log diagnostics collector", () => {
       http_status: 200,
       data: {
         tracked: 1,
-        tasks: [{ label: "resolver_hash_refresh" }],
+        tasks: [{ last_duration_ms: null, last_outcome: "unknown" }],
       },
     })
   })
@@ -191,8 +174,7 @@ describe("log diagnostics collector", () => {
       ok: false,
       endpoint: "/api/diagnostics/tasks",
       http_status: 503,
-      error: "metrics unavailable",
-      details: { error: "metrics unavailable" },
+      error: "http_error",
     })
   })
 
@@ -214,7 +196,7 @@ describe("log diagnostics collector", () => {
       ok: false,
       endpoint: "/api/diagnostics/tasks",
       http_status: null,
-      error: "Request timed out after 5 ms",
+      error: "timeout",
     })
     expect(bundle.sections.router).toMatchObject({ ok: true })
   })
@@ -240,25 +222,24 @@ describe("log diagnostics collector", () => {
       ok: false,
       endpoint: "/api/health/routing",
       http_status: null,
-      error: "connection reset",
+      error: "request_failed",
     })
     expect(bundle.sections.transports).toEqual({
       ok: false,
       endpoint: "/api/transports",
       http_status: 503,
-      error: "transport manager unavailable",
-      details: { error: "transport manager unavailable" },
+      error: "http_error",
     })
     expect(bundle.sections.logs).toMatchObject({
       ok: false,
-      endpoint: "/api/logs?lines=5000",
+      endpoint: "/api/logs?lines=1",
       http_status: 200,
     })
-    expect(bundle.sections.config).toEqual({
+    expect(bundle.sections.config).toMatchObject({
       ok: true,
       endpoint: "/api/config",
       http_status: 200,
-      data: { ok: true },
+      data: { list_count: 0 },
     })
   })
 })

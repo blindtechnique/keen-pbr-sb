@@ -537,6 +537,41 @@ std::vector<std::string> normalized_values(
     return values;
 }
 
+// Only an explicit catalogue selection may extend an installed list. Keep
+// user aliases, extra entries, detours and DNS; never restore a removed source.
+void update_kinowatch_list(const ParsedPreset& preset, ListConfig& list) {
+    if ((preset.id != "kinopub" && preset.id != "kinopub-core") ||
+        !list.domains || list.file || list.url != preset.url) {
+        return;
+    }
+    constexpr std::array<const char*, 3> posters{
+        "m.staticpop.net", "m.teleos.club", "media.srvkp.com"};
+    auto& domains = *list.domains;
+    const auto contains = [&domains](const std::string& value) {
+        return std::find(domains.begin(), domains.end(), value) != domains.end();
+    };
+    for (const auto& domain : preset.domains) {
+        if (std::find(posters.begin(), posters.end(), domain) == posters.end() &&
+            !contains(domain)) {
+            return; // A domain from the previous package was removed.
+        }
+    }
+    const bool original_name =
+        preset.id == "kinopub"
+            ? list.display_name == "Kino.pub" || list.display_name == "KinoPub"
+            : list.display_name == "Kino.pub (без CDN)" ||
+                  list.display_name == "KinoPub (без CDN)" ||
+                  list.display_name == "Kino.pub (without CDN)";
+    if (original_name) list.display_name = preset.name;
+    for (const std::string host : posters) {
+        if (!contains(host) && !contains(host.substr(host.find('.') + 1)) &&
+            std::find(preset.domains.begin(), preset.domains.end(), host) !=
+                preset.domains.end()) {
+            domains.push_back(host);
+        }
+    }
+}
+
 bool legacy_list_matches_preset(const ListConfig& list,
                                 const ParsedPreset& preset) {
     if (preset.url.has_value()) {
@@ -1952,6 +1987,12 @@ CatalogSetupPlan plan_catalog_setup(
                 // Preserve aliases, refresh routing and every other source
                 // field. The allowlist above proves only this URL transition.
                 lists.at(*item.existing_technical_id).url = preset.url;
+            } else if (active_list.catalog_identity == item.catalog_identity &&
+                       catalog_snapshot.is_object() &&
+                       catalog_snapshot.contains("source") &&
+                       catalog_snapshot.at("source") == "bundled") {
+                update_kinowatch_list(
+                    preset, lists.at(*item.existing_technical_id));
             }
             const auto& list =
                 lists.at(*item.existing_technical_id);

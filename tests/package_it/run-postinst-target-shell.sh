@@ -63,6 +63,7 @@ cp /opt/etc/keen-pbr/local.lst /opt/var/run/package-it-local.before
 
 for helper in \
     portable-stat.sh \
+    nfqws-observer-update.sh \
     rescue-update.sh \
     rescue-startup-guard.sh \
     update-lock.sh; do
