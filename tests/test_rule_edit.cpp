@@ -74,6 +74,26 @@ TEST_CASE("routing schedule respects weekdays, UTC offsets and overnight edges")
         CHECK_FALSE(RouteWindow::parse(invalid).has_value());
 }
 
+TEST_CASE("draftless batch reuses DNS only for independent existing list exits") {
+    auto base = switch_fixture();
+    base.lists->emplace("second", base.lists->at("sites"));
+    base.route->rules->back().list = std::vector<std::string>{"second"};
+    auto next = base;
+    for (auto& rule : *next.route->rules) rule.outbound = "vpn";
+    CHECK(rule_edit::switched_list_count(base, next) == 2);
+    CHECK(rule_edit::switched_list_count(next, base) == 2);
+    CHECK_FALSE(rule_edit::single_list_switch(base, next));
+    auto& first = next.route->rules->front();
+    SUBCASE("identity") { first.id = "new"; }
+    SUBCASE("unknown exit") { first.outbound = "unknown"; }
+    SUBCASE("second list") { first.list->push_back("second"); }
+    SUBCASE("source") { next.lists->at("second").domains->emplace_back("changed.example"); }
+    SUBCASE("scope") { first.src_addr = "192.0.2.1"; }
+    SUBCASE("reorder") { std::swap(first, next.route->rules->back()); }
+    SUBCASE("resolvers") { next.dns.emplace(); }
+    CHECK(rule_edit::switched_list_count(base, next) == 0);
+}
+
 TEST_CASE("single exit shortcut rejects an extra field on either rule") {
     const auto base = switch_fixture();
     auto switched = base;

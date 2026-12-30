@@ -49,7 +49,7 @@ class DiscordProfileTest(unittest.TestCase):
             self.assertNotIn("_exp", text)
 
     def test_discord_additions_preserve_nonexperimental_snapshot(self):
-        # Frozen immediately before the third Discord candidate was added.
+        # Snapshot excludes Discord additions; includes the two new media fallbacks.
         # Comparing only two outputs of the same generator would miss an
         # accidental simultaneous change to a shared tier or queue setting.
         def previous_assignments(values):
@@ -62,10 +62,10 @@ class DiscordProfileTest(unittest.TestCase):
             normalized["TCP_PORTS"] = [",".join(p for p in ports.split(",") if p != "853")]
             return hashlib.sha256(json.dumps(normalized, sort_keys=True).encode()).hexdigest()
         self.assertEqual(previous_assignments(self.base_values),
-                         "59c47638497d1cd939eb6558bc6df1f55a6dd2377be147131e85ba91480993d2")
+                         "807901dfcd4a01bae3f6c4edf98498ce2b797c8c86db0a53a4e09d1a563971a6")
         for profile, expected in (
             ("01 safe", "8bc7781faac5b819b6080e39840dbc4c747e89a87d784236eeaf2319c3c14d44"),
-            ("02 balanced", "8c3cc594ecc2abf5db0644b46f28a300b049741827d39045c705c69c36674fa1"),
+            ("02 balanced", "d5ab6ee61898911e9ad5a0471552319e751fce6b45241c755facb3b75b08f3b3"),
         ):
             text, _ = self.gen["build"](profile, self.gen["PROFILES"][profile])
             self.assertEqual(previous_assignments(self.gate["parse_shell_assignments"](text)), expected, profile)
@@ -160,8 +160,8 @@ class DiscordProfileTest(unittest.TestCase):
         ):
             self.assertNotEqual(revisions.pop(key), old, key)
         self.assertEqual(revisions, {
-            "gv_tcp": "4b9e6ce0a92975fd", "yt_tcp": "96b488aa125cd228",
-            "yt_quic": "91b4ca6d3577b68d",
+            "gv_tcp": "bbed62f4c4ee5183", "yt_tcp": "96b488aa125cd228",
+            "yt_quic": "223d3a6189f6c216",
         })
 
     def test_experiment_is_packaged_and_part_of_generator_parity(self):

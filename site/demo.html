@@ -16,7 +16,8 @@
   </header>
   <main>
     <h1>Правила маршрутизации</h1>
-    <p>Учебная панель с вымышленными данными. Изменения действуют только на этой странице.</p>
+    <p>Проверьте, почему на телефоне и телевизоре один сайт открывается по-разному. Данные вымышлены. Демо не подключается к роутеру и сбрасывается при перезагрузке.</p>
+    <noscript>Чтобы менять правила в демо, включите JavaScript в браузере.</noscript>
     <div class="columns">
       <section>
         <h2>Порядок правил</h2>
@@ -33,7 +34,8 @@
           <option value="wan">Напрямую</option>
           <option value="skip">Правило выключено</option>
         </select>
-        <p>Остальные соединения идут напрямую.</p>
+        <label class="toggle"><input id="evening" type="checkbox"> Для «Видео» только с 19:00 до 01:00 ежедневно</label>
+        <p>Вне расписания действует следующее подходящее правило. Здесь это прямой выход.</p>
         <div class="actions">
           <button type="button" id="reset">Сбросить демо</button>
           <button type="button" id="apply" disabled>Применить</button>
@@ -51,6 +53,14 @@
           <option value="video">video.example · список «Видео»</option>
           <option value="news">news.example</option>
         </select>
+        <label for="time">Время в часовом поясе правила (UTC+3)</label>
+        <select id="time">
+          <option value="20:00">20:00 · вечер</option>
+          <option value="00:30">00:30 · после полуночи</option>
+          <option value="01:00">01:00 · конец интервала</option>
+          <option value="12:00">12:00 · день</option>
+          <option value="19:00">19:00 · начало интервала</option>
+        </select>
         <label class="toggle"><input id="down" type="checkbox"> Имитировать отказ основного VPN</label>
         <output aria-live="polite">
           <b id="route"></b>
@@ -62,7 +72,9 @@
     <details>
       <summary>Как проверить приоритет правил?</summary>
       <p>Для телевизора выберите «Напрямую» и примените. Сайт video.example пойдёт через обычное подключение. Переключите проверку на телефон: для него сработает правило списка. Теперь имитируйте отказ VPN — в группе будет выбран резервный туннель.</p>
+      <p>Чтобы проверить расписание, включите ограничение для «Видео» и примените. На телефоне сравните 00:30 и 01:00. В час ночи правило уже не действует.</p>
     </details>
+    <!-- pages-navigation -->
   </main>
 </body>
 </html>

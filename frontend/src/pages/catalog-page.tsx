@@ -50,6 +50,8 @@ import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useSectionTab } from "@/hooks/use-section-tab"
 import { useCatalogNavigation } from "@/hooks/use-catalog-navigation"
+import { getRuleEditHref } from "@/lib/rule-route"
+import { getDnsServerDisplayName } from "@/lib/dns-display"
 import { catalogNavigationOptions } from "@/lib/catalog-navigation"
 import { OperationErrorMessage } from "@/components/shared/operation-error-message"
 import { formatCatalogRefreshTimestamp } from "@/lib/catalog-refresh-timestamp"
@@ -84,6 +86,7 @@ import {
 import {
   createCatalogSetupIntent,
   resolveCatalogDestination,
+  setCatalogRoute,
   updateCatalogSetupRuleName,
   updateCatalogSetupSelectionName,
   type CatalogSetupIntent,
@@ -329,16 +332,14 @@ export function CatalogPage() {
   const previewMutation = useMutation({
     mutationFn: previewCatalogSetup,
     onSuccess: (preview, requestedIntent) => {
-      if (
-        JSON.stringify(requestedIntent) !==
-        JSON.stringify(setupIntentRef.current)
-      ) {
+      if (requestedIntent !== setupIntentRef.current) {
         return
       }
       setSetupPreview(preview)
       setAcceptWarnings(false)
     },
-    onError: (error: ApiError) => {
+    onError: (error: ApiError, requestedIntent) => {
+      if (requestedIntent !== setupIntentRef.current) return
       const repairTarget = getCatalogSetupRepairTarget(error)
       if (repairTarget === "route") {
         void queryClient.invalidateQueries({ queryKey: queryKeys.config() })
@@ -368,6 +369,7 @@ export function CatalogPage() {
       }),
     onSuccess: async () => {
       setSelected(new Set())
+      setDestination("")
       window.history.replaceState(null, "", window.location.href)
       setupIntentRef.current = null
       setSetupIntent(null)
@@ -435,6 +437,18 @@ export function CatalogPage() {
     () => resolveCatalogInstallStates(presets, configuredLists),
     [presets, configuredLists]
   )
+  const installedIds = new Set<string>()
+  for (const id of selected) {
+    const state = installStateByPresetId.get(id)
+    if (state?.primaryListId) installedIds.add(state.primaryListId)
+    for (const companion of state?.companionListIds ?? [])
+      installedIds.add(companion)
+  }
+  const routeEditors = (config?.route?.rules ?? []).flatMap((rule, index) =>
+    rule.list?.some((id) => installedIds.has(id)) ? [{ rule, index }] : []
+  )
+  const hasRoutes = routeEditors.length > 0 && selectedMode === "route"
+
   const selectedAncestorByPresetId = useMemo(
     () => resolveCatalogAncestorMap(presets, selected),
     [presets, selected]
@@ -515,6 +529,17 @@ export function CatalogPage() {
     navigate(path, options)
   }
 
+  const cancelPreview = () => {
+    if (applyMutation.isPending) return
+    setupIntentRef.current = null
+    previewMutation.reset()
+    applyMutation.reset()
+    setSetupIntent(null)
+    setSetupPreview(null)
+    setAcceptWarnings(false)
+    setDestination("")
+  }
+
   const openAddDialog = () => {
     if (!config || selected.size === 0) {
       return
@@ -525,7 +550,7 @@ export function CatalogPage() {
     }
 
     const intent = createCatalogSetupIntent({
-      destination: effectiveDestination,
+      destination: hasRoutes ? DIRECT : effectiveDestination || DIRECT,
       directDestination: DIRECT,
       presets,
       selectedIds: selected,
@@ -568,6 +593,8 @@ export function CatalogPage() {
   const updateSetupIntent = (
     update: (current: CatalogSetupIntent) => CatalogSetupIntent
   ) => {
+    previewMutation.reset()
+    applyMutation.reset()
     setSetupIntent((current) => {
       const next = current ? update(current) : current
       setupIntentRef.current = next
@@ -577,6 +604,38 @@ export function CatalogPage() {
     setAcceptWarnings(false)
   }
 
+  const routeItems = [
+    { value: DIRECT, label: t("pages.catalog.continue.listsOnly") },
+    ...outboundTags.map((tag) => ({
+      value: tag,
+      label: outboundDisplayNames.get(tag) ?? tag,
+    })),
+  ]
+  const dnsItems = [
+    { value: "__none__", label: t("pages.listUpsert.dnsRule.none") },
+    ...(setupIntent?.mode === "outbound"
+      ? [{ value: "__automatic__", label: t("pages.catalog.setup.autoDns") }]
+      : []),
+    ...(config?.dns?.servers ?? []).map((server) => ({
+      value: server.tag,
+      label: getDnsServerDisplayName(server),
+    })),
+  ]
+  const changePolicy = (outbound: string, dns: string) => {
+    updateSetupIntent((current) =>
+      setCatalogRoute(
+        current,
+        outbound,
+        dns,
+        current.selections.length === 1
+          ? (current.selections[0].display_name ??
+              current.selections[0].preset_id)
+          : t("pages.catalog.routeRuleName", {
+              count: current.selections.length,
+            })
+      )
+    )
+  }
   const setupInstallState = setupPreview
     ? getCatalogSetupInstallState(setupPreview)
     : null
@@ -931,76 +990,11 @@ export function CatalogPage() {
           {t("pages.catalog.selected", { count: selected.size })}
         </span>
         <div className="flex flex-wrap items-center gap-2">
-          {selectedMode === "reject" ? (
-            <span className="text-[13px] text-destructive">
-              {t("pages.catalog.blockSelected")}
-            </span>
-          ) : selectedMode === "direct" ? (
-            /* Такому списку выбирать назначение нечего: он существует ровно
-               затем, чтобы никуда не сворачивать. */
-            <span className="text-[13px] text-muted-foreground">
-              {t("pages.catalog.directSelected")}
-            </span>
-          ) : (
-            <>
-              <span className="text-[13px]">{t("pages.catalog.routeTo")}</span>
-              <Select
-                items={[
-                  ...outboundTags.map((tag) => ({
-                    value: tag,
-                    label: outboundDisplayNames.get(tag) ?? tag,
-                  })),
-                  {
-                    value: DIRECT,
-                    label: t("pages.catalog.continue.listsOnly"),
-                  },
-                ]}
-                onValueChange={(value) => setDestination(String(value ?? ""))}
-                value={effectiveDestination || null}
-              >
-                <SelectTrigger
-                  ref={destinationRef}
-                  className="w-auto min-w-56"
-                  size="sm"
-                >
-                  <SelectValue
-                    placeholder={t("pages.catalog.continue.selectRoute")}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {outboundTags.map((tag) => (
-                      <SelectItem key={tag} value={tag}>
-                        {outboundDisplayNames.get(tag) ?? tag}
-                      </SelectItem>
-                    ))}
-                    <SelectItem value={DIRECT}>
-                      {t("pages.catalog.continue.listsOnly")}
-                    </SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              {selectedMode === "route" && !effectiveDestination ? (
-                <span
-                  role="status"
-                  className="max-w-80 text-xs text-muted-foreground"
-                >
-                  {t("pages.catalog.continue.chooseRoute")}
-                </span>
-              ) : null}
-              {outboundTags.length === 0 ? (
-                <Button
-                  disabled={configMutationPending}
-                  onClick={() => navigateWithSelection("/transports/create")}
-                  size="sm"
-                  variant="outline"
-                >
-                  <PlusIcon className="mr-1 h-4 w-4" />
-                  {t("pages.catalog.addTunnel")}
-                </Button>
-              ) : null}
-            </>
-          )}
+          {selectedMode === "reject"
+            ? t("pages.catalog.blockSelected")
+            : selectedMode === "direct"
+              ? t("pages.catalog.directSelected")
+              : null}
           {selectedMode === "mixed" ? (
             <span className="max-w-80 text-[12px] text-destructive">
               {t("pages.catalog.mixedSelectionShort")}
@@ -1013,24 +1007,20 @@ export function CatalogPage() {
               configMutationPending ||
               previewMutation.isPending ||
               applyMutation.isPending ||
-              (selectedMode === "route" && !effectiveDestination) ||
               selectedMode === "mixed"
             }
             onClick={openAddDialog}
           >
-            {t("pages.catalog.add")}
+            {hasRoutes
+              ? t("pages.catalog.setup.manageRoute")
+              : t("pages.catalog.add")}
           </Button>
         </div>
       </BottomActionBar>
 
       <Dialog
         onOpenChange={(open) => {
-          if (!open && !previewMutation.isPending && !applyMutation.isPending) {
-            setupIntentRef.current = null
-            setSetupIntent(null)
-            setSetupPreview(null)
-            setAcceptWarnings(false)
-          }
+          if (!open) cancelPreview()
         }}
         open={setupIntent !== null}
       >
@@ -1043,27 +1033,129 @@ export function CatalogPage() {
           </DialogHeader>
           {setupIntent ? (
             <div className="space-y-5">
-              <Alert>
-                <ShieldCheckIcon className="size-4" />
-                <AlertTitle>
-                  {t("pages.catalog.setup.batchPolicyTitle")}
-                </AlertTitle>
-                <AlertDescription>
-                  {/* mode "direct" is not mode "none": it creates a routing
-                      rule and pins it at the top of the table. Sharing the
-                      "no routing rule will be created" wording with "none"
-                      would tell the user the opposite of what happens. */}
+              {hasRoutes ? (
+                <section className="space-y-2">
+                  <p>{t("pages.catalog.setup.existingRoute")}</p>
+                  {routeEditors.map(({ rule, index }) => (
+                    <Button
+                      key={index}
+                      type="button"
+                      variant="link"
+                      className="h-auto max-w-full text-left whitespace-normal"
+                      disabled={applyMutation.isPending}
+                      onClick={() =>
+                        navigate(getRuleEditHref("routing-rules", rule, index))
+                      }
+                    >
+                      {t("pages.catalog.setup.editRoute", {
+                        name: rule.display_name || rule.id || "#" + (index + 1),
+                        outbound:
+                          outboundDisplayNames.get(rule.outbound) ??
+                          rule.outbound,
+                      })}
+                      {rule.enabled === false
+                        ? t("pages.catalog.setup.inactiveRoute")
+                        : null}
+                      {(rule.list?.length ?? 0) > 1
+                        ? t("pages.catalog.setup.sharedRoute")
+                        : null}
+                    </Button>
+                  ))}
+                </section>
+              ) : selectedMode === "route" ? (
+                <>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="catalog-outbound">
+                      {t("pages.catalog.routeTo")}
+                    </Label>
+                    <Select
+                      items={routeItems}
+                      value={setupIntent.outbound_tag ?? DIRECT}
+                      disabled={applyMutation.isPending}
+                      onValueChange={(value) => {
+                        if (!value) return
+                        setDestination(value)
+                        changePolicy(
+                          value === DIRECT ? "" : value,
+                          setupIntent.dns_server_tag ?? ""
+                        )
+                      }}
+                    >
+                      <SelectTrigger
+                        ref={destinationRef}
+                        id="catalog-outbound"
+                        className="w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {routeItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    {!outboundTags.length ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={applyMutation.isPending}
+                        onClick={() =>
+                          navigateWithSelection("/transports/create")
+                        }
+                      >
+                        <PlusIcon />
+                        {t("pages.catalog.addTunnel")}
+                      </Button>
+                    ) : null}
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="catalog-dns">
+                      {t("pages.listUpsert.dnsRule.title")}
+                    </Label>
+                    <Select
+                      items={dnsItems}
+                      value={
+                        setupIntent.dns_mode === "automatic"
+                          ? "__automatic__"
+                          : (setupIntent.dns_server_tag ?? "__none__")
+                      }
+                      disabled={applyMutation.isPending}
+                      onValueChange={(value) => {
+                        if (value)
+                          changePolicy(
+                            setupIntent.outbound_tag ?? "",
+                            value === "__none__" ? "" : value
+                          )
+                      }}
+                    >
+                      <SelectTrigger id="catalog-dns" className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {dnsItems.map((item) => (
+                            <SelectItem key={item.value} value={item.value}>
+                              {item.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </>
+              ) : (
+                <p>
                   {t(
-                    setupIntent.mode === "outbound"
-                      ? "pages.catalog.setup.batchPolicyOutbound"
-                      : setupIntent.mode === "block"
-                        ? "pages.catalog.setup.batchPolicyBlock"
-                        : setupIntent.mode === "direct"
-                          ? "pages.catalog.setup.batchPolicyDirectRoute"
-                          : "pages.catalog.setup.batchPolicyDirect"
+                    selectedMode === "reject"
+                      ? "pages.catalog.setup.batchPolicyBlock"
+                      : "pages.catalog.setup.batchPolicyDirectRoute"
                   )}
-                </AlertDescription>
-              </Alert>
+                </p>
+              )}
               <div className="space-y-3">
                 {setupIntent.selections.map((selection, index) => (
                   <div className="space-y-1.5" key={selection.preset_id}>
@@ -1122,8 +1214,7 @@ export function CatalogPage() {
                   />
                 </div>
               ) : null}
-              {setupIntent.mode === "outbound" &&
-              setupIntent.dns_mode !== "none" ? (
+              {setupIntent.dns_mode !== "none" ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="catalog-dns-rule-name">
                     {t("pages.catalog.naming.dnsRuleName")}
@@ -1143,9 +1234,11 @@ export function CatalogPage() {
                     }
                     value={setupIntent.dns_display_name ?? ""}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    {t("pages.catalog.setup.automaticDnsHint")}
-                  </p>
+                  {setupIntent.dns_mode === "automatic" ? (
+                    <p className="text-xs text-muted-foreground">
+                      {t("pages.catalog.setup.automaticDnsHint")}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -1185,10 +1278,8 @@ export function CatalogPage() {
                         <Button
                           variant="outline"
                           onClick={() => {
-                            setupIntentRef.current = null
-                            setSetupIntent(null)
-                            setSetupPreview(null)
                             setDestination("")
+                            changePolicy("", "")
                             requestAnimationFrame(() =>
                               destinationRef.current?.focus()
                             )
@@ -1341,17 +1432,8 @@ export function CatalogPage() {
           ) : null}
           <DialogFooter>
             <Button
-              disabled={
-                configMutationPending ||
-                previewMutation.isPending ||
-                applyMutation.isPending
-              }
-              onClick={() => {
-                setupIntentRef.current = null
-                setSetupIntent(null)
-                setSetupPreview(null)
-                setAcceptWarnings(false)
-              }}
+              disabled={applyMutation.isPending}
+              onClick={cancelPreview}
               variant="outline"
             >
               {t("common.cancel")}

@@ -48,7 +48,10 @@ struct ProbeIpRegistry::Index {
 
 std::string ProbeIpRegistry::pinned_key() {
 #ifdef KEEN_PBR_PROBE_IP_PUBLIC_KEY
-    return KEEN_PBR_PROBE_IP_PUBLIC_KEY;
+    // The IPK verifier checks this exact field in the stripped daemon, not
+    // an unrelated key in a manifest or in another executable.
+    static constexpr char pin[] = "KPBRIP01-KEY:" KEEN_PBR_PROBE_IP_PUBLIC_KEY;
+    return pin + sizeof("KPBRIP01-KEY:") - 1;
 #else
     return {};
 #endif

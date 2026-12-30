@@ -1,53 +1,66 @@
 # keen-pbr-sb
 
-[Русский](README.md) · [Website](https://blindtechnique.github.io/keen-pbr-sb/) · [Changelog](CHANGELOG.md)
+[Русский](README.md) · [Website](https://blindtechnique.github.io/keen-pbr-sb/) · [Changelog](CHANGELOG.md) · [Installation](#stable-recommended) · [Examples](#home-examples) · [Screenshots](#screenshots)
 
-Manage policy routing, device VPNs, list-based rules and failover on Keenetic / Netcraze. Native VPNs can be used without sing-box or nfqws2. Domain rules require clients to use the router's managed DNS path.
+**VPN where you need it.** Route video on your TV through a VPN, keep games on your regular connection and manage both from a Keenetic or Netcraze router. You don't need a VPN app on each device. The installer offers sing-box for proxies and subscriptions, and nfqws2 for direct connections. Both are optional with a native VPN.
 
 ## Before installation
 
 Back up the router and service. Enable open package support, Netfilter kernel modules, Xtables-addons and the component for your VPN. Use the root **Entware SSH shell**, not the router configuration CLI. Check `/opt/bin/opkg print-architecture`. Packages: `aarch64-3.10`, `mips-3.4`, `mipsel-3.4`. Do not substitute a different ABI.
 
-Prepare HTTPS. Run these commands separately and stop on error. Remove wget-nossl only after wget-ssl has installed.
+Prepare HTTPS in Entware. Stop if either command fails.
 
 ```sh
-opkg update
-opkg install ca-certificates wget-ssl
-opkg remove wget-nossl
+opkg update &&
+opkg install curl ca-certificates openssl-util
 ```
 
 ## Stable (recommended)
+
+```sh
+curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh
+```
+
+<details>
+<summary>If GitHub Pages is unavailable, download from the Stable release on GitHub</summary>
 
 ```sh
 (
   set -e
   installer=$(mktemp /tmp/keen-pbr.XXXXXX)
   trap 'rm -f "$installer"' 0
-  wget -T 30 -t 2 -O "$installer" https://raw.githubusercontent.com/blindtechnique/keen-pbr-sb/releases/latest/download/install.sh
+  curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o "$installer" https://github.com/blindtechnique/keen-pbr-sb/releases/latest/download/install.sh
   TMPDIR=/tmp KEEN_PBR_INSTALL_LANGUAGE=en KEEN_PBR_UPDATE_RELEASE_TAG= sh "$installer"
 )
 ```
 
-## Alpha (testing only)
+</details>
 
-```sh
-(
-  set -e
-  installer=$(mktemp /tmp/keen-pbr-alpha.XXXXXX)
-  trap 'rm -f "$installer"' 0
-  wget -T 30 -t 2 -O "$installer" https://raw.githubusercontent.com/blindtechnique/keen-pbr-sb/alpha/install.sh
-  TMPDIR=/tmp KEEN_PBR_INSTALL_LANGUAGE=en KEEN_PBR_UPDATE_RELEASE_TAG= sh "$installer" --alpha
-)
-```
+For test builds only, see the [Alpha installation guide](https://github.com/blindtechnique/keen-pbr-sb/blob/alpha/README.md#установка-alpha).
 
 ## After installation
 
-In Entware, use `keen-pbr --help` for grouped commands or `keen-pbr status` for routing status. The interactive installer labels each step. Set `NO_COLOR=1` for plain output. See [CLI examples](docs/content/docs/cli.ru.md) for per-device route checks and separate HTTPS probes from the router.
+In Entware, use `keen-pbr --help` for grouped commands or `keen-pbr status` for routing status. The interactive installer labels each step. Set `NO_COLOR=1` for plain output. See [CLI examples](docs/content/docs/cli.md) for per-device route checks and separate HTTPS probes from the router.
 
 Open the router's LAN address on port 12121. Use the configured login method. You can set an independent panel password with `keen-pbr web-password set`. Review the channel and release notes before updating from the panel.
 
-For support, run `keen-pbr doctor` in Entware if available. The local JSON summarizes routing checks, not internet reachability. Review it before sharing. Do not upload raw logs, credentials or backups.
+For [support](https://github.com/blindtechnique/keen-pbr-sb/issues/new/choose), run `keen-pbr doctor` in Entware. The local JSON summarizes routing checks, not internet reachability. Review it before sharing. Do not upload raw logs, credentials or backups.
 
-[Offline routing demo](site/demo.html) · [Publication checklist](docs/demo-and-issues.ru.md) · [Package inventory](docs/reliability-stage4.ru.md)
+## Home examples
+
+- **One TV, all apps:** reserve its IPv4 address, assign a VPN or group, then set the rule to block direct access if the VPN fails. This does not cover IPv6.
+- **Only certain sites:** choose a service in the catalog and assign a route. Clients should use DNS through the router. Per-device DNS and DoH still feed domain rules; an app using its own encrypted DNS may bypass them.
+- **Missing images:** the probe compares direct access with the rule's active tunnel. By default it adds a domain only if the tunnel helps and the domain appears in Antifilter. IPs require separate evidence. Observation alone does not change routes.
+- **YouTube and Shorts:** start with Balanced. Profiles with auto-selection can try another variant on a new connection without switching profiles or keeping the panel open.
+- **Evening routing:** schedule a rule in a fixed UTC offset. Outside that interval, subsequent rules apply. The dashboard shows observed traffic since router-local midnight, not a provider bill.
+- **While away:** connect to your home VPN server. Outbound VPNs can use a different protocol if the router exposes them as routes.
+
+## Screenshots
+
+[Stable 3.5.0-20261228071908](https://github.com/blindtechnique/keen-pbr-sb/releases/tag/v3.5.0-20261228071908) with sample data.
+
+[![Dashboard](docs/images/dashboard.webp)](https://blindtechnique.github.io/keen-pbr-sb/#p1)
+
+[Routing rules](docs/images/rules.webp) · [nfqws2 profiles](docs/images/nfqws.webp) · [Offline demo files](site) · [Compatibility](docs/compatibility.md)
 
 [CLI](docs/content/docs/cli.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)

@@ -4,18 +4,24 @@
 #include "firewall.hpp"
 
 #include <cstddef>
-#include <sstream>
+#include <map>
+#include <set>
 #include <string>
 
 namespace keen_pbr3 {
 
-// Visitor that buffers ipset add commands into an ostringstream
+// Consume pending buffers in set order, after the generation fence.
+void append_ipset_elements(std::string& script,
+                           std::map<std::string, std::string>& pending,
+                           const std::set<std::string>& disabled);
+
+// Visitor that buffers ipset add commands into a string
 // for later atomic application via 'ipset restore -exist'.
 class IpsetRestoreVisitor : public ListEntryVisitor {
 public:
-    // buffer: reference to the ostringstream to append add lines to
+    // buffer: reference to the string to append add lines to
     // set_name: target ipset name
-    explicit IpsetRestoreVisitor(std::ostringstream& buffer, const std::string& set_name);
+    explicit IpsetRestoreVisitor(std::string& buffer, const std::string& set_name);
 
     // Appends 'add <setname> <entry> -exist\n' for Ip and Cidr types.
     // Domain entries are ignored.
@@ -32,7 +38,7 @@ public:
     IpsetRestoreVisitor& operator=(const IpsetRestoreVisitor&) = delete;
 
 private:
-    std::ostringstream& buffer_;
+    std::string& buffer_;
     std::string set_name_;
     size_t count_ = 0;
 };

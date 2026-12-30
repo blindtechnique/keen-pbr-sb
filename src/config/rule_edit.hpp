@@ -88,25 +88,30 @@ inline bool only_existing_rules_changed(const Config& base, const Config& next) 
 
 // A direct (draftless) save may take the rules-only path only for this
 // narrow delta. Preserve rule order, optional fields and unknown extensions.
-inline bool single_list_switch(const Config& base, const Config& next) {
-    if (!comparable_rules(base, next) || !base.lists || !base.outbounds) return false;
-    bool found = false;
+inline std::size_t switched_list_count(const Config& base, const Config& next) {
+    if (!comparable_rules(base, next) || !base.lists || !base.outbounds) return 0;
+    std::size_t count = 0;
     for (std::size_t i = 0; i < base.route->rules->size(); ++i) {
         const auto& a = base.route->rules->at(i);
         const auto& b = next.route->rules->at(i);
-        if (rule_fields_except_outbound(a) != rule_fields_except_outbound(b)) return false;
+        if (rule_fields_except_outbound(a) != rule_fields_except_outbound(b)) return 0;
         if (a.outbound == b.outbound) continue;
         const auto& names = route_rule_lists(a);
-        if (found || !a.id || a.id->empty() || !route_rule_enabled(a) ||
-            names.size() != 1 || !base.lists->count(names.front())) return false;
+        if (!a.id || a.id->empty() || !route_rule_enabled(a) ||
+            names.size() != 1 || !base.lists->count(names.front())) return 0;
         const auto configured = [&](const std::string& tag) {
             return std::any_of(base.outbounds->begin(), base.outbounds->end(),
                 [&](const auto& outbound) { return outbound.tag == tag; });
         };
-        if (!configured(a.outbound) || !configured(b.outbound)) return false;
-        found = true;
+        if (!configured(a.outbound) || !configured(b.outbound)) return 0;
+        ++count;
     }
-    return found && same_non_rule_sections(base, next);
+    return count && same_non_rule_sections(base, next) ? count : 0;
+}
+
+// History can elide the general diff only for exactly one changed rule.
+inline bool single_list_switch(const Config& base, const Config& next) {
+    return switched_list_count(base, next) == 1;
 }
 
 } // namespace keen_pbr3::rule_edit

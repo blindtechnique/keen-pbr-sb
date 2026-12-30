@@ -65,6 +65,7 @@ import {
   isListIpCidrsPath,
   presentListIpCidrError,
 } from "@/lib/list-ip-cidr-errors"
+import { catalogNavigationOptions } from "@/lib/catalog-navigation"
 import { TemplatePicker } from "@/components/lists/template-picker"
 import { ServerValidationAlert } from "@/components/shared/server-validation-alert"
 import { getFirstFieldError, getFormErrorMessage } from "@/lib/form-field-error"
@@ -311,7 +312,6 @@ function ListForm({
   const queryClient = useQueryClient()
   const [, navigate] = useLocation()
   const close = useUpsertPageClose()
-  const recommendedSetup = presentation === "dialog" && mode === "create"
   const initialSourceGroups = useMemo(
     () => getActiveSourceGroupsFromDraft(draft),
     [draft]
@@ -336,13 +336,6 @@ function ListForm({
   const globalRefreshRoute = getGlobalListRefreshRouteChain(
     loadedConfig.list_refresh
   )
-  const recommendedPair = downloadOutbounds
-    .map((outbound) => ({
-      outbound: outbound.tag,
-      dnsServer:
-        dnsServers.find((server) => server.detour === outbound.tag)?.tag ?? "",
-    }))
-    .find((candidate) => candidate.dnsServer)
   const [baselineDraft] = useState<ListDraft>(() => {
     if (mode !== "create" || draft.name.trim()) {
       return draft
@@ -352,14 +345,12 @@ function ListForm({
   const [technicalIdManuallyEdited, setTechnicalIdManuallyEdited] =
     useState(false)
   const [initialQuickSetup] = useState<QuickSetup>(() => ({
-    createRouteRule: recommendedSetup,
-    routeOutbound: recommendedSetup ? (recommendedPair?.outbound ?? "") : "",
+    createRouteRule: false,
+    routeOutbound: "",
     routeFailurePolicy: "inherit",
     routeFallbackOutbound: "",
-    createDnsRule: recommendedSetup,
-    dnsServer: recommendedSetup
-      ? (recommendedPair?.dnsServer ?? "")
-      : (dnsServerTags[0] ?? ""),
+    createDnsRule: false,
+    dnsServer: "",
   }))
   const [quickSetup, setQuickSetup] = useState<QuickSetup>(initialQuickSetup)
   const [quickSetupFallbackError, setQuickSetupFallbackError] =
@@ -369,15 +360,13 @@ function ListForm({
     useState<DnsPresetSelection>("cloudflare")
   const [recommendedDnsPreset, setRecommendedDnsPreset] =
     useState<DnsPresetSelection>(initialRecommendedDnsPreset)
-  const compatibleDnsServers = quickSetup.routeOutbound
-    ? dnsServers.filter((server) => server.detour === quickSetup.routeOutbound)
-    : []
-  const selectedQuickSetupOutbound = downloadOutboundByTag.get(
-    quickSetup.routeOutbound
-  )
-  const selectedQuickSetupDnsServer = dnsServers.find(
-    (server) => server.tag === quickSetup.dnsServer
-  )
+  const canCreateDns =
+    quickSetup.createRouteRule &&
+    downloadOutboundByTag.has(quickSetup.routeOutbound)
+  const recommendedSetup =
+    canCreateDns &&
+    quickSetup.createDnsRule &&
+    quickSetup.dnsServer === "__automatic__"
   const selectedRecommendedDnsTemplate = recommendedSetup
     ? resolveDnsTemplateSelection(recommendedDnsPreset, savedDnsTemplates)
     : undefined
@@ -553,7 +542,7 @@ function ListForm({
         }
         if (
           mode === "create" &&
-          (recommendedSetup || quickSetup.createRouteRule) &&
+          quickSetup.createRouteRule &&
           !quickSetup.routeOutbound
         ) {
           toast.error(t("pages.listUpsert.quickSetup.routeRequired"), {
@@ -563,9 +552,10 @@ function ListForm({
         }
         if (
           mode === "create" &&
-          (recommendedSetup || quickSetup.createDnsRule) &&
-          !quickSetup.dnsServer &&
-          !selectedRecommendedDnsTemplate
+          quickSetup.createDnsRule &&
+          !(recommendedSetup
+            ? selectedRecommendedDnsTemplate
+            : dnsServerTags.includes(quickSetup.dnsServer))
         ) {
           toast.error(t("pages.listUpsert.quickSetup.dnsRequired"), {
             richColors: true,
@@ -614,12 +604,7 @@ function ListForm({
         }
         let configForList = loadedConfig
         let quickSetupForSave = quickSetup
-        if (
-          recommendedSetup &&
-          quickSetup.createDnsRule &&
-          !quickSetup.dnsServer &&
-          selectedRecommendedDnsTemplate
-        ) {
+        if (recommendedSetup && selectedRecommendedDnsTemplate) {
           const outbound = downloadOutboundByTag.get(quickSetup.routeOutbound)
           if (!outbound) {
             toast.error(t("pages.listUpsert.quickSetup.routeRequired"), {
@@ -651,10 +636,10 @@ function ListForm({
           valueToPersist,
           listId,
           mode === "create" ? quickSetupForSave : undefined,
-          // Селект DNS пишет правило только когда он показан и правит 1:1:
-          // общее правило соседей отсюда не трогается. В диалоге создания
-          // DNS-правило создаёт быстрая настройка, а не этот селект.
-          (mode === "edit" || presentation === "page") && dnsRuleEditable
+          // Create has one DNS choice. Never overwrite it with an empty edit field.
+          mode === "edit" &&
+            dnsRuleEditable &&
+            dnsServerForList !== initialDnsServerForList
             ? dnsServerForList
             : undefined
         )
@@ -745,7 +730,7 @@ function ListForm({
 
   const isCreate = mode === "create"
   const hasDnsServerChange =
-    (mode === "edit" || presentation === "page") &&
+    mode === "edit" &&
     dnsRuleEditable &&
     dnsServerForList !== initialDnsServerForList
   const hasQuickSetupChange =
@@ -755,9 +740,7 @@ function ListForm({
       normalize: normalizeQuickSetupForComparison,
     })
   const hasRecommendedDnsPresetChange =
-    recommendedSetup &&
-    recommendedDnsPreset !== initialRecommendedDnsPreset &&
-    compatibleDnsServers.length === 0
+    recommendedSetup && recommendedDnsPreset !== initialRecommendedDnsPreset
   // Switching sources no longer edits a field, so the form itself sees nothing.
   // It still changes what saving will write, which is what "unsaved" means.
   const hasSourceSelectionChange =
@@ -1434,7 +1417,7 @@ function ListForm({
         </section>
       ) : null}
 
-      {!isCreate || presentation === "page" ? (
+      {!isCreate ? (
         <section className="space-y-4">
           <SectionHeading
             description={t("pages.listUpsert.dnsRule.description")}
@@ -1512,20 +1495,33 @@ function ListForm({
       ) : null}
 
       <TemplatePicker
-        onOpenCatalog={(presetId) => {
-          if (
-            isDirty &&
-            !window.confirm(
-              `${t("common.unsavedChanges.title")}\n\n${t(
-                "common.unsavedChanges.description"
-              )}`
-            )
-          ) {
-            return false
-          }
-          navigate(`/catalog?search=${encodeURIComponent(presetId)}`)
-          return true
-        }}
+        onOpenCatalog={
+          !isCreate
+            ? undefined
+            : (presetId) => {
+                if (
+                  isDirty &&
+                  !window.confirm(
+                    `${t("common.unsavedChanges.title")}\n\n${t(
+                      "common.unsavedChanges.description"
+                    )}`
+                  )
+                ) {
+                  return false
+                }
+                navigate(
+                  `/catalog?search=${encodeURIComponent(presetId)}`,
+                  catalogNavigationOptions({
+                    selectedIds: [presetId],
+                    search: presetId,
+                    category: "all",
+                    destination: "",
+                    sourceDetour: null,
+                  })
+                )
+                return true
+              }
+        }
         onOpenChange={setTemplatePickerOpen}
         onSelect={(template) => {
           form.setFieldValue(LIST_FIELD_NAMES.url, template.url)
@@ -1546,67 +1542,23 @@ function ListForm({
       {isCreate ? (
         <section className="space-y-4">
           <SectionHeading
-            description={t(
-              recommendedSetup
-                ? "pages.listUpsert.quickSetup.recommendedDescription"
-                : "pages.listUpsert.quickSetup.description"
-            )}
+            description={t("pages.listUpsert.quickSetup.description")}
             title={t("pages.listUpsert.quickSetup.title")}
           />
           <div className="space-y-5">
-            {recommendedSetup ? (
-              <Alert className="border-primary/25 bg-primary/5">
-                <CheckCircle2Icon />
-                <AlertDescription className="space-y-2">
-                  <p className="font-medium text-foreground">
-                    {t("pages.listUpsert.quickSetup.recommendedPlan.title")}
-                  </p>
-                  <p>
-                    {t(
-                      "pages.listUpsert.quickSetup.recommendedPlan.description"
-                    )}
-                  </p>
-                  <div className="space-y-1 text-foreground">
-                    <p>
-                      {t("pages.listUpsert.quickSetup.recommendedPlan.route", {
-                        route: selectedQuickSetupOutbound
-                          ? getOutboundDisplayName(selectedQuickSetupOutbound)
-                          : t(
-                              "pages.listUpsert.quickSetup.recommendedPlan.notSelected"
-                            ),
-                      })}
-                    </p>
-                    <p>
-                      {t(
-                        selectedQuickSetupDnsServer
-                          ? "pages.listUpsert.quickSetup.recommendedPlan.dnsReuse"
-                          : "pages.listUpsert.quickSetup.recommendedPlan.dnsCreate",
-                        {
-                          dns: selectedQuickSetupDnsServer
-                            ? selectedQuickSetupDnsServer.display_name?.trim() ||
-                              selectedQuickSetupDnsServer.tag
-                            : (selectedRecommendedDnsTemplate?.name ??
-                              t(
-                                "pages.listUpsert.quickSetup.recommendedPlan.notSelected"
-                              )),
-                        }
-                      )}
-                    </p>
-                  </div>
-                </AlertDescription>
-              </Alert>
-            ) : null}
-
             <div className="space-y-3">
               <div className="flex items-center gap-3">
                 <Checkbox
                   checked={quickSetup.createRouteRule}
-                  disabled={recommendedSetup}
                   id="list-create-route-rule"
                   onCheckedChange={(checked) =>
                     setQuickSetup((current) => ({
                       ...current,
                       createRouteRule: checked === true,
+                      dnsServer:
+                        current.dnsServer === "__automatic__"
+                          ? ""
+                          : current.dnsServer,
                     }))
                   }
                 />
@@ -1626,11 +1578,10 @@ function ListForm({
                       setQuickSetup((current) => ({
                         ...current,
                         routeOutbound: value,
-                        dnsServer: recommendedSetup
-                          ? (dnsServers.find(
-                              (server) => server.detour === value
-                            )?.tag ?? "")
-                          : current.dnsServer,
+                        dnsServer:
+                          current.dnsServer === "__automatic__"
+                            ? ""
+                            : current.dnsServer,
                       }))
                     }}
                     outbounds={outbounds}
@@ -1671,8 +1622,9 @@ function ListForm({
                 <Checkbox
                   checked={quickSetup.createDnsRule}
                   disabled={
-                    recommendedSetup ||
-                    (!recommendedSetup && dnsServerTags.length === 0)
+                    !canCreateDns &&
+                    dnsServers.length === 0 &&
+                    !quickSetup.createDnsRule
                   }
                   id="list-create-dns-rule"
                   onCheckedChange={(checked) =>
@@ -1689,20 +1641,30 @@ function ListForm({
                   {t("pages.listUpsert.quickSetup.createDnsRule")}
                 </FieldLabel>
               </div>
-              {quickSetup.createDnsRule &&
-              (!recommendedSetup || compatibleDnsServers.length > 0) ? (
+              {quickSetup.createDnsRule ? (
                 <Select
-                  items={createListDnsServerSelectItems(
-                    recommendedSetup ? compatibleDnsServers : dnsServers,
-                    t("pages.listUpsert.dnsRule.none")
-                  )}
+                  items={[
+                    ...dnsServerSelectItems.filter(
+                      (item) => item.value !== NO_DNS_RULE
+                    ),
+                    ...(canCreateDns
+                      ? [
+                          {
+                            value: "__automatic__",
+                            label: t(
+                              "pages.listUpsert.quickSetup.createDnsServerFromPreset"
+                            ),
+                          },
+                        ]
+                      : []),
+                  ]}
                   onValueChange={(value) =>
                     setQuickSetup((current) => ({
                       ...current,
                       dnsServer: value ?? "",
                     }))
                   }
-                  value={quickSetup.dnsServer}
+                  value={quickSetup.dnsServer || null}
                 >
                   <SelectTrigger>
                     <SelectValue
@@ -1713,10 +1675,14 @@ function ListForm({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
-                      {(recommendedSetup
-                        ? compatibleDnsServers
-                        : dnsServers
-                      ).map((server) => (
+                      {canCreateDns ? (
+                        <SelectItem value="__automatic__">
+                          {t(
+                            "pages.listUpsert.quickSetup.createDnsServerFromPreset"
+                          )}
+                        </SelectItem>
+                      ) : null}
+                      {dnsServers.map((server) => (
                         <SelectItem key={server.tag} value={server.tag}>
                           {server.display_name?.trim() || server.tag}
                         </SelectItem>
@@ -1725,10 +1691,7 @@ function ListForm({
                   </SelectContent>
                 </Select>
               ) : null}
-              {recommendedSetup &&
-              quickSetup.createDnsRule &&
-              quickSetup.routeOutbound &&
-              compatibleDnsServers.length === 0 ? (
+              {recommendedSetup ? (
                 <>
                   <DnsPresetPicker
                     customLabel={t("pages.dnsServerUpsert.presets.custom")}
@@ -1746,7 +1709,7 @@ function ListForm({
                     )}
                   </p>
                 </>
-              ) : !recommendedSetup && dnsServerTags.length === 0 ? (
+              ) : !canCreateDns && dnsServerTags.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   {t("pages.listUpsert.quickSetup.noDnsServers")}
                 </p>

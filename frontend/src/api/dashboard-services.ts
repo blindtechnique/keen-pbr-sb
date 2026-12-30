@@ -4,13 +4,14 @@ import i18n from "@/i18n"
 const preferenceKey = "keen-pbr:lightweight-dashboard"
 
 // This preference only affects this browser. Never infer capacity from the CPU.
-export function readLightweightDashboard() {
+export function readLightweightDashboard(routerMemoryMb?: number) {
   try {
     const saved = globalThis.localStorage?.getItem(preferenceKey)
     if (saved === "1" || saved === "0") return saved === "1"
   } catch {
     // A private window may deny storage access.
   }
+  if (routerMemoryMb && routerMemoryMb > 0 && routerMemoryMb <= 128) return true
   return (
     (
       globalThis.navigator as

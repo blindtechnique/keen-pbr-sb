@@ -20,6 +20,16 @@ const attempt = (id: number, patch: Partial<VideoFlow> = {}): VideoFlow => ({
   reason: "stalled",
   ...patch,
 })
+test("a fast TLS retry alone is not evidence that a video server failed", () => {
+  const [group] = videoGroups(
+    [attempt(1, { protocol: "tcp", pool: "gv_tcp", reason: "tls_retry" })],
+    ""
+  )
+  expect(group.last.reason).toBe("tls_retry")
+  expect(group.failures).toBe(0)
+  expect(group.failure).toBeUndefined()
+})
+
 test("one device, address and transport per group; polls do not multiply sockets", () => {
   const flows = [
     attempt(1),
@@ -98,4 +108,38 @@ test("missing and provisional telemetry are never failures; IPv6 clients are iso
   expect(groups.map((g) => g.failures)).toEqual([2, 0])
   expect(groups[1].growth).toBe(0)
   expect(videoGroups(rows, "fd00::1")).toHaveLength(0)
+})
+
+test("parallel requests use the last observed failure, not the last socket opened", () => {
+  const long = attempt(1, { started: 100, seen: 121 })
+  const shorter = attempt(2, { started: 105, seen: 110 })
+  const group = videoGroups(
+    [
+      long,
+      shorter,
+      attempt(3, { started: 111, seen: 115, reason: "growth" }),
+      attempt(4, { started: 122, seen: 125, reason: "growth" }),
+    ],
+    ""
+  )[0]
+  expect(group.failure).toBe(long)
+  expect(group.later?.id).toBe(4)
+})
+
+test("older or unrelated transfers do not explain this device's video start", () => {
+  const flows = [
+    attempt(1),
+    attempt(2, { protocol: "tcp", reason: "growth", started: 8, seen: 22 }),
+    attempt(3, {
+      protocol: "tcp",
+      reason: "tls_timeout",
+      started: 196,
+      seen: 201,
+    }),
+    attempt(4, { client: "192.168.1.152", protocol: "tcp", reason: "growth" }),
+  ]
+  const group = videoGroups(flows, "").find((g) => g.last.id === 1)
+  expect(group?.otherGrew).toBe(false)
+  expect(group?.otherFailed).toBe(false)
+  expect(group?.later).toBeUndefined()
 })

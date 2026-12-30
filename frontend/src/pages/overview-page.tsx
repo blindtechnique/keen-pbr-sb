@@ -54,7 +54,12 @@ export function OverviewPage() {
   const siteCheckRef = useRef<HTMLDivElement>(null)
   const [dnsCheckStatus, setDnsCheckStatus] = useState<DnsCheckStatus>("idle")
   const [isDiagnosticsDialogOpen, setIsDiagnosticsDialogOpen] = useState(false)
-  const [lightweight, setLightweight] = useState(readLightweightDashboard)
+  const [routerMemory, setRouterMemory] = useState<number>()
+  const [manualLightweight, setLightweight] = useState<boolean>()
+  const lightweight = useMemo(
+    () => manualLightweight ?? readLightweightDashboard(routerMemory),
+    [manualLightweight, routerMemory]
+  )
   const serviceHealthQuery = useGetHealthService()
   const configQuery = useGetConfig()
   const routingHealthQuery = useGetHealthRouting({
@@ -216,7 +221,10 @@ export function OverviewPage() {
         service={serviceHealth}
         serviceQueryFailed={serviceHealthQuery.isError}
       >
-        <RouterInfoPanel lightweight={lightweight} />
+        <RouterInfoPanel
+          lightweight={lightweight}
+          onRouterMemory={setRouterMemory}
+        />
       </SystemStatusSummary>
 
       {showFirstRun ? <FirstRunCard /> : null}

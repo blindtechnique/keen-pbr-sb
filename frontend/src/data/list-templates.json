@@ -4,42 +4,48 @@
     "name": "Anthropic / Claude",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-anthropic.srs",
-    "category": "ai"
+    "category": "ai",
+    "catalogPresetId": "anthropic"
   },
   {
     "id": "gemini",
     "name": "Gemini",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-google-gemini.srs",
-    "category": "ai"
+    "category": "ai",
+    "catalogPresetId": "gemini"
   },
   {
     "id": "github_copilot",
     "name": "GitHub Copilot",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-github-copilot.srs",
-    "category": "ai"
+    "category": "ai",
+    "catalogPresetId": "copilot"
   },
   {
     "id": "grok_xai",
     "name": "Grok (xAI)",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-xai.srs",
-    "category": "ai"
+    "category": "ai",
+    "catalogPresetId": "grok"
   },
   {
     "id": "openai",
     "name": "OpenAI",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-openai.srs",
-    "category": "ai"
+    "category": "ai",
+    "catalogPresetId": "openai"
   },
   {
     "id": "perplexity",
     "name": "Perplexity",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-perplexity.srs",
-    "category": "ai"
+    "category": "ai",
+    "catalogPresetId": "perplexity"
   },
   {
     "id": "ai",
@@ -53,56 +59,64 @@
       "en": "ChatGPT, Claude, Gemini, Perplexity and other AI services, excluding Chinese services"
     },
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ai-!cn.srs",
-    "category": "ai"
+    "category": "ai",
+    "catalogPresetId": "category-ai"
   },
   {
     "id": "bluesky",
     "name": "Bluesky",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-bluesky.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "bluesky"
   },
   {
     "id": "discord",
     "name": "Discord",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-discord.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "discord"
   },
   {
     "id": "duckduckgo",
     "name": "DuckDuckGo",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-duckduckgo.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "duckduckgo"
   },
   {
     "id": "facebook",
     "name": "Facebook",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-facebook.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "facebook"
   },
   {
     "id": "google",
     "name": "Google",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-google.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "google"
   },
   {
     "id": "instagram",
     "name": "Instagram",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-instagram.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "instagram"
   },
   {
     "id": "medium",
     "name": "Medium",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-medium.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "medium"
   },
   {
     "id": "meta",
@@ -124,28 +138,32 @@
     "name": "Patreon",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-patreon.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "patreon"
   },
   {
     "id": "pinterest",
     "name": "Pinterest",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-pinterest.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "pinterest"
   },
   {
     "id": "reddit",
     "name": "Reddit",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-reddit.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "reddit"
   },
   {
     "id": "signal",
     "name": "Signal",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-signal.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "signal"
   },
   {
     "id": "telegram",
@@ -160,14 +178,16 @@
     "name": "Threads",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-threads.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "threads"
   },
   {
     "id": "tiktok",
     "name": "TikTok",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-tiktok.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "tiktok"
   },
   {
     "id": "whatsapp",
@@ -182,49 +202,56 @@
     "name": "X (Twitter)",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-x.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "x"
   },
   {
     "id": "youtube",
     "name": "YouTube",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-youtube.srs",
-    "category": "social"
+    "category": "social",
+    "catalogPresetId": "youtube"
   },
   {
     "id": "bbc",
     "name": "BBC",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-bbc.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "bbc"
   },
   {
     "id": "deezer",
     "name": "Deezer",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-deezer.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "deezer"
   },
   {
     "id": "disney",
     "name": "Disney+",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-disney.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "disney"
   },
   {
     "id": "hbo",
     "name": "HBO",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-hbo.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "hbo"
   },
   {
     "id": "hulu",
     "name": "Hulu",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-hulu.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "hulu"
   },
   {
     "id": "kino_pub",
@@ -242,56 +269,64 @@
     "name": "Netflix",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-netflix.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "netflix"
   },
   {
     "id": "prime_video",
     "name": "Prime Video",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-primevideo.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "primevideo"
   },
   {
     "id": "soundcloud",
     "name": "SoundCloud",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-soundcloud.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "soundcloud"
   },
   {
     "id": "spotify",
     "name": "Spotify",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-spotify.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "spotify"
   },
   {
     "id": "tidal",
     "name": "Tidal",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-tidal.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "tidal"
   },
   {
     "id": "twitch",
     "name": "Twitch",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-twitch.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "twitch"
   },
   {
     "id": "vimeo",
     "name": "Vimeo",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-vimeo.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "vimeo"
   },
   {
     "id": "wikipedia",
     "name": "Wikipedia",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-wikimedia.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "wikimedia"
   },
   {
     "id": "list",
@@ -305,70 +340,80 @@
       "en": "A combined list of streaming services"
     },
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-media.srs",
-    "category": "media"
+    "category": "media",
+    "catalogPresetId": "category-media"
   },
   {
     "id": "blizzard",
     "name": "Blizzard",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-blizzard.srs",
-    "category": "gaming"
+    "category": "gaming",
+    "catalogPresetId": "blizzard"
   },
   {
     "id": "ea",
     "name": "EA",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-ea.srs",
-    "category": "gaming"
+    "category": "gaming",
+    "catalogPresetId": "ea"
   },
   {
     "id": "epic_games",
     "name": "Epic Games",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-epicgames.srs",
-    "category": "gaming"
+    "category": "gaming",
+    "catalogPresetId": "epicgames"
   },
   {
     "id": "nintendo",
     "name": "Nintendo",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-nintendo.srs",
-    "category": "gaming"
+    "category": "gaming",
+    "catalogPresetId": "nintendo"
   },
   {
     "id": "oculus_quest",
     "name": "Oculus / Quest",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-oculus.srs",
-    "category": "gaming"
+    "category": "gaming",
+    "catalogPresetId": "oculus"
   },
   {
     "id": "playstation",
     "name": "PlayStation",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-playstation.srs",
-    "category": "gaming"
+    "category": "gaming",
+    "catalogPresetId": "playstation"
   },
   {
     "id": "roblox",
     "name": "Roblox",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-roblox.srs",
-    "category": "gaming"
+    "category": "gaming",
+    "catalogPresetId": "roblox"
   },
   {
     "id": "steam",
     "name": "Steam",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-steam.srs",
-    "category": "gaming"
+    "category": "gaming",
+    "catalogPresetId": "steam"
   },
   {
     "id": "xbox",
     "name": "Xbox",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-xbox.srs",
-    "category": "gaming"
+    "category": "gaming",
+    "catalogPresetId": "xbox"
   },
   {
     "id": "list",
@@ -382,126 +427,144 @@
       "en": "Steam, Epic, PlayStation, Xbox, Nintendo, Blizzard and other gaming services"
     },
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-games.srs",
-    "category": "gaming"
+    "category": "gaming",
+    "catalogPresetId": "category-games"
   },
   {
     "id": "adobe",
     "name": "Adobe",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-adobe.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "adobe"
   },
   {
     "id": "canva",
     "name": "Canva",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-canva.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "canva"
   },
   {
     "id": "docker",
     "name": "Docker",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-docker.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "docker"
   },
   {
     "id": "figma",
     "name": "Figma",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-figma.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "figma"
   },
   {
     "id": "github",
     "name": "GitHub",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-github.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "github"
   },
   {
     "id": "gitlab",
     "name": "GitLab",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-gitlab.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "gitlab"
   },
   {
     "id": "jetbrains",
     "name": "JetBrains",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-jetbrains.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "jetbrains"
   },
   {
     "id": "linkedin",
     "name": "LinkedIn",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-linkedin.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "linkedin"
   },
   {
     "id": "notion",
     "name": "Notion",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-notion.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "notion"
   },
   {
     "id": "npm",
     "name": "npm",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-npmjs.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "npm"
   },
   {
     "id": "slack",
     "name": "Slack",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-slack.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "slack"
   },
   {
     "id": "vercel",
     "name": "Vercel",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-vercel.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "vercel"
   },
   {
     "id": "zoom",
     "name": "Zoom",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-zoom.srs",
-    "category": "developer"
+    "category": "developer",
+    "catalogPresetId": "zoom"
   },
   {
     "id": "akamai",
     "name": "Akamai",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-akamai.srs",
-    "category": "cloud"
+    "category": "cloud",
+    "catalogPresetId": "akamai"
   },
   {
     "id": "amazon_aws",
     "name": "Amazon AWS",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-aws.srs",
-    "category": "cloud"
+    "category": "cloud",
+    "catalogPresetId": "aws"
   },
   {
     "id": "apple",
     "name": "Apple",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-apple.srs",
-    "category": "cloud"
+    "category": "cloud",
+    "catalogPresetId": "apple"
   },
   {
     "id": "binance",
     "name": "Binance",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-binance.srs",
-    "category": "cloud"
+    "category": "cloud",
+    "catalogPresetId": "binance"
   },
   {
     "id": "cloudflare",
@@ -511,42 +574,48 @@
       "en": "Covers websites and services on Cloudflare infrastructure (CDN, reverse proxy, Workers). This rule can affect a large part of the internet. Enable it with care."
     },
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cloudflare.srs",
-    "category": "cloud"
+    "category": "cloud",
+    "catalogPresetId": "cloudflare"
   },
   {
     "id": "google_play",
     "name": "Google Play",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-google-play.srs",
-    "category": "cloud"
+    "category": "cloud",
+    "catalogPresetId": "google-play"
   },
   {
     "id": "microsoft",
     "name": "Microsoft",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-microsoft.srs",
-    "category": "cloud"
+    "category": "cloud",
+    "catalogPresetId": "microsoft"
   },
   {
     "id": "nvidia",
     "name": "NVIDIA",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-nvidia.srs",
-    "category": "cloud"
+    "category": "cloud",
+    "catalogPresetId": "nvidia"
   },
   {
     "id": "paypal",
     "name": "PayPal",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-paypal.srs",
-    "category": "cloud"
+    "category": "cloud",
+    "catalogPresetId": "paypal"
   },
   {
     "id": "xiaomi_iot_mi_home",
     "name": "Xiaomi IoT / Mi Home",
     "description": "",
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-xiaomi.srs",
-    "category": "cloud"
+    "category": "cloud",
+    "catalogPresetId": "xiaomi"
   },
   {
     "id": "adult_content_18",
@@ -560,7 +629,8 @@
       "en": "Adult content (18+) through VPN"
     },
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-porn.srs",
-    "category": "block"
+    "category": "block",
+    "catalogPresetId": "porn"
   },
   {
     "id": "list",
@@ -574,7 +644,8 @@
       "en": "Over 90,000 domains blocked in Russia. Source: hoaxisr/rulesets"
     },
     "url": "https://repo.hoaxisr.ru/rulesets/srs/rkn.srs",
-    "category": "block"
+    "category": "block",
+    "catalogPresetId": "rkn"
   },
   {
     "id": "hoaxisr_rulesets",
@@ -585,7 +656,8 @@
     },
     "description": "",
     "url": "https://repo.hoaxisr.ru/rulesets/srs/unavailable-in-russia.srs",
-    "category": "block"
+    "category": "block",
+    "catalogPresetId": "unavailable-in-russia"
   },
   {
     "id": "list",
@@ -599,6 +671,7 @@
       "en": "Blocks ads and trackers with action:reject. No route selection is required."
     },
     "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ads-all.srs",
-    "category": "block"
+    "category": "block",
+    "catalogPresetId": "ads"
   }
 ]

@@ -1,4 +1,5 @@
 #include "../src/util/nfqws_rotator_state.hpp"
+#include "../src/api/nfqws_status_view.hpp"
 #include "../src/util/nfqws_cdn.hpp"
 
 #include <doctest/doctest.h>
@@ -20,6 +21,21 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr NfqwsProcessGeneration kGeneration{321, 987654};
+
+TEST_CASE("nfqws status uses the active config and matching process generation") {
+    std::istringstream configured("# NFQUEUE_NUM=66\nNFQUEUE_NUM=\"781\"\n");
+    CHECK(nfqws_status::queue_number(configured) == 781);
+    CHECK(nfqws_status::queue_number(configured.str()) == 781);
+    CHECK(nfqws_status::queue_number("NFQUEUE_NUM=0") == 0);
+    CHECK(nfqws_status::queue_number("NFQUEUE_NUM=12345678901234567890") == 300);
+    std::istringstream missing("NFQUEUE_NUM=70000\n");
+    CHECK(nfqws_status::queue_number(missing) == 300);
+    const std::string row = "100 pool 192.0.2.1 tcp 1 2 timeout 65536\n";
+    CHECK(nfqws_status::rotator_events(kGeneration, "321-987653\n" + row).empty());
+    const auto events = nfqws_status::rotator_events(kGeneration, "321-987654\n" + row);
+    REQUIRE(events.size() == 1);
+    CHECK(events.at(0).at("next") == 2);
+}
 
 TEST_CASE("video accounting uses original client and reply bytes; stale and ambiguous samples fail closed") {
     const std::string row = "ipv4 2 udp 17 60 src=192.0.2.5 dst=192.0.2.10 sport=5555 dport=443 packets=41 bytes=8192 "

@@ -3,6 +3,7 @@
 #include "firewall_cleanup_absence.hpp"
 #include "iptables.hpp"
 #include "nft_batch_pipe.hpp"
+#include "nft_rule_delta.hpp"
 #include "port_spec_util.hpp"
 #include "../log/logger.hpp"
 #include "../util/format_compat.hpp"
@@ -2520,10 +2521,12 @@ NftablesFirewall::inspect_forward_udp_reject_state() const {
 
 NftablesFirewall::LiveTableState NftablesFirewall::read_live_table_state() const {
     LiveTableState state;
-    const auto result = safe_exec_capture(
-        {"nft", "-j", "-t", "list", "table", "inet", std::string(TABLE_NAME)},
-        /*suppress_stderr=*/true);
-    if (result.exit_code != 0 || result.stdout_output.empty()) {
+    std::vector<std::string> args{"nft", "-j", "-t"};
+    if (prepared_mode_ == FirewallApplyMode::RulesOnly) args.push_back("-a");
+    args.insert(args.end(), {"list", "table", "inet", TABLE_NAME});
+    const auto result = safe_exec_capture(args, /*suppress_stderr=*/true);
+    if (result.exit_code != 0 || result.truncated || result.timed_out ||
+        result.stdout_output.empty()) {
         return state;
     }
 
@@ -2623,6 +2626,9 @@ NftablesFirewall::LiveTableState NftablesFirewall::read_live_table_state() const
         }
     }
 
+    if (prepared_mode_ == FirewallApplyMode::RulesOnly && state.table_exists) {
+        state.rule_snapshot = std::move(*nftables_it);
+    }
     return state;
 }
 
@@ -2828,6 +2834,15 @@ nlohmann::json NftablesFirewall::build_apply_document(const LiveTableState& live
         }
     }
 
+    if (rules_only && !emit_full_table && !destructive_apply) {
+        const auto reduce = [&](const nlohmann::json& create) {
+            nft_delta::reduce_chain(live_state.rule_snapshot, arr, create.at("add").at("chain"));
+        };
+        reduce(build_chain_json());
+        reduce(build_output_chain_json());
+        if (dns_redirect_requested_) reduce(build_dns_nat_chain_json());
+        if (router_origin_snat_requested_) reduce(build_snat_chain_json());
+    }
     return doc;
 }
 
@@ -2852,7 +2867,7 @@ void NftablesFirewall::apply(FirewallApplyMode mode) {
             "nftables has no safe inet/prerouting bridge-port selector; "
             "keeping bridged SSTP bypass fail-closed");
     }
-    const LiveTableState live_state = read_live_table_state();
+    LiveTableState live_state = read_live_table_state();
     const bool rules_only = mode == FirewallApplyMode::RulesOnly;
     if (rules_only) {
         // Before the transaction is even built: a failure here has touched
@@ -2867,6 +2882,7 @@ void NftablesFirewall::apply(FirewallApplyMode mode) {
         build_apply_document(
             live_state, emit_full_table, destructive_apply, clear_dynamic_sets,
             active_mark_merge_mode, rules_only);
+    live_state.rule_snapshot = nullptr; // Do not retain both trees during serialization.
 
     std::string json_str = doc.dump();
     Logger::instance().verbose("nft json:\n{}", json_str);
@@ -2883,7 +2899,10 @@ void NftablesFirewall::apply(FirewallApplyMode mode) {
         enter_meta_udp443_publication_boundary();
     }
     std::string error_output;
-    int status = safe_exec_pipe_stdin(
+    // A rules-only document reduced to metainfo needs no write. The
+    // post-apply checks below still run, including SNAT and Meta.
+    const bool unchanged = rules_only && doc.at("nftables").size() == 1;
+    int status = unchanged ? 0 : safe_exec_pipe_stdin(
         {"nft", "-j", "-f", "-"},
         json_str,
         &error_output,

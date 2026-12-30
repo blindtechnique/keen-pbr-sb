@@ -4,7 +4,7 @@ Thank you for wanting to improve keen-pbr. This project runs on real routers, so
 
 ## Before Opening a Pull Request
 
-Use the bug or installation template if Issues are available. Otherwise include the same reproduction details in the pull request. Never publish vulnerabilities here; follow [SECURITY.md](SECURITY.md).
+Use the [bug or installation template](https://github.com/blindtechnique/keen-pbr-sb/issues/new/choose). Never publish vulnerabilities here; follow [SECURITY.md](SECURITY.md).
 
 Maintainers: [offline demo and Issues launch checklist](docs/demo-and-issues.ru.md).
 

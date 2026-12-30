@@ -1498,6 +1498,61 @@ do
         return client,server,proto,client.." "..server.." "..proto.." "..(pool or "")
     end
 
+    -- Only the dedicated, reset-enabled Googlevideo TCP pool opts in.
+    -- The timer holds a numeric id, not a connection or a ClientHello.
+    local function disarm(w)
+        if not w.retry then return end
+        w.retry=nil
+        pcall(timer_del,"keen_pbr_tls_"..w.id)
+    end
+
+    local function arm(w,d,a)
+        if not w.connection or w.pool~="gv_tcp" or a.reset~="1" or not a.kpbr_tls_ms
+            or not w.seq or not w.ack or w.host.kpbr_pause or w.host.ctstrategy<2
+            or not current_slot(w) or d.l7payload~="tls_client_hello"
+            or (d.replay and d.replay_piece~=1) or pos_get(d,"s")~=1
+            or bitand(d.dis.tcp.th_flags or 0,16)==0
+            or bitand(d.dis.tcp.th_flags,1)~=0 or bitand(d.dis.tcp.th_flags,4)~=0
+            or type(rawsend_dissect)~="function" or type(timer_del)~="function" then return end
+        local delay=tonumber(a.kpbr_tls_ms)
+        if not delay or delay<400 or delay>2000 or delay%1~=0 then return end
+        local now=uptime()
+        if not now or now<(w.host.kpbr_retry_after or 0) then return end
+
+        -- Match the stock reset direction, without copying TLS data/options.
+        local reset={tcp=deepcopy(d.dis.tcp)}
+        if d.dis.ip then
+            reset.ip=deepcopy(d.dis.ip)
+            reset.ip.ip_ttl=64
+        else
+            reset.ip6=deepcopy(d.dis.ip6)
+            reset.ip6.ip6_flow=0x60000000
+        end
+        dis_reverse(reset)
+        reset.tcp.th_flags,reset.tcp.th_win,reset.tcp.options=TH_RST,0,nil
+        timer_set("keen_pbr_tls_"..w.id,"keen_pbr_tls_retry",delay,true,w.id)
+        w.retry={dis=reset,ifout=d.ifin,deadline=now+delay}
+    end
+
+    function keen_pbr_tls_retry(name,id)
+        local w=watches[id]
+        local r=w and w.retry
+        if not r or name~="keen_pbr_tls_"..id then return end
+        w.retry=nil
+        local now=uptime()
+        if not now or now>r.deadline+250 or w.closed or w.reply or (w.bytes or 0)>=2048
+            or w.endpoint.latest~=id or w.host.kpbr_pause or not current_slot(w)
+            or now<(w.host.kpbr_retry_after or 0) then return end
+        local ok,sent=pcall(rawsend_dissect,r.dis,{ifout=r.ifout})
+        if not ok or not sent then return end
+        -- One quick retry, then allow the next handshake its normal window.
+        -- This is a local decision, NOT evidence for the IP registry.
+        w.host.kpbr_retry_after=now+10000
+        watches[id]=nil
+        cdn.result(w,"tls_retry",os.time())
+        finish_video(w,"tls_retry")
+    end
+
     local function watch(d,e,v,t,pool_args)
         local ls=d.track.lua_state
         if ls.kpbr_cdn_seen then return end
@@ -1524,6 +1579,7 @@ do
                 w.pool,w.persist=policy.key,policy.pool
                 c.kpbr_measured=true
                 bind_video(w,policy.host,c,policy.revision)
+                arm(w,d,pool_args)
             end
         elseif not t and e.proto=="udp" and pool_args.hostkey=="host_ip" and
             pool_args.success_detector=="keen_pbr_video_progress" then
@@ -1561,11 +1617,12 @@ do
             if #(d.dis.payload or "")>0 then w.reply=true end
         elseif w.ack and tcp.th_ack then
             local delta=(tcp.th_ack-w.ack)%4294967296
-            if delta>1 and delta<2147483648 then w.reply=true end
+            if delta>0 and delta<2147483648 then w.reply=true end
             if tcp.th_seq==w.seq and d.l7payload=="tls_client_hello" and not d.replay then
                 w.retries=w.retries+1
             end
         end
+        if w.closed or w.reply then disarm(w) end
     end
     function cdn.timeout(w,now)
         -- An ACK or even a small amount of reply payload rules out "no TLS
@@ -1891,11 +1948,11 @@ finish_video = function(w, reason)
         if h.kpbr_testing then reason="auto_recovered" end
         h.kpbr_good,h.kpbr_testing,h.kpbr_pause,h.kpbr_steps=w.slot,nil,nil,nil
         h.kpbr_epoch = w.epoch + 1
-    elseif reason == "small_replies" or reason == "stalled" or reason=="tls_timeout" then
+    elseif reason == "small_replies" or reason == "stalled" or reason=="tls_timeout" or reason=="tls_retry" then
         c.nocheck = true
         -- A sustained stall with fresh demand or repeated unanswered TLS
         -- hellos is sufficient. Keep two strikes for weaker evidence.
-        local strong=w.endpoint and (w.demand or reason=="tls_timeout")
+        local strong=w.endpoint and (w.demand or reason=="tls_timeout" or reason=="tls_retry")
         if not h.kpbr_pause and h.ctstrategy>1 and
             automate_failure_counter(h,c,strong and 1 or 2,300) then
             h.kpbr_steps=(h.kpbr_steps or 0)+1

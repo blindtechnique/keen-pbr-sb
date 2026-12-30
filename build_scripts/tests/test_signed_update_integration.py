@@ -274,7 +274,7 @@ class SignedUpdateIntegrationTest(unittest.TestCase):
         return subprocess.run(getattr(self, "shell_command", ["sh"]) + ["-c", script], env=env,
                               capture_output=True, text=True, timeout=15)
 
-    def download(self, repository=REPOSITORY):
+    def download(self, repository=REPOSITORY, interrupt=""):
         self.metadata()
         source = INSTALLER.read_text(encoding="utf8")
         functions = shell_function(source, "github_asset_urls", "detect_target") + "\n" + \
@@ -291,11 +291,19 @@ fetch() {
     printf '%s\n' "$1" >> "$TMP_DIR/requests"
     case "$1" in
         */releases/tags/*) cp "$FIXTURE_ASSETS/metadata" "$2" ;;
+        *.ipk)
+            if [ -n "$INTERRUPT" ]; then
+                head -c 10 "$FIXTURE_ASSETS/${1##*/}" > "$2"
+                printf interrupted > "$TMP_DIR/partial-transfer"
+                [ "$INTERRUPT" = truncated ] && return 0
+                return 18
+            fi
+            cp "$FIXTURE_ASSETS/${1##*/}" "$2" ;;
         *) cp "$FIXTURE_ASSETS/${1##*/}" "$2" ;;
     esac
 }
 ''' + functions + '\ndownload_package\nprintf done > "$TMP_DIR/bootstrap-reached"\n'
-        return self.run_shell(script, PROJECT_REPOSITORY=repository)
+        return self.run_shell(script, PROJECT_REPOSITORY=repository, INTERRUPT=interrupt)
 
     def self_update(self, channel="stable", tag=RELEASE, releases=None, draft=False,
                     network_failure=False, preference=None, requested_channel="",
@@ -373,6 +381,20 @@ fetch_url() {
         result = self.download()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.work / "bootstrap-reached").exists())
+
+    def test_interrupted_transfer_can_retry_with_a_complete_signed_package(self):
+        for failure in ("disconnect", "truncated"):
+            with self.subTest(failure=failure):
+                # The downloader can either fail or report success on a short file.
+                self.work = self.root / failure
+                self.work.mkdir()
+                failed = self.download(interrupt=failure)
+                self.assertTrue((self.work / "partial-transfer").exists(), failed.stderr)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertFalse((self.work / "bootstrap-reached").exists())
+                retry = self.download()
+                self.assertEqual(retry.returncode, 0, retry.stderr)
+                self.assertTrue((self.work / "bootstrap-reached").exists())
 
     def test_changed_package_with_matching_unsigned_sums_is_not_extracted(self):
         (self.assets / PACKAGE).write_bytes(b"modified package\n")

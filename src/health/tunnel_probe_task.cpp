@@ -119,8 +119,9 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
         log_position_ = LogPosition{};
         single_probe_review_turn_ = true;
     }
-    const bool ip_active = setup.ip_enabled && io_.clock_unix_ms && io_.observe_flow &&
-        source_result.source && !source.isp_interface.empty() && source.isp_interface != setup.interface;
+    const bool ip_active = setup.ip_enabled && io_.clock_unix_ms &&
+        ((source_result.source && io_.observe_flow) || io_.video_targets) &&
+        !source.isp_interface.empty() && source.isp_interface != setup.interface;
     const auto now_ip = ip_active ? io_.clock_unix_ms() : 0U;
     const auto ip_context = key + (setup.ip_observe_only ? "\nobserve" : "\nstrict");
     if (!ip_active || ip_context_ != ip_context) {
@@ -183,12 +184,21 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
                 log_position_.fingerprint = fingerprint;
                 outcome.new_log_lines = followed.lines.size();
                 scan_->observe(followed.lines);
-                if (ip_active && !followed.lines.empty()) {
+                if (ip_active && io_.observe_flow && !followed.lines.empty()) {
                     auto found = io_.observe_flow(followed.lines, now_ip);
                     if (found && !local_probe_endpoint(config, found->address))
                         ips_.observe(*found, setup.outbound_tag, now_ip);
                 }
             }
+        }
+    }
+
+    // Dedicated video pools may never enter the autohostlist debug log.
+    // Feed the same bounded queue, not the domain list or a second probe loop.
+    if (ip_active && io_.video_targets) {
+        for (const auto& target : io_.video_targets(now_ip)) {
+            if (!local_probe_endpoint(config, target.address))
+                ips_.observe(target, setup.outbound_tag, now_ip);
         }
     }
 
@@ -334,7 +344,7 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
         if (setup.require_registry_confirmation && io_.registry_status)
             outcome.registry = io_.registry_status();
     }
-    std::optional<IpProbeTarget> promote;
+    IpObservation* promote = nullptr;
     if (ip_active && !outcome.target_changed && target_is_current()) {
         // Exclusions may have changed during the domain checks.
         if (item && outcome.probed < setup.max_probes_per_pass) {
@@ -359,10 +369,10 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
                 outcome.target_changed = true;
                 return outcome;
             }
-            const bool proof = !setup.ip_observe_only && io_.confirm_ip &&
-                               io_.confirm_ip(item->address, now_ip);
-            if (IpObservations::record(*item, response, setup.ip_observe_only, proof, now_ip))
-                promote = IpProbeTarget{item->host, item->address};
+            // Budget by pass start, not HTTP completion: a three-second timeout
+            // must not skip the next one-minute tick. Proof uses the live clock below.
+            if (IpObservations::record(*item, response, setup.ip_observe_only, now_ip))
+                promote = item;
         }
         outcome.ip_observations = ips_.rows();
     }
@@ -391,17 +401,30 @@ TunnelProbeTask::PassOutcome TunnelProbeTask::run(
                     != outcome.unconfirmed.end()) outcome.registry_unknown.push_back(entry.host);
         }
         outcome.already_present = std::move(plan.already_present);
+        // Only a committed entry is terminal. A failed write must leave the
+        // observation eligible for the remaining comparison in its budget.
+        bool append_ip = false;
         if (promote && setup.ip_enabled && !setup.ip_observe_only &&
             allowed(parse_host_list_file(*current_list), parse_host_list_file(*current_excluded),
-                    promote->host, promote->address) &&
-            io_.confirm_ip && io_.confirm_ip(promote->address, io_.clock_unix_ms()))
-            plan.to_append.push_back(promote->address);
+                    promote->host, promote->address)) {
+            if (io_.confirm_ip && io_.confirm_ip(promote->address, io_.clock_unix_ms())) {
+                plan.to_append.push_back(promote->address);
+                append_ip = true;
+            } else {
+                promote->status = "unconfirmed";
+                outcome.ip_observations = ips_.rows();
+            }
+        }
         if (plan.to_append.empty()) return outcome;
         const auto rendered = render_appended_list(*current_list, plan.to_append);
         if (rendered.size() > kListReadBudget || !io_.write_file ||
             !io_.write_file(setup.list_file, rendered)) {
             outcome.write_failed = true;
             return outcome;
+        }
+        if (append_ip) {
+            promote->status = "confirmed";
+            outcome.ip_observations = ips_.rows();
         }
         outcome.appended = std::move(plan.to_append);
     }

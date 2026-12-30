@@ -66,6 +66,7 @@
 #include "../health/routing_health_checker.hpp"
 #include "../ipc/control_protocol.hpp"
 #include "../ipc/bounded_socket_writer.hpp"
+#include "../ipc/resolver_socket_stream.hpp"
 #include "../keenetic/internal_vpn_server_resolver.hpp"
 #include "../keenetic/internal_vpn_service_resolver.hpp"
 #include "../keenetic/internal_vpn_runtime_generation.hpp"
@@ -125,7 +126,6 @@ constexpr auto REMOTE_ACCESS_RECOVERY_WATCHDOG_INTERVAL =
     std::chrono::seconds{60};
 #endif
 constexpr auto INTERFACE_MONITOR_RECONNECT_RETRY_DELAY = std::chrono::seconds{5};
-constexpr std::size_t kResolverStreamChunkBytes = 16U * 1024U;
 constexpr std::array<std::chrono::seconds, 6>
     RUNTIME_FIREWALL_RETRY_DELAYS{
         std::chrono::seconds{1},
@@ -139,98 +139,9 @@ constexpr std::array<std::chrono::seconds, 6>
 #define KEEN_PBR_CONTROL_SOCKET "/run/keen-pbr/control.sock"
 #endif
 
-void send_all(int fd, const char* data, std::size_t size) {
-    std::size_t written = 0;
-    while (written < size) {
-        const ssize_t count =
-            ::send(fd, data + written, size - written, MSG_NOSIGNAL);
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) {
-            throw ipc::ControlProtocolError(
-                "control socket write failed: " +
-                std::string(strerror(errno)));
-        }
-        written += static_cast<std::size_t>(count);
-    }
-}
-
-class UniqueSocketFd {
-public:
-    explicit UniqueSocketFd(int fd) noexcept : fd_(fd) {}
-
-    ~UniqueSocketFd() noexcept {
-        if (fd_ >= 0) {
-            ::close(fd_);
-        }
-    }
-
-    UniqueSocketFd(const UniqueSocketFd&) = delete;
-    UniqueSocketFd& operator=(const UniqueSocketFd&) = delete;
-
-    int get() const noexcept { return fd_; }
-
-private:
-    int fd_{-1};
-};
-
-class SocketStreamBuffer final : public std::streambuf {
-public:
-    explicit SocketStreamBuffer(int fd) : fd_(fd) {
-        setp(buffer_.data(), buffer_.data() + buffer_.size());
-    }
-
-    ~SocketStreamBuffer() override { (void)sync(); }
-
-protected:
-    int overflow(int character) override {
-        if (flush_buffer() != 0) return traits_type::eof();
-        if (character != traits_type::eof()) {
-            *pptr() = static_cast<char>(character);
-            pbump(1);
-        }
-        return character;
-    }
-
-    std::streamsize xsputn(const char* data,
-                           std::streamsize size) override {
-        std::streamsize written = 0;
-        while (written < size) {
-            if (pptr() == epptr() && flush_buffer() != 0) break;
-            const auto capacity =
-                static_cast<std::streamsize>(epptr() - pptr());
-            const auto chunk = std::min(capacity, size - written);
-            std::memcpy(
-                pptr(), data + written, static_cast<std::size_t>(chunk));
-            pbump(static_cast<int>(chunk));
-            written += chunk;
-        }
-        return written;
-    }
-
-    int sync() override { return flush_buffer(); }
-
-private:
-    int flush_buffer() {
-        const auto size =
-            static_cast<std::size_t>(pptr() - pbase());
-        if (size == 0) return 0;
-        try {
-            const std::uint32_t length =
-                htonl(static_cast<std::uint32_t>(size));
-            send_all(fd_,
-                     reinterpret_cast<const char*>(&length),
-                     sizeof(length));
-            send_all(fd_, pbase(), size);
-        } catch (...) {
-            return -1;
-        }
-        setp(buffer_.data(), buffer_.data() + buffer_.size());
-        return 0;
-    }
-
-    int fd_;
-    std::array<char, kResolverStreamChunkBytes> buffer_{};
-};
+using ipc::send_all;
+using ipc::SocketStreamBuffer;
+using ipc::UniqueSocketFd;
 
 std::string resolver_runtime_reason(
     const RuntimeStateSnapshot& snapshot) {

@@ -111,7 +111,7 @@ class TcpProfileTest(unittest.TestCase):
             self.assertNotIn('keen_pbr_syndata', other['NFQWS_ARGS'])
             self.assertNotIn('keen_pbr_syn_failure_detector', other['NFQWS_ARGS'])
 
-    def test_tcp_revisions_invalidate_old_unconfirmed_success_but_quic_is_unchanged(self):
+    def test_detector_and_pool_changes_invalidate_previously_learned_slots(self):
         expected = {
             'gv_tcp': '3d44fb947f2c3e68', 'yt_tcp': '980cd30b4955075e',
             'yt_quic': '91b4ca6d3577b68d', 'discord_tcp_exp': '36eac54ab3a123bd',
@@ -123,12 +123,41 @@ class TcpProfileTest(unittest.TestCase):
             selected = {k: v for k, v in expected.items() if profile == '03 max' or not k.startswith('discord_')}
             self.assertEqual(found.keys(), selected.keys())
             for key, previous in selected.items():
-                # The third Discord UDP candidate also changes its recipe;
-                # unrelated QUIC must retain its existing learned selections.
-                if 'tcp' in key or key == 'discord_udp_exp':
-                    self.assertNotEqual(found[key], previous, key)
-                else:
-                    self.assertEqual(found[key], previous, key)
+                self.assertNotEqual(found[key], previous, key)
+
+    def test_video_uses_distinct_disorder_slots_before_older_fallbacks(self):
+        for profile in ('02 balanced', '03 max'):
+            custom = self.values(profile)[0]['NFQWS_ARGS_CUSTOM']
+            video, other = custom.split('--new=yt_tcp', 1)
+            slots = {}
+            for action, slot in re.findall(r'--lua-desync=(\S+):strategy=(\d+)', video):
+                slots.setdefault(int(slot), []).append(action)
+            self.assertEqual(list(slots), list(range(1, 10)))
+            self.assertIn(':reset=1:kpbr_tls_ms=600:', video)
+            self.assertNotIn('kpbr_tls_ms=', other)
+            self.assertEqual(slots[1], ['multisplit:pos=1,sniext+1:seqovl=1'])
+            self.assertEqual(slots[2], ['fake:blob=0x' + '00' * 64 + ':badsum:repeats=1:ip_id=rnd',
+                                        'multidisorder:pos=midsld'])
+            self.assertEqual(slots[3], ['multidisorder:pos=1,midsld'])
+            fake, legacy = slots[4]
+            self.assertIn('sni=fonts.google.com', fake)
+            self.assertIn(':badsum:', fake)
+            self.assertEqual(legacy, 'multidisorder_legacy:pos=7,sld+1')
+            hello, split = slots[9]
+            self.assertTrue(hello.startswith('fake:blob=tls_google:optional:'))
+            self.assertIn('sni=www.google.com:', hello)
+            self.assertTrue(split.startswith('hostfakesplit:host=www.google.com:'))
+            for part in (hello, split):
+                self.assertTrue(part.endswith(':ip_id=zero:tcp_ts=-600000:tcp_ts_up:badsum'))
+            self.assertNotIn('hostfakesplit:host=www.google.com:', other)
+            self.assertNotIn('multidisorder_legacy', other)
+            self.assertNotIn('kpbr_rev=4b9e6ce0a92975fd', video)
+            quic = other.split('--new=yt_quic ', 1)[1].split('--new=', 1)[0]
+            actions = re.findall(r'--lua-desync=(\S+):strategy=(\d+)', quic)
+            self.assertEqual({slot for _, slot in actions}, set('123456'))
+            self.assertEqual([a for a, slot in actions if slot == '2'], [
+                f'fake:blob=quic_{i}:optional:repeats=1:ip_id=rnd' for i in (4, 5, 6)
+            ])
 
     def test_tcp_success_is_confirmed_and_window_capability_is_explicit(self):
         for profile in self.gen['PROFILES']:
@@ -161,13 +190,13 @@ class TcpProfileTest(unittest.TestCase):
             self.assertIn(':tcp_ack=-66000:', action)
             self.assertIn('badsum', action.split(':'))
         # Changing a persisted YouTube candidate must invalidate its learned
-        # slot; unrelated Googlevideo and QUIC pools retain their revisions.
+        # slot. Both dedicated media pools now have a new second choice.
         for profile in ('02 balanced', '03 max'):
             custom = self.values(profile)[0]['NFQWS_ARGS_CUSTOM']
             revisions = dict(re.findall(r':key=([^:\s]+):kpbr_rev=([a-f0-9]+)', custom))
             self.assertNotEqual(revisions['yt_tcp'], '161bbe1332063a42')
-            self.assertEqual(revisions['gv_tcp'], '4b9e6ce0a92975fd')
-            self.assertEqual(revisions['yt_quic'], '91b4ca6d3577b68d')
+            self.assertEqual(revisions['gv_tcp'], 'bbed62f4c4ee5183')
+            self.assertEqual(revisions['yt_quic'], '223d3a6189f6c216')
 
     def test_standalone_fakes_preserve_keenetic_tls_without_valid_stream_injection(self):
         # The real Keenetic probe repeatedly failed TLS with negative seq/ack;

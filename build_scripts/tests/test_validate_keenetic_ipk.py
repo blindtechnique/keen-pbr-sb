@@ -389,6 +389,26 @@ class ValidateKeeneticIpkTest(unittest.TestCase):
                     with self.assertRaisesRegex(VALIDATOR.ValidationError, "invalid package update channel"):
                         VALIDATOR.validate(package, "aarch64")
 
+    def test_registry_pin_is_checked_in_the_daemon_only(self) -> None:
+        key = "bc" * 32
+        marker = b"KPBRIP01-KEY:"
+        pinned = marker + key.encode() + b"\0"
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / "keen-pbr.ipk"
+            for field in (b"", marker + b"\0"):
+                make_ipk(package, binary_extra=field)
+                VALIDATOR.validate(package, "aarch64", expected_probe_key="")
+            make_ipk(package, binary_extra=pinned)
+            VALIDATOR.validate(package, "aarch64", expected_probe_key=key)
+            for wrong in ("", "ad" * 32, "wrong"):
+                with self.assertRaisesRegex(VALIDATOR.ValidationError, "IP registry key"):
+                    VALIDATOR.validate(package, "aarch64", expected_probe_key=wrong)
+            for field in (b"", key.encode() + b"\0", pinned[:-1] + b"1\0", pinned * 2):
+                with self.subTest(field=field):
+                    make_ipk(package, binary_extra=field, transport_binary=elf() + pinned)
+                    with self.assertRaisesRegex(VALIDATOR.ValidationError, "IP registry key"):
+                        VALIDATOR.validate(package, "aarch64", expected_probe_key=key)
+
     def test_rejects_commit_prefix_match_with_fresh_control(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory) / "keen-pbr.ipk"

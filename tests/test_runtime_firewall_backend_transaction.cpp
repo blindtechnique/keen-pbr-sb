@@ -448,11 +448,19 @@ TEST_CASE("port edit reuses a complete DNS and firewall plan for ten thousand ad
     auto config = list_transaction_config();
     bool switch_exit = false;
     bool staged = true;
+    bool batch = false;
     SUBCASE("staged port") {}
+    SUBCASE("batch exits without a draft") { batch = switch_exit = true; staged = false; }
     SUBCASE("one list exit via panel") { switch_exit = true; }
     SUBCASE("one list exit without a draft") { switch_exit = true; staged = false; }
     if (switch_exit) {
         config.route->rules->front().id = "catalog_seam";
+        if (batch) {
+            RouteRule other = config.route->rules->front();
+            other.id = "another";
+            other.dest_port = "8443";
+            config.route->rules->push_back(std::move(other));
+        }
         Outbound wan;
         wan.type = OutboundType::TABLE;
         wan.table = 254;
@@ -488,6 +496,7 @@ TEST_CASE("port edit reuses a complete DNS and firewall plan for ten thousand ad
     ++desired.generation;
     if (switch_exit) {
         desired.config.route->rules->front().outbound = "wan";
+        if (batch) desired.config.route->rules->back().outbound = "wan";
     } else {
         desired.config.route->rules->front().dest_port = "8443";
         CHECK_FALSE(reuse_rule_edit_generation(live, desired, false));
@@ -532,11 +541,14 @@ TEST_CASE("port edit reuses a complete DNS and firewall plan for ten thousand ad
     CHECK(firewall.loaded_entries == before);
     CHECK_FALSE(result.meta_activation_plan.has_value());
     CHECK(meta.fastnat_calls == 0U);
-    REQUIRE(result.committed_firewall->rule_states.size() == 1);
-    REQUIRE(reference.committed_firewall->rule_states.size() == 1);
-    CHECK(result.committed_firewall->rule_states.front().fwmark ==
-          reference.committed_firewall->rule_states.front().fwmark);
-    if (switch_exit) CHECK(result.committed_firewall->rule_states.front().fwmark == 0x00080000U);
+    const auto expected_count = batch ? 2U : 1U;
+    REQUIRE(result.committed_firewall->rule_states.size() == expected_count);
+    REQUIRE(reference.committed_firewall->rule_states.size() == expected_count);
+    for (std::size_t i = 0; i < expected_count; ++i) {
+        const auto mark = result.committed_firewall->rule_states[i].fwmark;
+        CHECK(mark == reference.committed_firewall->rule_states[i].fwmark);
+        if (switch_exit) CHECK(mark == 0x00080000U);
+    }
     CHECK(result.committed_firewall->list_content_state.static_destinations ==
           reference.committed_firewall->list_content_state.static_destinations);
     CHECK(reuse->server_timing().find("firewall_reuse;dur=") != std::string::npos);

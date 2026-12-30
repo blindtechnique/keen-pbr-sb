@@ -7,6 +7,7 @@ import argparse
 import gzip
 import io
 import json
+import os
 import re
 import stat
 import struct
@@ -351,7 +352,7 @@ def validate_elf(member: tarfile.TarInfo, content: bytes, arch: str) -> None:
 
 
 def validate(path: Path, arch: str, expected_commit: str | None = None,
-             expected_channel: str | None = None) -> None:
+             expected_channel: str | None = None, expected_probe_key: str | None = None) -> None:
     if expected_commit is not None and re.fullmatch(
         r"(?:unknown|[0-9a-f]{12,64}(?:-dirty)?)", expected_commit
     ) is None:
@@ -397,6 +398,15 @@ def validate(path: Path, arch: str, expected_commit: str | None = None,
             validate_elf(entries[binary], binary_content[:64], arch)
             if binary == "opt/usr/bin/keen-pbr":
                 keen_pbr_binary_content = binary_content
+                if expected_probe_key is not None:
+                    if not re.fullmatch(r"(?:[0-9a-f]{64})?", expected_probe_key):
+                        raise ValidationError("invalid expected IP registry key")
+                    marker = b"KPBRIP01-KEY:"
+                    field = marker + expected_probe_key.encode("ascii") + b"\0"
+                    # Legacy and keyless packages may have no field at all.
+                    if (expected_probe_key or marker in binary_content) and (
+                            binary_content.count(marker) != 1 or field not in binary_content):
+                        raise ValidationError("IP registry key does not match the pinned build key")
 
         config_stream = data_tar.extractfile(entries["opt/etc/keen-pbr/transports.json"])
         if config_stream is None:
@@ -582,10 +592,12 @@ def main() -> int:
     parser.add_argument("ipk", type=Path)
     parser.add_argument("--arch", choices=sorted(ELF_MACHINES), required=True)
     parser.add_argument("--expected-commit")
+    parser.add_argument("--expected-probe-key", default=os.environ.get("PROBE_IP_PUBLIC_KEY"),
+                        help="Expected IP registry public key (default: PROBE_IP_PUBLIC_KEY)")
     parser.add_argument("--expected-channel", choices=("stable", "alpha"))
     args = parser.parse_args()
     try:
-        validate(args.ipk, args.arch, args.expected_commit, args.expected_channel)
+        validate(args.ipk, args.arch, args.expected_commit, args.expected_channel, args.expected_probe_key)
     except (OSError, ValueError, ValidationError) as error:
         print(f"IPK validation failed: {error}", file=sys.stderr)
         return 1

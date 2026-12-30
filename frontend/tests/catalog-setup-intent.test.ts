@@ -11,6 +11,7 @@ import {
 import {
   createCatalogSetupIntent,
   resolveCatalogDestination,
+  setCatalogRoute,
   updateCatalogSetupRuleName,
   updateCatalogSetupSelectionName,
 } from "../src/pages/catalog-setup-intent"
@@ -48,6 +49,7 @@ describe("catalog setup intent", () => {
         destination: "vpn",
         directDestination: "__direct__",
         sourceDetour: " downloader ",
+        dnsChoice: "__automatic__",
         combinedDisplayName: "Каталог",
       })
     ).toEqual({
@@ -133,6 +135,7 @@ describe("catalog setup intent", () => {
       directDestination: "__direct__",
       sourceDetour: "",
       combinedDisplayName: "Соцсети",
+      dnsChoice: "__automatic__",
     })
 
     expect(intent).toEqual({
@@ -164,10 +167,39 @@ describe("catalog setup intent", () => {
     ).toBeNull()
   })
 
-  test("does not silently turn missing or removed VPNs into list-only setup", () => {
+  test("selecting a route does not opt in to DNS, switching off removes previous fields", () => {
+    const route = createCatalogSetupIntent({
+      presets,
+      selectedIds: new Set(["instagram"]),
+      selectionMode: "route",
+      destination: "vpn",
+      directDestination: "__direct__",
+      sourceDetour: "",
+      combinedDisplayName: "Social",
+    })!
+    expect(route.dns_mode).toBe("none")
+    const both = setCatalogRoute(route, "vpn", "resolver", "Social")
+    expect(both.dns_server_tag).toBe("resolver")
+    const dns = setCatalogRoute(both, "", "resolver", "Social")
+    expect(dns).toEqual({
+      selections: route.selections,
+      mode: "none",
+      dns_mode: "explicit_server",
+      dns_server_tag: "resolver",
+      dns_display_name: "Social",
+    })
+    expect(setCatalogRoute(dns, "", "", "Social")).toEqual({
+      selections: route.selections,
+      mode: "none",
+      dns_mode: "none",
+    })
+    expect(setCatalogRoute(both, "vpn", "", "Social")).toEqual(route)
+  })
+
+  test("does not silently choose the first outlet or replace a missing VPN", () => {
     expect(resolveCatalogDestination("", [], "__direct__")).toBe("")
     expect(resolveCatalogDestination("removed", ["vpn"], "__direct__")).toBe("")
-    expect(resolveCatalogDestination("", ["vpn"], "__direct__")).toBe("vpn")
+    expect(resolveCatalogDestination("", ["wan", "vpn"], "__direct__")).toBe("")
     expect(resolveCatalogDestination("__direct__", [], "__direct__")).toBe(
       "__direct__"
     )

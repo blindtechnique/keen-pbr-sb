@@ -88,9 +88,13 @@ test("explicit browser choice persists; blocked storage is harmless", () => {
         setItem: (key: string, value: string) => data.set(key, value),
       },
     })
+    expect(readLightweightDashboard(128)).toBe(true)
+    expect(readLightweightDashboard(256)).toBe(readLightweightDashboard())
+    expect(readLightweightDashboard(0)).toBe(readLightweightDashboard())
     for (const enabled of [true, false]) {
       saveLightweightDashboard(enabled)
       expect(readLightweightDashboard()).toBe(enabled)
+      expect(readLightweightDashboard(64)).toBe(enabled)
     }
     Object.defineProperty(globalThis, "localStorage", {
       configurable: true,

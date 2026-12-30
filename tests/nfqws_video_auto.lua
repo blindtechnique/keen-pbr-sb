@@ -27,6 +27,7 @@ function plan_instance_pop(d) return table.remove(d.plan,1) end
 function plan_instance_execute(d,v,i)
     d.arg=i.arg
     d.slot=tonumber(i.arg.strategy)
+    if i.func_instance then d.steps=(d.steps or "")..i.func_instance.." " end
     return v
 end
 VERDICT_PASS=0
@@ -58,10 +59,16 @@ local function tick(n,d,tx,rx)
     end
     keen_pbr_video_timer()
 end
+-- Read the actual media plan. Counting distinct strategy IDs matters:
+-- fake + legacy and fake + hostfakesplit are each one attempt, not two.
+local profile=read(assert(arg[2]:match("^(.*)/nfqws%-lua/"))..
+    "/nfqws-strategies/1.5.2 03 max/nfqws2.conf")
+local media=assert(profile:match('NFQWS_ARGS_CUSTOM="(.-)%-%-new=yt_tcp'))
+local media_rev=assert(media:match(":key=gv_tcp:kpbr_rev=(%x+):kpbr_watch=1"))
 local function send(d,reply,edit)
     d.outgoing=not reply
     d.dis.ip=reply and {ip_dst="192.168.1.44"} or {ip_src="192.168.1.44"}
-    d.dis.tcp={th_flags=16,th_seq=1,th_ack=1,
+    d.dis.tcp={th_flags=d.flag or 16,th_seq=1,th_ack=d.ack or 1,
         th_sport=reply and 443 or d.port,th_dport=reply and d.port or 443}
     d.l7payload=reply and "unknown" or "tls_client_hello"
     d.arg={key=d.pool,kpbr_watch="1",nld="2",fails="2",time="300"}
@@ -72,11 +79,20 @@ local function send(d,reply,edit)
         d.arg.hostkey,d.arg.udp_in,d.arg.udp_out="host_ip","1","4"
     elseif d.pool=="gv_tcp" then
         d.arg.hostkey="host_ip"
-        d.arg.kpbr_rev="4b9e6ce0a92975fd"
+        d.arg.reset,d.ifin="1","br0"
+        d.arg.kpbr_tls_ms=assert(media:match(":kpbr_tls_ms=(%d+)"))
+        if edit=="no_watchdog" then d.arg.kpbr_tls_ms=nil end
+        d.arg.kpbr_rev=media_rev
         d.arg.success_detector="keen_pbr_tcp_success_detector"
     end
     d.plan={{func_instance="split_1",arg={strategy="1",pos=edit or "1"}},
             {func_instance="split_2",arg={strategy="2",pos="2"}}}
+    if d.pool=="gv_tcp" then
+        d.plan={}
+        for action,slot in media:gmatch("%-%-lua%-desync=(%w[%w_]*):%S-:strategy=(%d+)") do
+            d.plan[#d.plan+1]={func_instance=action.."_"..slot,arg={strategy=slot}}
+        end
+    end
     circular(d,d)
     return d.slot
 end
@@ -122,6 +138,26 @@ assert(next_tcp.slot==2,"failed to handle small replies with continuous demand")
 growth(next_tcp)
 assert(start(c,"gv_tcp").slot==2)
 assert(start(c).slot==1,"a different pool reused the same IP's choice")
+local rebuilt="198.51.100.17"
+for slot=1,3 do
+    local flow=start(rebuilt,"gv_tcp")
+    assert(flow.slot==slot)
+    for i=0,6 do tick(1,flow,10+i,9874) end
+end
+local recovered=start(rebuilt,"gv_tcp")
+assert(recovered.slot==4,"legacy slot skipped")
+growth(recovered)
+assert(start(rebuilt,"gv_tcp").slot==4 and start(c,"gv_tcp").slot==2)
+local fallback="198.51.100.21"
+for slot=1,8 do
+    local flow=start(fallback,"gv_tcp")
+    assert(flow.slot==slot)
+    for i=0,6 do tick(1,flow,10+i,9874) end
+end
+local last=start(fallback,"gv_tcp")
+assert(last.slot==9 and last.steps=="fake_9 hostfakesplit_9 ", "incorrect last media fallback")
+growth(last)
+assert(start(fallback,"gv_tcp").slot==9 and start(rebuilt,"gv_tcp").slot==4)
 local tls=start("198.51.100.16")
 send(tls);send(tls)
 for i=1,2 do tick(1,tls,3,200) end
@@ -172,6 +208,115 @@ assert(#read(learned..".1")>0,"missing durable learned selections")
 boot()
 assert(start(a).slot==2 and start(c,"gv_tcp").slot==2,"working selections lost on restart")
 assert(start(b,"quic_general").slot==2,"QUIC choice lost on restart")
+assert(start(rebuilt,"gv_tcp").slot==4,"successful legacy strategy lost after restart")
+assert(start(fallback,"gv_tcp").slot==9,"successful host split lost after restart")
 assert(start(cycle).slot==1,"unconfirmed candidate survived restart")
 assert(start(a,nil,nil,"changed").slot==1)
-print("Video auto: TCP/QUIC, per-IP isolation, stalls, TLS, recheck, recovery and restart passed")
+
+-- The production path uses native one-shot timers. Deliver callbacks manually:
+-- no packets leave this test. ACK without data is not a ServerHello.
+local armed,resets,fail_send={},0,false
+local function timer_name(d)
+    return "keen_pbr_tls_"..d.track.lua_state.kpbr_cdn_id
+end
+function timer_set(name,func,ms,once,id)
+    if name:match("^keen_pbr_tls_") then
+        assert(once and ms==600 and type(id)=="number")
+        armed[name]=function() _G[func](name,id) end
+    end
+end
+function timer_del(name) armed[name]=nil end
+function deepcopy(t)
+    local result={}
+    for k,v in pairs(t) do result[k]=v end
+    return result
+end
+function dis_reverse(d)
+    local tcp,ip=d.tcp,d.ip
+    tcp.th_sport,tcp.th_dport=tcp.th_dport,tcp.th_sport
+    tcp.th_seq,tcp.th_ack=tcp.th_ack,tcp.th_seq
+    ip.ip_dst,ip.ip_src=ip.ip_src,ip.ip_dst
+end
+function rawsend_dissect(d,opts)
+    assert(not d.payload and not d.tcp.options and d.tcp.th_flags==TH_RST)
+    assert(d.ip.ip_dst=="192.168.1.44" and d.tcp.th_sport==443 and opts.ifout=="br0")
+    if fail_send then return false end
+    resets=resets+1
+    return true
+end
+-- Run only after the ordinary selection, wrap and persistence checks.
+local instant=0
+local saved_open=io.open
+io.open=function(path,mode)
+    if path=="/proc/uptime" then
+        return {read=function() return tostring(instant/1000).." 0" end, close=function() end}
+    end
+    return saved_open(path,mode)
+end
+local peer="198.51.100.70"
+local silent=start(peer,"gv_tcp")
+local name=timer_name(silent)
+local retry_once=assert(armed[name])
+silent.dis.payload=""
+send(silent,true) -- ACK alone cannot finish a handshake
+assert(armed[name]==retry_once)
+instant=600
+retry_once(); retry_once()
+assert(resets==1,"one timeout must release exactly one connection")
+local next_try=start(peer,"gv_tcp")
+assert(next_try.slot==2 and next_try.steps=="fake_2 multidisorder_2 ")
+assert(not armed[timer_name(next_try)],"looping quick resets")
+tick(1)
+assert(logged("gv_tcp "..peer.." tcp 1 2 tls_retry"))
+growth(next_try)
+assert(start(peer,"gv_tcp").slot==2)
+local ok=start("198.51.100.71","gv_tcp")
+local late=assert(armed[timer_name(ok)])
+instant=1100
+send(ok,true)
+assert(not armed[timer_name(ok)])
+instant=1200
+late()
+assert(resets==1 and start(ok.server,"gv_tcp").slot==1,"slow reply was reset")
+local closing=start("198.51.100.72","gv_tcp")
+local after_close=assert(armed[timer_name(closing)])
+closing.flag,closing.dis.payload=1,""
+send(closing,true)
+assert(not armed[timer_name(closing)])
+instant=1800
+after_close()
+assert(resets==1)
+local unavailable=start("198.51.100.73","gv_tcp")
+fail_send=true
+instant=2400
+assert(armed[timer_name(unavailable)])()
+fail_send=false
+assert(start(unavailable.server,"gv_tcp").slot==1,"failed send caused rotation")
+local normal=start("198.51.100.74","tcp_general")
+assert(not armed[timer_name(normal)],"armed outside the dedicated pool")
+local old_conf=start("198.51.100.75","gv_tcp",nil,"no_watchdog")
+assert(not armed[timer_name(old_conf)],"legacy video profile must opt in")
+local acknowledged=start("198.51.100.76","gv_tcp")
+local acked=assert(armed[timer_name(acknowledged)])
+-- On a fast path only the client's ACK for received server data may be seen.
+acknowledged.ack,acknowledged.dis.payload=2,""
+send(acknowledged)
+assert(not armed[timer_name(acknowledged)])
+instant=3000
+acked()
+assert(resets==1,"client acknowledged server data")
+local previous=start("198.51.100.77","gv_tcp")
+local latest=start(previous.server,"gv_tcp")
+instant=3600
+assert(armed[timer_name(previous)])()
+assert(resets==1,"outdated timer affected a parallel connection")
+assert(armed[timer_name(latest)])()
+assert(resets==2 and start(latest.server,"gv_tcp").slot==2)
+local delayed=start("198.51.100.78","gv_tcp")
+instant=5600
+assert(armed[timer_name(delayed)])()
+assert(resets==2,"delayed event loop dispatched a stale reset")
+instant=10610
+local expired=start(peer,"gv_tcp")
+assert(armed[timer_name(expired)],"fast retry never rearmed after cooldown")
+print("Video auto: TCP/QUIC, per-IP isolation, stalls, TLS, scoped fast retry, recheck, recovery and restart passed")

@@ -1709,22 +1709,16 @@ std::optional<std::string> select_dns_server(
         server->detour.value_or(""),
         false,
     };
-    if (route_outbound.has_value()) {
-        if (!server->detour.has_value()) {
-            fail(
-                CatalogSetupErrorCode::dns_detour_mismatch,
-                "intent.dns_server_tag",
-                "DNS server '" + tag +
-                    "' has no detour while the route uses outbound '" +
-                    *route_outbound + "'");
-        } else if (*server->detour != *route_outbound) {
-            fail(
-                CatalogSetupErrorCode::dns_detour_mismatch,
-                "intent.dns_server_tag",
-                "DNS server '" + tag + "' uses detour '" +
-                    *server->detour + "' instead of route outbound '" +
-                    *route_outbound + "'");
-        }
+    // Explicit resolvers are independent of the traffic path. Preview the
+    // difference and require the usual warning acknowledgement before apply.
+    if (route_outbound && server->detour != route_outbound) {
+        warnings.push_back({
+            server->detour ? CatalogSetupWarningCode::dns_detour_mismatch
+                           : CatalogSetupWarningCode::dns_detour_missing,
+            "intent.dns_server_tag",
+            "DNS server '" + tag + "' does not use route outbound '" +
+                *route_outbound + "'",
+        });
     }
     return tag;
 }

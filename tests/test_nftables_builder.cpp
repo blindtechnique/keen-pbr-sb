@@ -239,7 +239,8 @@ public:
 
   // The refresh document under RulesOnly, with the same live table as
   // build_refresh_document: the rules flip, the sets must stay untouched.
-  static nlohmann::json build_rules_only_refresh_document() {
+  static nlohmann::json build_rules_only_refresh_document(
+      nlohmann::json snapshot = nullptr, bool add_rules = false, bool nat = false) {
     NftablesFirewall fw;
     fw.pending_sets_.push_back(
         NftablesFirewall::PendingSet{"kpbr4_static", "ipv4_addr", 0});
@@ -253,6 +254,17 @@ public:
     live.set_names = {"kpbr4_static", "kpbr4d_dynamic"};
     live.set_schemas["kpbr4_static"] = "ipv4_addr:0";
     live.set_schemas["kpbr4d_dynamic"] = "ipv4_addr:300";
+    if (add_rules) {
+      FirewallRuleCriteria c;
+      c.family = AF_INET;
+      fw.create_mark_rule(0x100, c);
+      fw.create_mark_rule(0x200, c);
+    }
+    if (nat) {
+      live.dns_nat_chain_exists = fw.dns_redirect_requested_ = true;
+      live.snat_chain_exists = fw.router_origin_snat_requested_ = true;
+    }
+    live.rule_snapshot = std::move(snapshot);
     fw.preflight_reused_sets(live);
     return fw.build_apply_document(
         live, /*emit_full_table=*/false,
@@ -564,6 +576,70 @@ TEST_CASE("nft live refresh flushes static set but preserves dynamic entries") {
         std::string::npos);
   CHECK(serialized.find("\"name\":\"kpbr4d_dynamic\"") == std::string::npos);
   CHECK(serialized.find("203.0.113.10") != std::string::npos);
+}
+
+TEST_CASE("nft RulesOnly retains DNS, SNAT and both mark chains when already correct") {
+  using T = keen_pbr3::NftablesBuilderTest;
+  using Json = nlohmann::json;
+  auto full = T::build_rules_only_refresh_document(nullptr, true, true);
+  Json snapshot = Json::array();
+  std::uint64_t handle = 100;
+  for (const auto& cmd : full.at("nftables")) {
+    if (!cmd.contains("add")) continue;
+    auto item = cmd.at("add");
+    if (item.contains("chain")) item["chain"]["handle"] = handle++;
+    if (item.contains("rule")) item["rule"]["handle"] = handle++;
+    snapshot.push_back(std::move(item));
+  }
+  const auto compact = T::build_rules_only_refresh_document(snapshot, true, true);
+  for (const auto& cmd : compact.at("nftables")) {
+    // An empty output chain is rebuilt rather than inferring an exact match.
+    if (cmd.contains("metainfo")) continue;
+    const auto& op = cmd.contains("add") ? cmd.at("add") : cmd.at("delete");
+    CHECK(op.at("chain").at("name") == "output");
+  }
+}
+
+TEST_CASE("nft RulesOnly changes one live slot without flushing its neighbors") {
+  using T = keen_pbr3::NftablesBuilderTest;
+  using Json = nlohmann::json;
+  auto full = T::build_rules_only_refresh_document(nullptr, true);
+  Json snapshot = Json::array();
+  std::uint64_t handle = 100;
+  for (const auto& cmd : full.at("nftables")) {
+    if (!cmd.contains("add")) continue;
+    auto item = cmd.at("add");
+    if (item.contains("chain")) item["chain"]["handle"] = handle++;
+    if (item.contains("rule")) {
+      auto& rule = item["rule"];
+      rule["handle"] = handle++;
+      for (auto& statement : rule["expr"]) {
+        if (statement.contains("counter"))
+          statement["counter"] = {{"packets", 31U}, {"bytes", 100U}};
+      }
+    }
+    snapshot.push_back(std::move(item));
+  }
+  auto& previous = snapshot.back().at("rule");
+  auto expected = full.at("nftables").back().at("add").at("rule");
+  expected["handle"] = previous.at("handle");
+  previous["expr"] = Json::array({{{"drop", nullptr}}});
+  SUBCASE("wrong hook") {
+    snapshot.at(0)["chain"]["prio"] = -90;
+  }
+  SUBCASE("missing rule") { snapshot.erase(snapshot.end() - 1); }
+  SUBCASE("missing handle") { previous.erase("handle"); }
+  SUBCASE("duplicate handle") { previous["handle"] = snapshot.at(snapshot.size()-2).at("rule").at("handle"); }
+  SUBCASE("normal replacement") {
+    const auto commands = T::build_rules_only_refresh_document(snapshot, true).at("nftables");
+    CHECK(std::count_if(commands.begin(), commands.end(),
+        [](const auto& cmd) { return cmd.contains("replace"); }) == 1);
+    CHECK(commands.back().at("replace").at("rule") == expected);
+    return;
+  }
+  const auto commands = T::build_rules_only_refresh_document(snapshot, true).at("nftables");
+  for (const auto& cmd : commands) CHECK_FALSE(cmd.contains("replace"));
+  CHECK(commands.back().contains("add"));
 }
 
 TEST_CASE("nft RulesOnly refresh emits no set command at all") {

@@ -128,6 +128,7 @@ export default function SetupWizardPage() {
           selectedIds: selectedPresets,
           selectionMode: getCatalogSelectionMode(routePresets, selectedPresets),
           destination: outboundTag,
+          dnsChoice: "__automatic__",
           directDestination: DIRECT,
           sourceDetour: "",
           combinedDisplayName: "",

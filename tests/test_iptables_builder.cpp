@@ -3,6 +3,7 @@
 #include "../src/config/config.hpp"
 #include "../src/config/routing_state.hpp"
 #include "../src/firewall/ipset_restore_pipe.hpp"
+#include "../src/firewall/nat_reuse.hpp"
 #include "../src/firewall/iptables.hpp"
 #include "../src/lists/list_entry_visitor.hpp"
 #include "../src/util/last_command_failure.hpp"
@@ -3520,52 +3521,84 @@ static FirewallGlobalPrefilter prefilter_with_interfaces(
 
 // =============================================================================
 // IpsetRestoreVisitor::on_entry tests
+
+TEST_CASE("RulesOnly NAT requires complete chains and exact hooks") {
+  const auto script = T::build_dns_nat_script({});
+  const std::string hook = "-A PREROUTING -j KeenPbrDnsRdr\n";
+  const std::string live = "-N KeenPbrDnsRdr\n" + hook +
+    "-A KeenPbrDnsRdr -p udp -m udp --dport 53 -j REDIRECT --to-ports 53\n"
+    "-A KeenPbrDnsRdr -p tcp -m tcp --dport 53 -j REDIRECT --to-ports 53\n";
+  const auto matches = [&](const std::string& dump) {
+    return nat_reuse::matches(dump, script, "KeenPbrDnsRdr", "KeenPbrSnat");
+  };
+  CHECK(matches(live));
+  CHECK(matches("-A PREROUTING -j Other\n" + live));
+  CHECK_FALSE(matches(live + hook));
+  CHECK_FALSE(matches(live + "-N KeenPbrSnat\n"));
+  CHECK_FALSE(matches(live + "-A KeenPbrDnsRdr -j RETURN\n"));
+  CHECK_FALSE(matches(live.substr(0, live.size()-4)));
+  CHECK_FALSE(matches(live.substr(live.find(hook))));
+  CHECK_FALSE(matches(""));
+  CHECK_FALSE(nat_reuse::matches(live, T::build_dns_nat_script({}, true, true),
+                                 "KeenPbrDnsRdr", "KeenPbrSnat"));
+}
+
+TEST_CASE("ipset restore consumes selected buffers once in original set order") {
+  for (const auto spare : {0U, 1024U}) {
+    std::map<std::string, std::string> pending{{"v4b","b\n"},{"v6","c\n"},{"v4a","a\n"}};
+    pending.at("v4a").reserve(spare);
+    std::string script = "create and flush all sets\n";
+    append_ipset_elements(script, pending, {"v6"});
+    CHECK(script == "create and flush all sets\na\nb\n");
+    CHECK(pending.empty());
+  }
+}
 // =============================================================================
 
 TEST_CASE("IpsetRestoreVisitor: IP entry without timeout") {
-  std::ostringstream buf;
+  std::string buf;
   IpsetRestoreVisitor v(buf, "myset");
   v.on_entry(EntryType::Ip, "10.0.0.1");
-  CHECK(buf.str() == "add myset 10.0.0.1 -exist\n");
+  CHECK(buf == "add myset 10.0.0.1 -exist\n");
   CHECK(v.count() == 1);
 }
 
 TEST_CASE("IpsetRestoreVisitor: CIDR entry") {
-  std::ostringstream buf;
+  std::string buf;
   IpsetRestoreVisitor v(buf, "myset");
   v.on_entry(EntryType::Cidr, "192.168.0.0/24");
-  CHECK(buf.str() == "add myset 192.168.0.0/24 -exist\n");
+  CHECK(buf == "add myset 192.168.0.0/24 -exist\n");
   CHECK(v.count() == 1);
 }
 
 TEST_CASE("IpsetRestoreVisitor: IPv4 zero prefix expands for hash:net") {
-  std::ostringstream buf;
+  std::string buf;
   IpsetRestoreVisitor v(buf, "myset");
   v.on_entry(EntryType::Cidr, "0.0.0.0/0");
-  CHECK(buf.str() == "add myset 0.0.0.0/1 -exist\n"
+  CHECK(buf == "add myset 0.0.0.0/1 -exist\n"
                      "add myset 128.0.0.0/1 -exist\n");
   CHECK(v.count() == 2);
 }
 
 TEST_CASE("IpsetRestoreVisitor: IPv6 zero prefix expands for hash:net") {
-  std::ostringstream buf;
+  std::string buf;
   IpsetRestoreVisitor v(buf, "myset");
   v.on_entry(EntryType::Cidr, "::/0");
-  CHECK(buf.str() == "add myset ::/1 -exist\n"
+  CHECK(buf == "add myset ::/1 -exist\n"
                      "add myset 8000::/1 -exist\n");
   CHECK(v.count() == 2);
 }
 
 TEST_CASE("IpsetRestoreVisitor: Domain entry is ignored") {
-  std::ostringstream buf;
+  std::string buf;
   IpsetRestoreVisitor v(buf, "myset");
   v.on_entry(EntryType::Domain, "example.com");
-  CHECK(buf.str().empty());
+  CHECK(buf.empty());
   CHECK(v.count() == 0);
 }
 
 TEST_CASE("IpsetRestoreVisitor: count increments only for IP/CIDR") {
-  std::ostringstream buf;
+  std::string buf;
   IpsetRestoreVisitor v(buf, "myset");
   v.on_entry(EntryType::Ip, "1.2.3.4");
   v.on_entry(EntryType::Domain, "example.com");

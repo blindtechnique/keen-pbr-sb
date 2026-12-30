@@ -195,15 +195,29 @@ YT_TCP_TIERS = [
      "multisplit:pos=1,midsld:seqovl=1:seqovl_pattern=tls_clienthello"],
 ]
 
-# Тиры для googlevideo: стриминг, потоки крупнее
+# Googlevideo only. Keep the existing first attempt. On a short ClientHello
+# both disorder implementations emit identical cuts at identical positions;
+# use distinct cuts for the legacy ordering and retain the checksum guard.
 GV_TCP_TIERS = [
     ["multisplit:pos=1,sniext+1:seqovl=1"],
+    # A non-TLS fallback before trying full fake ClientHellos. Keep the
+    # zero bytes inline and guard them with badsum, not an ISP-specific TTL.
+    ["fake:blob=0x" + "00" * 64 + ":badsum:repeats=1:ip_id=rnd",
+     "multidisorder:pos=midsld"],
+    ["multidisorder:pos=1,midsld"],
+    ["fake:blob=tls_google:optional:tcp_ts_up:tcp_seq=-10000:tcp_ack=-66000:badsum:tls_mod=rnd,dupsid,sni=fonts.google.com",
+     "multidisorder_legacy:pos=7,sld+1"],
     ["fake:blob=tls_google:optional:repeats=6:tcp_ts=-1000:badsum",
      "multisplit:pos=1:seqovl=681:seqovl_pattern=tls_google:optional"],
     ["fake:blob=tls_google:optional:repeats=6:tcp_ts=-1000:badsum:ip_id=zero"],
     ["pktmod:ip_autottl=-2,3-20"],
     ["fake:blob=tls_google:optional:tcp_ts=-1000:badsum:tls_mod=rnd,dupsid,sni=fonts.google.com",
      "fakedsplit:pos=1"],
+    # MartinBacker (nfqws-menu): try splitting around the full SNI last.
+    # Reuse the bundled Google hello. Guard both kinds of fake data even
+    # when the client did not negotiate TCP timestamps.
+    ["fake:blob=tls_google:optional:tls_mod=rnd,dupsid,sni=www.google.com:ip_id=zero:tcp_ts=-600000:tcp_ts_up:badsum",
+     "hostfakesplit:host=www.google.com:ip_id=zero:tcp_ts=-600000:tcp_ts_up:badsum"],
 ]
 
 # QUIC — общий пул
@@ -223,6 +237,8 @@ QUIC_TIERS = [
 # QUIC — пул YouTube
 YT_QUIC_TIERS = [
     ["fake:blob=quic_google:optional:repeats=11"],
+    # Three distinct bundled Initials, in order, within a single attempt.
+    [f"fake:blob=quic_{i}:optional:repeats=1:ip_id=rnd" for i in (4, 5, 6)],
     ["fake:blob=quic_google:optional:repeats=8"],
     ["fake:blob=quic_google:optional:repeats=6"],
     ["fake:blob=quic_5:optional:repeats=3:out_range=-n3",
@@ -341,6 +357,7 @@ def circular(
     failure_detector=None,
     tcp_window=False,
     discord_fullsession=False,
+    tls_retry_ms=None,
 ):
     """circular с обязательным key= (стабильное пространство состояний)."""
     parts = [f"fails={fails}", "time=300"]
@@ -354,6 +371,8 @@ def circular(
             parts.append(f"maxseq={maxseq}")
     if reset:
         parts.append("reset=1")
+    if tls_retry_ms is not None:
+        parts.append(f"kpbr_tls_ms={tls_retry_ms}")
     parts += [f"hostkey={hostkey}"] if hostkey else ["nld=2"]
     if failure_detector:
         parts.append(f"failure_detector={failure_detector}")
@@ -547,9 +566,9 @@ def build(profile_name, spec):
     custom = []
     if spec["custom"]:
         excl = f"--hostlist-exclude={LISTS}/exclude.list"
-        gv_n = min(5, tcp_n)
+        gv_n = len(GV_TCP_TIERS)
         yt_n = min(6, tcp_n)
-        yq_n = min(5, quic_n + 1)
+        yq_n = len(YT_QUIC_TIERS)
         dc_n = min(4, udp_n + 1)
 
         gv_matcher = [
@@ -603,11 +622,10 @@ def build(profile_name, spec):
                 "gv_tcp",
                 gv_matcher,
                 gv_actions,
-                # A healthy googlevideo CDN must not erase another endpoint's
-                # failure. Use the stock remote-IP key (also direction-stable
-                # for IPv6), not a shared googlevideo.com domain record. Release
-                # only the failed TCP attempt after the stock retransmission
-                # threshold; keep two failed sessions before rotating a slot.
+                # Keep the choice per IP, not per second-level domain.
+                # Bounded initial-response retry only for Googlevideo TCP/443
+                # on watched profiles. Stock failure checks remain the fallback.
+                tls_retry_ms=600,
                 hostkey="host_ip",
                 reset=True,
                 fails=2,

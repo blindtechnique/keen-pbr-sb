@@ -23,6 +23,7 @@
 #include "../log/notification_state.hpp"
 #ifdef WITH_API
 #include "../api/handler_logs.hpp"
+#include "../api/handler_nfqws.hpp"
 #endif
 
 #include <chrono>
@@ -121,6 +122,11 @@ void Daemon::run_tunnel_probe_pass(const Config& config) noexcept {
                 std::ifstream flows("/proc/net/nf_conntrack");
                 return observed_https_target(lines, flows, now);
             };
+#ifdef WITH_API
+            io.video_targets = [](std::uint64_t now) {
+                return observed_video_targets(current_nfqws_video_history(), now);
+            };
+#endif
             io.confirm_ip = independently_confirmed_ip;
 #ifdef KEEN_PBR_PROBE_IP_PUBLIC_KEY
             auto ip_index = std::make_shared<ProbeIpRegistry>(cache_dir, io.clock_unix_ms);

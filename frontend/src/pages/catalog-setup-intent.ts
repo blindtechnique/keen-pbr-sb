@@ -19,7 +19,7 @@ export function resolveCatalogDestination(
   if (selectedDestination) {
     return outboundTags.includes(selectedDestination) ? selectedDestination : ""
   }
-  return outboundTags[0] ?? ""
+  return ""
 }
 
 interface CreateCatalogSetupIntentOptions {
@@ -30,6 +30,7 @@ interface CreateCatalogSetupIntentOptions {
   readonly directDestination: string
   readonly sourceDetour: string
   readonly combinedDisplayName: string
+  readonly dnsChoice?: string
 }
 
 /**
@@ -45,6 +46,7 @@ export function createCatalogSetupIntent({
   directDestination,
   sourceDetour,
   combinedDisplayName,
+  dnsChoice = "",
 }: CreateCatalogSetupIntentOptions): CatalogSetupIntent | null {
   if (
     selectedIds.size === 0 ||
@@ -85,19 +87,51 @@ export function createCatalogSetupIntent({
           ? "none"
           : "outbound"
 
-  return {
+  const intent: CatalogSetupIntent = {
     selections,
     mode,
-    ...(mode === "outbound" ? { outbound_tag: destination } : {}),
-    dns_mode: mode === "outbound" ? "automatic" : "none",
+    dns_mode: "none",
     ...(sourceDetour.trim() ? { source_detour_tag: sourceDetour.trim() } : {}),
     ...(mode !== "none" && suggestedRuleName
       ? { route_display_name: suggestedRuleName }
       : {}),
-    ...(mode === "outbound" && suggestedRuleName
-      ? { dns_display_name: suggestedRuleName }
-      : {}),
   }
+  return setCatalogRoute(
+    intent,
+    mode === "outbound" ? destination : "",
+    dnsChoice,
+    suggestedRuleName ?? ""
+  )
+}
+
+// Clear fields that no longer belong to the selection. Only automatic DNS
+// needs a route; an explicit resolver may also be used on its own.
+export function setCatalogRoute(
+  intent: CatalogSetupIntent,
+  outbound: string,
+  dns: string,
+  suggestedName: string
+): CatalogSetupIntent {
+  if (intent.mode === "direct" || intent.mode === "block") return intent
+  const next = { ...intent }
+  delete next.outbound_tag
+  delete next.dns_server_tag
+  delete next.route_display_name
+  delete next.dns_display_name
+  next.mode = outbound ? "outbound" : "none"
+  next.dns_mode = "none"
+  if (outbound) {
+    next.outbound_tag = outbound
+    next.route_display_name =
+      intent.mode === "outbound" ? intent.route_display_name : suggestedName
+  }
+  if (dns && (outbound || dns !== "__automatic__")) {
+    next.dns_mode = dns === "__automatic__" ? "automatic" : "explicit_server"
+    if (dns !== "__automatic__") next.dns_server_tag = dns
+    next.dns_display_name =
+      intent.dns_mode === "none" ? suggestedName : intent.dns_display_name
+  }
+  return next
 }
 
 export function updateCatalogSetupSelectionName(

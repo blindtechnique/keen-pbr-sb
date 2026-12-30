@@ -1,3 +1,4 @@
+import { useEffect } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { useTranslation } from "react-i18next"
 
@@ -16,14 +17,20 @@ import {
  */
 export function RouterInfoPanel({
   lightweight = false,
+  onRouterMemory,
 }: {
   lightweight?: boolean
+  onRouterMemory?: (totalMb: number) => void
 }) {
   const { t } = useTranslation()
 
   const metadataQuery = useQuery(routerMetadataQueryOptions())
   const metricsQuery = useQuery(routerMetricsQueryOptions(lightweight))
   const info = routerInfoView(metadataQuery.data, metricsQuery.data)
+  const memoryMb = info.memory_total_mb
+  useEffect(() => {
+    if (memoryMb && memoryMb > 0) onRouterMemory?.(memoryMb)
+  }, [memoryMb, onRouterMemory])
   const isLoading =
     !info.available && (metadataQuery.isLoading || metricsQuery.isLoading)
 

@@ -2058,26 +2058,27 @@ TEST_CASE("unusable source detour is omitted with an exact warning") {
         "Source detour 'missing' was not used because the outbound does not exist");
 }
 
-TEST_CASE("explicit DNS server mismatch is rejected") {
+TEST_CASE("explicit DNS is independent of the route, with a warning for different paths") {
     auto intent = outbound_intent();
     intent.dns_mode = CatalogDnsMode::explicit_server;
     intent.dns_server_tag = "direct_dns";
-    try {
-        static_cast<void>(plan_catalog_setup(
-            intent,
-            nlohmann::json::array({routing_preset()}),
-            base_config()));
-        FAIL("mismatched explicit DNS unexpectedly produced a plan");
-    } catch (const CatalogSetupPlanError& error) {
-        CHECK(
-            error.code() ==
-            CatalogSetupErrorCode::dns_detour_mismatch);
-        CHECK(error.path() == "intent.dns_server_tag");
-        CHECK(
-            std::string(error.what()) ==
-            "DNS server 'direct_dns' has no detour while the route uses "
-            "outbound 'proxy'");
-    }
+    const auto catalog = nlohmann::json::array({routing_preset()});
+    const auto plan = plan_catalog_setup(intent, catalog, base_config());
+    REQUIRE(plan.summary.route_rule.has_value());
+    REQUIRE(plan.summary.dns_rule.has_value());
+    CHECK(plan.summary.dns_rule->server == "direct_dns");
+    CHECK(warning(plan, CatalogSetupWarningCode::dns_detour_missing) != nullptr);
+    CHECK_NOTHROW(validate_config(plan.candidate));
+
+    intent.mode = CatalogSetupMode::none;
+    intent.outbound_tag.reset();
+    intent.route_display_name.reset();
+    const auto dns_only = plan_catalog_setup(intent, catalog, base_config());
+    CHECK_FALSE(dns_only.summary.route_rule.has_value());
+    REQUIRE(dns_only.summary.dns_rule.has_value());
+    CHECK(dns_only.summary.dns_rule->server == "direct_dns");
+    CHECK(warning(dns_only, CatalogSetupWarningCode::dns_detour_missing) == nullptr);
+    CHECK_NOTHROW(validate_config(dns_only.candidate));
 }
 
 TEST_CASE("automatic DNS creates a separate detoured resolver when needed") {

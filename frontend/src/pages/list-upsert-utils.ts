@@ -5,6 +5,7 @@ import { DnsServerType } from "@/api/generated/model/dnsServerType"
 import type { ListConfig } from "@/api/generated/model/listConfig"
 import type { ListRefreshDetourMode } from "@/api/generated/model/listRefreshDetourMode"
 import { getDnsServerDisplayName } from "@/lib/dns-display"
+import { withDnsRuleServers } from "@/lib/dns-rule-servers"
 import { withListDisplayName } from "@/lib/list-display"
 import { makeTechnicalId } from "@/lib/technical-id"
 import { configKnownFields } from "@/lib/config-known-fields.generated"
@@ -290,7 +291,7 @@ export function buildUpdatedConfigForListUpsert(
     }
   }
 
-  if (dnsServerForList !== undefined) {
+  if (mode === "edit" && dnsServerForList !== undefined) {
     updated.dns = {
       ...(config.dns ?? {}),
       rules: applyDnsRuleForList(
@@ -324,7 +325,7 @@ function applyDnsRuleForList(
     }
 
     if (server) {
-      next.push({ ...rule, server })
+      next.push(withDnsRuleServers(rule, [server]))
       applied = true
     }
   }

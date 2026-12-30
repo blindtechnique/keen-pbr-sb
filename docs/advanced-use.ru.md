@@ -33,7 +33,7 @@ curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o /tmp/keen-pbr-install.
 
 ```sh
 opkg update
-opkg install ca-certificates wget-ssl
+opkg install ca-certificates wget-ssl openssl-util
 opkg remove wget-nossl
 ```
 
@@ -43,7 +43,7 @@ opkg remove wget-nossl
 
 ```sh
 opkg update
-opkg install curl ca-certificates
+opkg install curl ca-certificates openssl-util
 ```
 
 Если `install.sh` не скачивается и вы видите `wget: not an http or ftp url: https://...`, установщик ещё не запущен. Проверьте `wget --version`: у GNU Wget `+https` означает поддержку HTTPS, `-https` — её отсутствие. Если команда выводит справку BusyBox вместо версии, используйте `curl` или `wget-ssl` из [Entware](https://github.com/Entware/Entware/wiki/Using-HTTPS-with-opkg).

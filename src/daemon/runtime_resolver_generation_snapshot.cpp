@@ -166,7 +166,7 @@ std::optional<ResolverGenerationSnapshot> try_take_rule_edit_generation(
         candidate.trusted_dns_interfaces != committed.trusted_dns_interfaces ||
         !(has_staged_draft
             ? rule_edit::only_existing_rules_changed(committed.config, candidate.config)
-            : rule_edit::single_list_switch(committed.config, candidate.config))) {
+            : rule_edit::switched_list_count(committed.config, candidate.config) > 0)) {
         return std::nullopt;
     }
     const auto& old_dns = committed.keenetic_dns.snapshot;

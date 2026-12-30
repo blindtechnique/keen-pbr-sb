@@ -28,6 +28,11 @@ class WorkflowPermissionsTest(unittest.TestCase):
         release = (WORKFLOWS / "release-keenetic.yml").read_text(encoding="utf-8")
         self.assertNotIn("PROBE_IP_SIGNING_KEY", release)
         self.assertIn("--check-published", release)
+        checks = [step for step in release.split("      - name: ")
+                  if "python3 build_scripts/validate-keenetic-ipk.py" in step]
+        self.assertTrue(checks)
+        for step in checks:
+            self.assertIn("PROBE_IP_PUBLIC_KEY: ${{ vars.PROBE_IP_PUBLIC_KEY }}", step)
 
     def test_pins_and_permissions(self):
         for path in WORKFLOWS.glob("*.y*ml"):

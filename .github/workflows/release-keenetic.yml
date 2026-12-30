@@ -416,6 +416,8 @@ jobs:
             KEENETIC_BUILD_JOBS=4
 
       - name: Collect and validate ${{ matrix.config }} IPK
+        env:
+          PROBE_IP_PUBLIC_KEY: ${{ vars.PROBE_IP_PUBLIC_KEY }}
         run: |
           set -e
           IPK=$(find build/packages -name 'keen-pbr_*.ipk' | head -1)
@@ -524,6 +526,8 @@ jobs:
           merge-multiple: true
 
       - name: Verify release tag and all IPKs
+        env:
+          PROBE_IP_PUBLIC_KEY: ${{ vars.PROBE_IP_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -640,6 +644,8 @@ jobs:
           path: release-assets
 
       - name: Verify all candidate IPKs and create checksums
+        env:
+          PROBE_IP_PUBLIC_KEY: ${{ vars.PROBE_IP_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
@@ -761,6 +767,7 @@ jobs:
 
       - name: Verify all alpha IPKs and create checksums
         env:
+          PROBE_IP_PUBLIC_KEY: ${{ vars.PROBE_IP_PUBLIC_KEY }}
           SOURCE_SHA: ${{ needs.resolve-source.outputs.source_sha }}
         run: |
           set -euo pipefail

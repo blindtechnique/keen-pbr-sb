@@ -154,6 +154,7 @@ export function CdnLab({ children }: { children?: ReactNode }) {
     stalled: t("nfqws.studio.cdnStalled"),
     unknown: t("nfqws.studio.unknown"),
     tls_timeout: t("nfqws.studio.cdnTls"),
+    tls_retry: t("nfqws.studio.cdnTlsRetry"),
     no_syn: t("nfqws.studio.cdnNoSyn"),
     no_split: t("nfqws.studio.cdnNoSplit"),
   }

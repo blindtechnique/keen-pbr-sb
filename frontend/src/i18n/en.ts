@@ -861,9 +861,9 @@ export const enTranslation = {
         single: "Single failure",
         growing: "Data transfer observed",
         trickle:
-          "TCP: under 4 KiB in 8 s with outbound activity. Still observing.",
+          "TCP: under 4 KiB in 4 s with outbound activity. Still observing.",
         zero: "No incoming bytes counted",
-        little: "Only small replies: below 16 KiB in at least 12 s",
+        little: "Only small replies: below 16 KiB in at least 6 s",
         stall: "Transfer nearly stopped after an initial burst",
         other: "Data was received over {{protocol}} on this IP.",
         later:
@@ -891,6 +891,7 @@ export const enTranslation = {
       cdnWaiting: "Waiting for connection counters",
       cdnSampling: "Measuring transfer",
       cdnTls: "Repeated ClientHello without a confirmed reply",
+      cdnTlsRetry: "No initial TLS reply. Selected another variant for the retry",
       cdnNoSyn: "TCP start not observed. Window candidate not tested",
       cdnNoSplit: "ClientHello split not confirmed",
       cdnReady:
@@ -4070,9 +4071,9 @@ export const enTranslation = {
           "The new rule will be placed before these blocking rules: {{rules}}. Rules are checked from top to bottom, so a shared CDN address cannot be blocked before the selected route handles it. Existing rules keep their current order.",
       },
       naming: {
-        title: "Names for the new items",
+        title: "Lists and rules",
         description:
-          "The catalogue suggests friendly names. Edit or clear them. Before applying, the server checks the current config, catalogue sources, and rule placement itself.",
+          "Review the lists and rules to be added. Nothing changes until you confirm.",
         listName: "List name",
         routeRuleName: "Routing rule name",
         dnsRuleName: "DNS rule name",
@@ -4113,6 +4114,13 @@ export const enTranslation = {
         alreadyInstalledTitle: "Already installed",
         alreadyInstalled:
           "{{lists}} already exists in the configuration. Duplicates will not be created; the preview below shows whether any related rules are still missing.",
+        manageRoute: "Manage route",
+        existingRoute:
+          "There are existing rules for this list. Choose one to change its route.",
+        editRoute: "{{name}} → {{outbound}} · Edit",
+        inactiveRoute: " (disabled)",
+        sharedRoute: " (shared rule)",
+        autoDns: "Automatically select DNS via this route",
         alreadyInstalledButton: "Already installed",
         noRoute: "not created",
         noDnsRule: "rule not created",
@@ -4434,7 +4442,7 @@ export const enTranslation = {
         probeIpsTarget: "· TCP/443 · {{host}}",
         probeIpsCounts: "Comparisons: {{count}}. Tunnel only: {{matches}}.",
         probeScope:
-          "Same IP and hostname, HTTPS over TCP. An HTTP response, even 403 or 404, means the server replied. Video playback and QUIC are not tested. A difference alone does not prove IP blocking.",
+          "We compare the same hostname and IP over HTTPS/TCP. Repeated YouTube and Shorts server failures may also trigger a check. An HTTP response, even 403 or 404, means the server replied. Video playback and QUIC are not tested. A difference alone does not prove IP blocking.",
         probePaths: "Last check: direct — {{direct}}; tunnel — {{tunnel}}.",
         probeRedirect: "redirect to another site (HTTP {{code}})",
         probeBind: "could not bind to the network interface",
@@ -5800,9 +5808,11 @@ export const enTranslation = {
       },
       templates: {
         button: "Pick a ready-made list",
+        editDescription:
+          "The template fills the URL in this list. Save to keep the change.",
         title: "Ready-made lists",
         description:
-          "A regular template fills in its ready-made URL. Meta, WhatsApp and Telegram open in the catalog so their domain and IP sets are installed together.",
+          "Choose a list. Set routing and DNS in the catalogue before saving.",
         search: "Search by name or address",
         add: "Select",
         catalogManaged:

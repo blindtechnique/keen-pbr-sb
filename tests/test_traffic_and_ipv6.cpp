@@ -160,6 +160,58 @@ TEST_CASE("Daily totals add a short flow and only the unobserved tail of a sampl
     CHECK(day.read(t+86400).at("devices").empty());
 }
 
+TEST_CASE("Daily device, list and rule totals rotate together at router midnight") {
+    std::tm midnight{};
+    midnight.tm_year = 126;
+    midnight.tm_mon = 11;
+    midnight.tm_mday = 29;
+    midnight.tm_isdst = -1;
+    const auto t = std::mktime(&midnight);
+    REQUIRE(t != std::time_t(-1));
+    TrafficDay day;
+    struct Row { bool observed_in_snapshot; std::string source; connection_detail::FlowBytes bytes; };
+    std::map<std::string, Row> rows{{"flow",{true,"192.0.2.23",{100,200,true}}}};
+    api::RuleCountersResponse shot{};
+    api::RuleCounterEntry rule{};
+    rule.name = "Video";
+    rule.enabled = true;
+    rule.list_names = std::vector<std::string>{"video"};
+    rule.ipv4.status = api::RoutingTestFirewallCountersStatus::OBSERVED;
+    rule.ipv6.status = api::RoutingTestFirewallCountersStatus::NOT_APPLICABLE;
+    api::RoutingTestFirewallCounterElement row{};
+    row.family = api::Family::IPV4;
+    row.set_name = "kpbr4d_video";
+    row.packets = "1";
+    rule.ipv4.rules.push_back(row);
+    shot.rules.push_back(rule);
+    auto sample = [&](int seconds) {
+        rows.at("flow").bytes.received += 10;
+        day.observe_devices(t + seconds, rows, true, false);
+        if (seconds % 60 == 0) {
+            shot.rules[0].ipv4.rules[0].bytes = std::to_string(50000 + seconds);
+            day.observe_rules(t + seconds, shot, {"stable-id"});
+        }
+    };
+    for (int seconds = 0; seconds < 86400; seconds += 15) sample(seconds);
+    const auto first = day.read(t + 86399);
+    CHECK(first.at("date") == "2026-12-29");
+    CHECK(first.at("devices").at(0).at("rx_bytes") == "57590");
+    CHECK(first.at("lists").at(0).at("bytes") == "86340");
+    CHECK(first.at("rules").at(0).at("bytes") == "86340");
+    CHECK(first.at("partial") == false);
+    CHECK(first.at("rules_partial") == false);
+
+    sample(86400);
+    const auto fresh = day.read(t + 86400);
+    CHECK(fresh.at("date") == "2026-12-30");
+    for (const auto* key : {"devices", "lists", "rules"}) CHECK(fresh.at(key).empty());
+    for (int seconds = 86415; seconds <= 86460; seconds += 15) sample(seconds);
+    const auto second = day.read(t + 86460);
+    CHECK(second.at("devices").at(0).at("rx_bytes") == "40");
+    CHECK(second.at("rules").at(0).at("bytes") == "60");
+    CHECK(second.at("lists").at(0).at("bytes") == "60");
+}
+
 TEST_CASE("Daily firewall totals use stable rule ids and unambiguous per-list counters") {
     TrafficDay day;
     const auto t = std::int64_t{1700049600};

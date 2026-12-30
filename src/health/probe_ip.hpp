@@ -21,6 +21,9 @@ struct IpProbeTarget {
 // conntrack tuple. Only client-originated TCP/443 is supported.
 std::optional<IpProbeTarget> observed_https_target(
     const std::vector<std::string>& lines, std::istream& flows, std::uint64_t now_ms);
+// Only validated parse_video_history rows, not client requests or DNS answers.
+std::vector<IpProbeTarget> observed_video_targets(
+    const nlohmann::json& rows, std::uint64_t now_ms);
 bool public_probe_ip(const std::string& ip);
 bool local_probe_endpoint(const Config& config, const std::string& ip);
 bool independently_confirmed_ip(const std::string& ip, std::uint64_t now_ms);
@@ -33,8 +36,9 @@ public:
     void observe(const IpProbeTarget& target, const std::string& outbound, std::uint64_t now);
     IpObservation* next(std::uint64_t now, const std::function<bool(const IpObservation&)>& eligible);
     const auto& rows() const { return rows_; }
+    // True means ready for an independent lookup, never permission to append.
     static bool record(IpObservation& item, const DifferentialProbeReport& report,
-                       bool observe_only, bool confirmed, std::uint64_t now);
+                       bool observe_only, std::uint64_t now);
 private:
     std::vector<IpObservation> rows_;
 };

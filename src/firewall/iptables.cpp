@@ -3,6 +3,7 @@
 #include "firewall_cleanup_absence.hpp"
 #include "firewall_runtime.hpp"
 #include "ipset_restore_pipe.hpp"
+#include "nat_reuse.hpp"
 #include "port_spec_util.hpp"
 #include "ppe_deoffload.hpp"
 #include "../config/config_writer.hpp"
@@ -6361,11 +6362,25 @@ void IptablesFirewall::apply_nat_rules(
             }
         };
 
+    const auto publish_family = [&](bool ipv6, const std::string& script) {
+        const auto* command = ipv6 ? "ip6tables" : "iptables";
+        if (mode == FirewallApplyMode::RulesOnly) {
+            const auto live = run_iptables_control({command, "-t", "nat", "-S"});
+            if (classify_iptables_command(live) == IptablesCommandOutcome::Success &&
+                nat_reuse::matches(live.stdout_output, script, DNS_NAT_CHAIN_NAME,
+                                   SNAT_CHAIN_NAME)) {
+                if (ipv6) dns_nat_v6_created_ = true;
+                else dns_nat_v4_created_ = true;
+                return;
+            }
+        }
+        pipe_to_cmd({ipv6 ? "ip6tables-restore" : "iptables-restore",
+                     "--noflush", "--counters"}, script);
+        reconcile_nat_hooks(command, ipv6);
+    };
+
     if (nat_requested) {
-        pipe_to_cmd(
-            {"iptables-restore", "--noflush", "--counters"},
-            nat_script_v4);
-        reconcile_nat_hooks("iptables", /*ipv6=*/false);
+        publish_family(false, nat_script_v4);
         verify_owned_snat_after_apply(
             "iptables",
             snat_expected,
@@ -6373,10 +6388,7 @@ void IptablesFirewall::apply_nat_rules(
             expected_source_egress_snat_selectors_v4,
             expected_snat_fwmark_mask);
         if (apply_ipv6_nat) {
-            pipe_to_cmd(
-                {"ip6tables-restore", "--noflush", "--counters"},
-                nat_script_v6);
-            reconcile_nat_hooks("ip6tables", /*ipv6=*/true);
+            publish_family(true, nat_script_v6);
             verify_owned_snat_after_apply(
                 "ip6tables",
                 snat_expected,
@@ -6630,15 +6642,7 @@ void IptablesFirewall::apply(FirewallApplyMode mode) {
             ipset_script += build_ipset_create_line(ps);
             ipset_script += keen_pbr3::format("flush {}\n", ps.name);
         }
-        for (auto& [set_name, buf] : pending_elements_) {
-            if (disabled_ipv6_sets.find(set_name) != disabled_ipv6_sets.end()) {
-                continue;
-            }
-            std::string elements = buf.str();
-            if (!elements.empty()) {
-                ipset_script += elements;
-            }
-        }
+        append_ipset_elements(ipset_script, pending_elements_, disabled_ipv6_sets);
         if (!ipset_script.empty()) {
             pipe_to_cmd({"ipset", "restore", "-exist"}, ipset_script);
         }

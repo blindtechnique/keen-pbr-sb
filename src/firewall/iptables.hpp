@@ -555,7 +555,7 @@ private:
     // Sets queued for creation, flushed by apply().
     std::vector<PendingSet> pending_sets_;
     // Per-set element buffers for ipset restore lines, keyed by set name.
-    std::map<std::string, std::ostringstream> pending_elements_;
+    std::map<std::string, std::string> pending_elements_;
     // Rules queued for insertion into KeenPbrTable, flushed by apply().
     std::vector<PendingRule> pending_rules_;
     std::vector<PendingForwardUdpReject> pending_forward_udp_rejects_;

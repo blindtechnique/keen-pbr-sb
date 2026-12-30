@@ -262,6 +262,45 @@ describe("list aliases", () => {
     ).toEqual({ value: "opendns_backup", label: "OpenDNS - резервный" })
   })
 
+  test.each([{ server: "old" }, { servers: ["old"] }])(
+    "editing a dedicated resolver changes the effective server in either format",
+    (selection) => {
+      const rule = {
+        ...selection,
+        id: "keep",
+        list: ["ai_services"],
+        enabled: true,
+        route_rule_ids: ["traffic"],
+      }
+      const before = { dns: { rules: [rule] } }
+      const updated = buildUpdatedConfigForListUpsert(
+        before,
+        "edit",
+        baselineDraft,
+        "ai_services",
+        undefined,
+        "new"
+      )
+      expect(updated.dns?.rules).toEqual([
+        {
+          id: "keep",
+          list: ["ai_services"],
+          enabled: true,
+          route_rule_ids: ["traffic"],
+          servers: ["new"],
+        },
+      ])
+      expect(
+        buildUpdatedConfigForListUpsert(
+          before,
+          "edit",
+          baselineDraft,
+          "ai_services"
+        ).dns
+      ).toBe(before.dns)
+    }
+  )
+
   test("a DNS-only quick setup does not claim the last existing route", () => {
     const updated = buildUpdatedConfigForListUpsert(
       {

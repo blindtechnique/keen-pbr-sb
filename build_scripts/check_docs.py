@@ -99,8 +99,10 @@ def check_examples(readme, version, workflow):
         commands = re.findall(r'^[ \t]*TMPDIR=.*?\bsh\s+[^\n]+', readme, re.M)
         if not commands or any(not re.search(r" --alpha(?:\s|$)", cmd) for cmd in commands):
             yield "README.md: Alpha command does not select Alpha"
-    elif "/keen-pbr-sb/releases/latest/download/install.sh" not in readme:
-        yield "README.md: missing Latest installer"
+    elif STABLE_INSTALLER not in readme:
+        yield "README.md: missing GitHub Latest installer"
+    elif re.search(r"(?m)^[^\n]*\bsh\b[^\n]* --alpha\b", readme):
+        yield "README.md: Stable instructions must not select Alpha"
     targets = set(re.findall(r"\b(?:aarch64|mipsel|mips)-\d+\.\d+\b", workflow))
     if not targets:
         yield "Release workflow: cannot find target architectures"
@@ -151,11 +153,24 @@ def check_support(root, workflow):
         cli = root / f"docs/content/docs/cli{lang}.md"
         if "| `doctor` |" not in cli.read_text(encoding="utf-8"):
             yield f"{cli.name}: missing doctor reference"
-    for channel, path in (("stable", "releases/latest/download"), ("alpha", "alpha")):
-        blocks = [b for b in re.findall(r"^```sh\n(.*?)^```", english, re.M | re.S)
-                  if f"/keen-pbr-sb/{path}/install.sh" in b]
-        if len(blocks) != 1 or (" --alpha" in blocks[0]) != (channel == "alpha"):
-            yield f"README.en.md: invalid {channel} installation"
+    yield from check_stable_commands(english, "README.en.md")
+    russian = (root / "README.md").read_text(encoding="utf-8")
+    if "установка-alpha" not in anchors(russian):
+        yield from check_stable_commands(russian, "README.md")
+
+
+STABLE_INSTALLER = "https://github.com/blindtechnique/keen-pbr-sb/releases/latest/download/install.sh"
+PAGES_INSTALLER = "https://blindtechnique.github.io/keen-pbr-sb/install.sh"
+
+
+def check_stable_commands(text, name):
+    """Check executable examples, not just URL fragments in the surrounding prose."""
+    blocks = re.findall(r"^\s*```sh\n(.*?)^\s*```", text, re.M | re.S)
+    urls = [url for block in blocks for url in re.findall(r"https?://\S+/install\.sh\S*", block)]
+    if sorted(urls) != sorted([PAGES_INSTALLER, STABLE_INSTALLER]):
+        yield f"{name}: expected the Pages installer and GitHub Latest fallback"
+    if any(" --alpha" in block for block in blocks):
+        yield f"{name}: Alpha command in Stable instructions"
 
 
 def main():

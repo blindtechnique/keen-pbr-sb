@@ -178,7 +178,7 @@ for _, profile in ipairs({"02 balanced", "03 max"}) do
     -- Endpoint isolation must retain a true circle through the entire shipped
     -- pool, including the wrap to slot 1, without advancing the working CDN.
     local slots = broken_record.ctstrategy
-    equal(slots, 5, "complete shipped video pool")
+    equal(slots, 9, "complete shipped video pool")
     for slot = 2, slots do
         equal(fail(connection("198.51.100.10"), options, plan), slot,
             "one failed session must not skip a slot")

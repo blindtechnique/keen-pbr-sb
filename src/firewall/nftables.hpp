@@ -99,6 +99,7 @@ private:
     bool table_exists() const;
 
     struct LiveTableState {
+        nlohmann::json rule_snapshot;
         bool table_exists{false};
         bool chain_exists{false};
         bool output_chain_exists{false};

@@ -347,9 +347,9 @@ class NfqwsAssetsGateFixture(unittest.TestCase):
             # A domain-wide learned slot must not seed a new endpoint policy.
             self.assertNotIn(":kpbr_rev=564517f3bf011b11", video, profile)
             # Confirmed success and native seq/ack fake offsets are part of the
-            # learned-policy revision; QUIC keeps its persisted selections.
+            # individual learned-policy revisions for TCP and YouTube QUIC.
             self.assertTrue(pools["yt_tcp"].endswith(":kpbr_rev=96b488aa125cd228"), profile)
-            self.assertTrue(pools["yt_quic"].endswith(":kpbr_rev=91b4ca6d3577b68d"), profile)
+            self.assertTrue(pools["yt_quic"].endswith(":kpbr_rev=223d3a6189f6c216"), profile)
             for key, token in pools.items():
                 if key not in ("gv_tcp", "discord_tcp_exp", "discord_media_tcp_exp", "discord_udp_exp"):
                     self.assertNotIn(":hostkey=host_ip", token, (profile, key))

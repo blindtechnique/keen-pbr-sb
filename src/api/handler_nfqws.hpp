@@ -30,6 +30,7 @@
 #endif
 
 namespace keen_pbr3 {
+nlohmann::json current_nfqws_video_history();
 void register_nfqws_handler(ApiServer& server, ApiContext& ctx);
 
 // What one run of the boot-time component recovery amounted to.

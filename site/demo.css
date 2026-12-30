@@ -22,7 +22,8 @@ p { color: var(--muted) }
 section { border-radius: 6px; background: var(--card); padding: clamp(16px, 3vw, 26px); min-width: 0 }
 label { display: block; margin: 1rem 0 .4rem }
 button, select { font: inherit; background: var(--card); color: var(--text); min-height: 40px }
-select { width: 100%; padding: 6px; border: 1px solid var(--line); border-radius: 5px }
+select { min-width: 0; width: 100%; padding: 6px; border: 1px solid var(--line); border-radius: 5px }
+a { color: var(--action) }
 button, summary { cursor: pointer; color: var(--action); font-weight: 500; border: 0 }
 :focus-visible { outline: 2px solid var(--action); outline-offset: 3px }
 .toggle { display: flex; align-items: center; gap: .5rem; cursor: pointer }
@@ -30,8 +31,12 @@ input { flex: none; width: 18px; height: 18px; accent-color: var(--brand) }
 .actions button { flex: 1 1 135px; padding: 8px; border-radius: 4px }
 #apply { color: white; background: #0075b2 }
 button:disabled { opacity: .55; cursor: default }
-output { display: grid; gap: 4px; padding-top: 16px; color: var(--muted) }
+output { display: grid; gap: 4px; border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; color: var(--muted) }
 output b { color: var(--text); font-size: 1.1rem }
 details { margin: 18px 0 }
-summary { padding: .5rem 0 }
+summary { list-style: none; display: flex; align-items: baseline; gap: .75rem; padding: .5rem 0 }
+summary::-webkit-details-marker { display: none }
+summary::before { content: ""; flex: none; width: .44rem; height: .44rem; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg) }
+details[open] summary::before { transform: translateY(-2px) rotate(135deg) }
+#theme[aria-pressed=true] { text-decoration: underline; text-underline-offset: 4px }
 @media(max-width: 420px) { header { font-size: .85rem; gap: .4rem } strong { font-size: 1rem } }

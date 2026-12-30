@@ -9,11 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  videoGroups,
-  videoIssue,
-  type VideoFlow,
-} from "@/lib/youtube-observations"
+import { videoGroups, type VideoFlow } from "@/lib/youtube-observations"
 import { cn } from "@/lib/utils"
 import type { CdnReport } from "./cdn-lab"
 
@@ -83,6 +79,7 @@ export function VideoDiagnostics({
     waiting: t("nfqws.studio.cdnWaiting"),
     growth: t("nfqws.studio.video.growing"),
     tls_timeout: t("nfqws.studio.cdnTls"),
+    tls_retry: t("nfqws.studio.cdnTlsRetry"),
     small_replies: t("nfqws.studio.video.little"),
     no_rx: t("nfqws.studio.video.zero"),
     stalled: t("nfqws.studio.video.stall"),
@@ -161,6 +158,7 @@ export function VideoDiagnostics({
           ({
             key,
             last,
+            failure,
             flows: rows,
             failures,
             growth,
@@ -169,7 +167,6 @@ export function VideoDiagnostics({
             parallel,
             later,
           }) => {
-            const failure = rows.find((f) => videoIssue(f.reason))
             const verdict = failures
               ? growth
                 ? t("nfqws.studio.video.mixed")

@@ -2,6 +2,7 @@
 
 #include "handler_nfqws.hpp"
 #include "nfqws_catalog.hpp"
+#include "nfqws_status_view.hpp"
 #include "config_validation_json.hpp"
 #include "handler_backup.hpp"
 #include "handler_connections.hpp"
@@ -1867,28 +1868,8 @@ void mark_config_pending() {
 // health check and the start/restart verification report failure whenever the
 // user changes NFQUEUE_NUM from the web interface, so read it back instead.
 int configured_nfqueue_num() {
-    constexpr int kDefaultQueue = 300;
     std::ifstream input(fs::path(kConfigDir) / "nfqws2.conf");
-    std::string line;
-    while (std::getline(input, line)) {
-        const auto key = line.find("NFQUEUE_NUM");
-        if (key == std::string::npos) continue;
-        if (line.find_first_not_of(" \t") != key) continue; // skip comments
-        const auto eq = line.find('=', key);
-        if (eq == std::string::npos) continue;
-
-        std::string value = line.substr(eq + 1);
-        value.erase(0, value.find_first_not_of(" \t\"'"));
-        const auto end = value.find_first_not_of("0123456789");
-        if (end != std::string::npos) value.erase(end);
-        if (value.empty()) continue;
-        try {
-            const int parsed = std::stoi(value);
-            if (parsed >= 0 && parsed <= 65535) return parsed;
-        } catch (const std::exception&) {
-        }
-    }
-    return kDefaultQueue;
+    return nfqws_status::queue_number(input);
 }
 
 bool nfqueue_active(int queue_number) {
@@ -2296,60 +2277,6 @@ std::map<std::string, std::string> strategy_asset_validation_paths(
     return result;
 }
 
-std::optional<std::uint64_t> nfqws_process_age_seconds(
-    const NfqwsProcessGeneration& generation) {
-    const long ticks_per_second = ::sysconf(_SC_CLK_TCK);
-    if (ticks_per_second <= 0) return std::nullopt;
-    struct timespec uptime {};
-#ifdef CLOCK_BOOTTIME
-    constexpr clockid_t uptime_clock = CLOCK_BOOTTIME;
-#else
-    constexpr clockid_t uptime_clock = CLOCK_MONOTONIC;
-#endif
-    if (::clock_gettime(uptime_clock, &uptime) != 0 || uptime.tv_sec < 0) {
-        return std::nullopt;
-    }
-    const auto ticks = static_cast<std::uint64_t>(uptime.tv_sec) *
-                           static_cast<std::uint64_t>(ticks_per_second) +
-                       static_cast<std::uint64_t>(uptime.tv_nsec) *
-                           static_cast<std::uint64_t>(ticks_per_second) /
-                           1000000000ULL;
-    if (generation.start_ticks > ticks) return std::nullopt;
-    return (ticks - generation.start_ticks) /
-           static_cast<std::uint64_t>(ticks_per_second);
-}
-
-nlohmann::json rotator_histogram_json(
-    const std::map<std::uint32_t, std::uint64_t>& histogram) {
-    nlohmann::json rendered = nlohmann::json::array();
-    for (const auto& [value, targets] : histogram) {
-        rendered.push_back({{"value", value}, {"targets", targets}});
-    }
-    return rendered;
-}
-
-nlohmann::json rotator_events(const NfqwsProcessGeneration& process) {
-    auto events = nlohmann::json::array();
-    std::istringstream lines(read_rotator_activity(kRotatorStateDirectory));
-    std::string line;
-    if (!std::getline(lines, line) || line != std::to_string(process.pid) + "-" +
-        std::to_string(process.start_ticks)) return events;
-    while (events.size() < 32 && std::getline(lines, line)) {
-        std::istringstream row(line);
-        std::int64_t time{}, bytes{};
-        unsigned slot{}, next{};
-        std::string pool, server, protocol, reason, extra;
-        if (!(row >> time >> pool >> server >> protocol >> slot >> next >> reason >> bytes) ||
-            (row >> extra) || time <= 0 || bytes < 0 || !slot || !next || slot > 4096 || next > 4096 ||
-            pool.size() > 128 || server.size() > 45 || reason.size() > 32 ||
-            server.find_first_not_of("0123456789.:abcdefABCDEF") != std::string::npos ||
-            (protocol != "udp" && protocol != "tcp")) continue;
-        events.push_back({{"time",time}, {"pool",pool}, {"server",server}, {"protocol",protocol},
-                          {"slot",slot}, {"next",next}, {"reason",reason}, {"bytes",bytes}});
-    }
-    return events;
-}
-
 nlohmann::json pending_nfqws_defaults() {
     auto changes = nlohmann::json::array();
     std::size_t total = 0;
@@ -2374,77 +2301,6 @@ nlohmann::json pending_nfqws_defaults() {
         if (valid_name(name) && file.path().extension() == ".list") compare(file.path(),"list");
     }
     return changes;
-}
-
-nlohmann::json nfqws_rotator_state_json(
-    const std::string& active_content,
-    const std::vector<pid_t>& processes) {
-    NfqwsRotatorStateSelection selection;
-    selection.reporter_expected =
-        nfqws_config_has_owned_rotator_telemetry(active_content);
-    selection.now_unix = static_cast<std::int64_t>(std::time(nullptr));
-
-    if (selection.reporter_expected && processes.size() == 1U) {
-        const auto generation = read_nfqws_process_generation(
-            static_cast<std::int64_t>(processes.front()));
-        if (generation.has_value()) {
-            const auto age = nfqws_process_age_seconds(*generation);
-            if (age.has_value()) {
-                selection.process_generation = generation;
-                selection.process_age_seconds = *age;
-                selection.snapshot_candidates =
-                    read_nfqws_rotator_snapshot_candidates(
-                        kRotatorStateDirectory);
-            }
-        }
-    }
-
-    const auto state = select_nfqws_rotator_state(selection);
-    nlohmann::json rendered{
-        {"schema", 1},
-        {"status", nfqws_rotator_state_status_name(state.status)},
-        {"observed_at", nullptr},
-        {"truncated", false},
-        {"pools", nlohmann::json::object()},
-        {"events", selection.process_generation ? rotator_events(*selection.process_generation)
-                                                : nlohmann::json::array()},
-    };
-    if (!state.snapshot.has_value()) return rendered;
-
-    rendered["observed_at"] = state.snapshot->observed_at_unix;
-    rendered["truncated"] = state.snapshot->truncated;
-    const bool exact = state.status == NfqwsRotatorStateStatus::ready &&
-                       !state.snapshot->truncated;
-    for (const auto& pool : state.snapshot->pools) {
-        nlohmann::json pool_json{
-            {"tracked_targets", pool.tracked_targets},
-            {"active_slot", nullptr},
-            {"slot_count", nullptr},
-            {"pending_failures", nullptr},
-            {"max_pending_failures", nullptr},
-            {"active_slot_histogram",
-             rotator_histogram_json(pool.slot_histogram)},
-            {"slot_count_histogram",
-             rotator_histogram_json(pool.slot_count_histogram)},
-            {"pending_failure_histogram",
-             rotator_histogram_json(pool.pending_failure_histogram)},
-        };
-        if (exact) {
-            if (const auto value = pool.unanimous_slot()) {
-                pool_json["active_slot"] = *value;
-            }
-            if (const auto value = pool.unanimous_slot_count()) {
-                pool_json["slot_count"] = *value;
-            }
-            if (const auto value = pool.unanimous_pending_failures()) {
-                pool_json["pending_failures"] = *value;
-            }
-            pool_json["max_pending_failures"] =
-                pool.max_pending_failures();
-        }
-        rendered["pools"][pool.key] = std::move(pool_json);
-    }
-    return rendered;
 }
 
 std::optional<NfqwsBinaryIdentity> read_nfqws_binary_identity(
@@ -3392,11 +3248,11 @@ struct NfqwsLiveState {
     bool running() const { return !processes.empty() && queue_active; }
 };
 
-NfqwsLiveState read_nfqws_live_state(bool first_only = false) {
+NfqwsLiveState read_nfqws_live_state(bool first_only, std::optional<int> queue = {}) {
     std::error_code ec;
     const bool installed = fs::is_regular_file(kBinary, ec);
     return {installed, installed ? nfqws_processes(first_only) : std::vector<pid_t>{},
-            installed && nfqueue_active(configured_nfqueue_num())};
+            installed && nfqueue_active(queue ? *queue : configured_nfqueue_num())};
 }
 
 // Keep a single lock order across package operations: maintenance lease
@@ -4587,6 +4443,31 @@ static nlohmann::json video_tcp_context(ApiContext& ctx, const nlohmann::json& f
     }
 }
 
+// Caller holds nfqws_operation_mutex. Both the panel and the scheduler
+// require a live, unambiguous process and the same publication timestamp.
+static nlohmann::json current_cdn_report(bool passive) {
+    const auto processes = nfqws_processes();
+    if (processes.size() != 1) return nullptr;
+    const auto gen = read_nfqws_process_generation(processes.front());
+    if (!gen) return nullptr;
+    const auto generation = std::to_string(gen->pid) + "-" + std::to_string(gen->start_ticks);
+    auto report = parse_cdn_report(read_cdn_publication(kRotatorStateDirectory),
+                                   generation, std::time(nullptr));
+    if (passive && report.is_object()) {
+        report["observations"] = parse_video_history(read_video_history(kRotatorStateDirectory),
+            generation, report.at("time").get<std::int64_t>());
+    }
+    return report;
+}
+
+nlohmann::json current_nfqws_video_history() {
+    std::unique_lock lock(nfqws_operation_mutex(), std::try_to_lock);
+    if (!lock.owns_lock()) return nullptr;
+    auto report = current_cdn_report(true);
+    if (!report.is_object()) return nullptr;
+    return std::move(report.at("observations"));
+}
+
 void register_nfqws_handler_impl(
     ApiServer& server,
     ApiContext& ctx,
@@ -4606,7 +4487,11 @@ void register_nfqws_handler_impl(
         const auto initial_snapshot = read_nfqws_transaction_snapshot();
         const bool initially_metadata_verified =
             nfqws_snapshot_is_clean(initial_snapshot);
-        const auto state = read_nfqws_live_state();
+        // Use the same bytes for the queue, active strategy and rotator.
+        const auto active_config = fs::path(kConfigDir) / "nfqws2.conf";
+        const bool has_config = fs::is_regular_file(active_config, ec);
+        const auto active_content = has_config ? read_file(active_config) : std::string{};
+        const auto state = read_nfqws_live_state(false, nfqws_status::queue_number(active_content));
         const auto& processes = state.processes;
         nlohmann::json files = nlohmann::json::array();
         append_files(files, kConfigDir, "config", ".conf", false);
@@ -4621,10 +4506,7 @@ void register_nfqws_handler_impl(
             wan_interfaces, kBuiltinStrategies, kUserStrategies,
             [](const fs::path& path) { return read_file(path); }, valid_name);
         std::string active_strategy;
-        std::string active_content;
-        const auto active_config = fs::path(kConfigDir) / "nfqws2.conf";
-        if (fs::is_regular_file(active_config, ec)) {
-            active_content = read_file(active_config);
+        if (has_config) {
             active_strategy = active_strategy_name(active_content, strategies, wan_interfaces);
         }
         std::string version;
@@ -4632,7 +4514,7 @@ void register_nfqws_handler_impl(
             version = installed_version();
         }
         const auto rotator_state =
-            nfqws_rotator_state_json(active_content, processes);
+            nfqws_status::rotator_state(active_content, processes, kRotatorStateDirectory);
         const auto restore_point_state = cached_restore_point_state();
         // `installed_version`, directory walks and runtime inspection above
         // all take time. Revalidate directly before publication so a package
@@ -4692,22 +4574,11 @@ void register_nfqws_handler_impl(
         if (action == "list_versions") return nlohmann::json{{"versions", release_choices()}}.dump();
         if (action == "cdn_status" || action == "cdn_trial") {
             std::unique_lock lock(nfqws_operation_mutex());
-            nlohmann::json report = nullptr;
-            const auto processes = nfqws_processes();
-            if (processes.size() == 1) {
-                const auto gen = read_nfqws_process_generation(processes.front());
-                if (gen) {
-                    report = parse_cdn_report(read_cdn_publication(kRotatorStateDirectory),
-                        std::to_string(gen->pid) + "-" + std::to_string(gen->start_ticks),
-                        std::time(nullptr));
-                }
-            }
+            const bool passive = action == "cdn_status" && request.contains("passive") &&
+                                 request.at("passive") == true;
+            auto report = current_cdn_report(passive);
             if (action == "cdn_status") {
-                if (report.is_object() && request.contains("passive") && request.at("passive") == true) {
-                    report["observations"] = parse_video_history(
-                        read_video_history(kRotatorStateDirectory),
-                        report.at("generation").get<std::string>(),
-                        report.at("time").get<std::int64_t>());
+                if (report.is_object() && passive) {
                     lock.unlock();
                     report["tcp_context"] = video_tcp_context(ctx, report.at("observations"));
                 }

@@ -24,10 +24,12 @@ test("routing list selector explains installed lists and links to list managemen
   expect(page).toContain('t("pages.routingRuleUpsert.fields.openLists")')
 })
 
-test("quick DNS selector receives alias items, as does the advanced editor", () => {
+test("creation and editing use the same DNS aliases without a second create-time editor", () => {
   const page = source("pages/list-upsert-page.tsx")
-  expect(page.match(/items=\{createListDnsServerSelectItems\(/g)).toHaveLength(
-    1
+  expect(page).toContain(
+    "const dnsServerSelectItems = createListDnsServerSelectItems("
   )
-  expect(page).toContain("compatibleDnsServers")
+  expect(page).toContain("items={dnsServerSelectItems}")
+  expect(page).toContain("...dnsServerSelectItems.filter(")
+  expect(page).not.toContain("compatibleDnsServers")
 })

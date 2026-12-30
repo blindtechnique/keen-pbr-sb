@@ -9,6 +9,7 @@
 #include <map>
 #include <sstream>
 #include <sys/stat.h>
+#include <tuple>
 #include <unistd.h>
 
 namespace keen_pbr3 {
@@ -127,6 +128,55 @@ std::optional<IpProbeTarget> observed_https_target(
     return std::nullopt;
 }
 
+std::vector<IpProbeTarget> observed_video_targets(
+        const nlohmann::json& rows, std::uint64_t now_ms) {
+    // The observer records original TCP/443 tuples. Never project a QUIC
+    // failure onto HTTPS, or combine partial attempts from different clients.
+    using Key = std::tuple<std::string, std::string, std::string>;
+    struct Evidence {
+        std::int64_t recovered{}, failure{};
+        std::map<int, std::int64_t> silent;
+    };
+    std::map<Key, Evidence> groups;
+    const auto now = static_cast<std::int64_t>(now_ms / 1000);
+    if (!rows.is_array() || rows.size() > 128) return {};
+    for (const auto& row : rows) {
+        const auto seen = row.at("seen").get<std::int64_t>();
+        const auto sample = row.at("sample").get<std::int64_t>();
+        if (row.at("protocol") != "tcp" || !sample || seen > now || now - sample > 120) continue;
+        const auto& client = row.at("client").get_ref<const std::string&>();
+        const auto& ip = row.at("server").get_ref<const std::string&>();
+        const auto& host = row.at("hostname").get_ref<const std::string&>();
+        if (!client_ip(client) || !public_probe_ip(ip)) continue;
+        auto& evidence = groups[{client, ip, host}];
+        const auto& reason = row.at("reason");
+        const auto growth = row.at("bytes").get<std::int64_t>() - row.at("base").get<std::int64_t>();
+        if (reason == "growth" || growth >= 32768 || row.at("first32") >= 0) {
+            evidence.recovered = std::max(evidence.recovered, sample);
+        } else if ((reason == "tls_timeout" && row.at("retries") >= 2 && growth < 2048) ||
+                   ((reason == "no_rx" || reason == "small_replies" || reason == "stalled") &&
+                    row.at("packets") >= 2)) {
+            evidence.failure = std::max(evidence.failure, sample);
+        } else if (reason == "unknown" && growth == 0 && row.at("retries") >= 1 &&
+                   row.at("bytes") < 2048 && sample > row.at("started").get<std::int64_t>()) {
+            // Parallel sockets on one variant are not independent retries.
+            auto& last = evidence.silent[row.at("variant").get<int>()];
+            last = std::max(last, sample);
+        }
+    }
+    std::vector<IpProbeTarget> result;
+    for (const auto& [key, evidence] : groups) {
+        const auto repeated = std::count_if(evidence.silent.begin(), evidence.silent.end(),
+            [&](const auto& slot) { return slot.second > evidence.recovered; });
+        if (evidence.failure <= evidence.recovered && repeated < 2) continue;
+        const auto& address = std::get<1>(key);
+        if (std::none_of(result.begin(), result.end(), [&](const auto& t) { return t.address == address; }))
+            result.push_back({std::get<2>(key), address});
+        if (result.size() == 4) break;
+    }
+    return result;
+}
+
 bool local_probe_endpoint(const Config& config, const std::string& ip) {
     if (!public_probe_ip(ip)) return true;
     if (config.outbounds) for (const auto& exit : *config.outbounds) {
@@ -228,7 +278,7 @@ IpObservation* IpObservations::next(
 }
 
 bool IpObservations::record(IpObservation& item, const DifferentialProbeReport& report,
-                            bool observe_only, bool confirmed, std::uint64_t now) {
+                            bool observe_only, std::uint64_t now) {
     const auto describe = [](const DifferentialLeg& leg, auto& code) -> std::string {
         code.reset();
         if (leg.outcome == PathOutcome::unattributed) {
@@ -259,12 +309,8 @@ bool IpObservations::record(IpObservation& item, const DifferentialProbeReport& 
         return false;
     }
     ++item.differences;
-    if (observe_only || item.differences < 2) {
-        item.status = "observing";
-        return false;
-    }
-    item.status = confirmed ? "confirmed" : "unconfirmed";
-    return confirmed;
+    item.status = "observing";
+    return !observe_only && item.differences >= 2;
 }
 
 } // namespace keen_pbr3

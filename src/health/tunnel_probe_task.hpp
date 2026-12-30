@@ -88,6 +88,7 @@ public:
         std::function<std::optional<IpProbeTarget>(const std::vector<std::string>&,
                                                    std::uint64_t)> observe_flow;
         std::function<bool(const std::string&, std::uint64_t)> confirm_ip;
+        std::function<std::vector<IpProbeTarget>(std::uint64_t)> video_targets;
 
     };
 

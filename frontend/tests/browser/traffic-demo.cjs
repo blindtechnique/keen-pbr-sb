@@ -30,15 +30,31 @@ async function test() {
       await page.selectOption("#device", "mobile")
       await page.check("#down")
       assert.match(await route(), /Резервный/)
+      await page.selectOption("#time", "12:00")
+      await page.check("#evening")
+      assert.match(await route(), /Резервный/)
+      assert.match(await page.textContent("#draft"), /до применения/)
+      await page.click("#apply")
+      for (const [time, expected] of [["12:00", /WAN/], ["19:00", /Резервный/],
+        ["00:30", /Резервный/], ["01:00", /WAN/]]) {
+        await page.selectOption("#time", time)
+        assert.match(await route(), expected)
+        assert.equal(await page.isDisabled("#apply"), true)
+      }
+      assert.match(await page.textContent("#reason"), /сейчас не действует/)
+      await page.selectOption("#device", "tv")
+      assert.match(await page.textContent("#reason"), /Правило 1/)
       await page.click("#theme")
       await page.click("#reset")
       assert.match(await route(), /Основной/)
+      assert.equal(await page.isChecked("#evening"), false)
+      assert.equal(await page.inputValue("#time"), "20:00")
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
       if (process.argv[2] && fs.existsSync(process.argv[2]))
         await page.screenshot({path: path.join(process.argv[2], "demo-" + width + ".png"), fullPage: true})
     }
     assert.deepEqual(errors, [])
-    console.log("3 widths, draft/apply, priority, failover, reset, no extra requests")
+    console.log("3 widths, draft/apply, priority, overnight schedule, failover, reset, no extra requests")
   } finally { await browser.close() }
 }
 test().catch(error => { console.error(error); process.exitCode = 1 })

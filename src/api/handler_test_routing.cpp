@@ -8,6 +8,7 @@
 #include "../cmd/routing_request.hpp"
 #include "../health/routing_http_result.hpp"
 #include "../nfqws/list_match.hpp"
+#include "../runtime/resource_budget.hpp"
 #include "../update/component_feed_index.hpp"
 #include "../util/nfqws_validator.hpp"
 #include "generated/api_types.hpp"
@@ -93,8 +94,6 @@ constexpr std::size_t kMaxNfqwsListBytes = 4U * 1024U * 1024U;
 constexpr std::size_t kMaxParsedListEntries = 32U * 1024U;
 constexpr std::size_t kMaxParsedListCharacters = 2U * 1024U * 1024U;
 constexpr std::size_t kMaxParsedListBytes = 4U * 1024U * 1024U;
-constexpr std::size_t kMaxCachedParsedListBytes = 8U * 1024U * 1024U;
-constexpr std::size_t kMaxCachedLists = 16U;
 constexpr std::size_t kMaxActiveListReferences = 32U;
 constexpr std::size_t kMaxCoverageProfiles = 64U;
 constexpr std::size_t kMaxCoverageAddresses = 32U;
@@ -416,9 +415,10 @@ public:
         auto entries = std::make_shared<const std::vector<std::string>>(
             std::move(parsed->entries));
 
+        const auto& budget = resource_budget();
+        if (!budget.retain(parsed_bytes)) return entries;
         while (!lists_.empty() &&
-               (lists_.size() >= kMaxCachedLists ||
-                parsed_bytes > kMaxCachedParsedListBytes - cached_bytes_)) {
+               budget.needs_eviction(lists_.size(), cached_bytes_, parsed_bytes)) {
             const auto oldest = std::min_element(
                 lists_.begin(), lists_.end(), [](const auto& left,
                                                  const auto& right) {
@@ -427,7 +427,6 @@ public:
             cached_bytes_ -= oldest->second.parsed_bytes;
             lists_.erase(oldest);
         }
-        if (parsed_bytes > kMaxCachedParsedListBytes) return std::nullopt;
         cached_bytes_ += parsed_bytes;
         lists_.emplace(
             path,

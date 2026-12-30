@@ -134,6 +134,7 @@ export function ActivityPanel({ events = [] }: { events?: Activity[] }) {
     failure: t("nfqws.studio.failure"),
     detector_success: t("nfqws.studio.success"),
     tls_timeout: t("nfqws.studio.cdnTls"),
+    tls_retry: t("nfqws.studio.cdnTlsRetry"),
     auto_recovered: t("nfqws.studio.autoRecovered"),
     auto_recheck: t("nfqws.studio.autoRecheck"),
     auto_pause: t("nfqws.studio.autoPause"),

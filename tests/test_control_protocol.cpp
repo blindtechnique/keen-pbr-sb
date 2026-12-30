@@ -3,6 +3,7 @@
 #include "../src/ipc/control_client.hpp"
 #include "../src/ipc/control_protocol.hpp"
 #include "../src/ipc/bounded_socket_writer.hpp"
+#include "../src/ipc/resolver_socket_stream.hpp"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -20,6 +21,49 @@
 #include <vector>
 
 using namespace keen_pbr3::ipc;
+
+TEST_CASE("resource profile limits retention rather than rejecting a large list") {
+    using keen_pbr3::resource_budget_for;
+    const auto lite = resource_budget_for(128U * 1024);
+    const auto normal = resource_budget_for(256U * 1024);
+    CHECK(lite.lite);
+    CHECK_FALSE(normal.lite);
+    CHECK_FALSE(resource_budget_for(0).lite);
+    CHECK_FALSE(resource_budget_for(65536, "normal").lite);
+    CHECK(resource_budget_for(0, "lite").lite);
+    CHECK_FALSE(lite.retain(2U * 1024 * 1024));
+    CHECK(normal.retain(2U * 1024 * 1024));
+    CHECK(lite.needs_eviction(4, 4096, 4096));
+    CHECK(lite.needs_eviction(1, lite.parsed_list_bytes, 1));
+    CHECK_FALSE(lite.needs_eviction(1, lite.parsed_list_bytes - 1, 1));
+}
+
+TEST_CASE("resource profile retains resolver IPC framing and payload") {
+    int pair[2];
+    REQUIRE(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    UniqueSocketFd writer(pair[0]), reader(pair[1]);
+    const std::string input(18043, 'x');
+    const auto limit = keen_pbr3::resource_budget().resolver_chunk_bytes;
+    {
+        SocketStreamBuffer stream(writer.get());
+        std::ostream output(&stream);
+        output << input << std::flush;
+        REQUIRE(output.good());
+    }
+    REQUIRE(::shutdown(writer.get(), SHUT_WR) == 0);
+    std::string data;
+    std::uint32_t length;
+    while (data.size() < input.size()) {
+        REQUIRE(::recv(reader.get(), &length, sizeof(length), MSG_WAITALL) == sizeof(length));
+        const auto size = ntohl(length);
+        REQUIRE(size == std::min(limit, input.size() - data.size()));
+        std::string chunk(size, ' ');
+        REQUIRE(::recv(reader.get(), chunk.data(), size, MSG_WAITALL) == size);
+        data += chunk;
+    }
+    CHECK(data == input);
+    CHECK(::recv(reader.get(), &length, sizeof(length), 0) == 0);
+}
 
 namespace {
 

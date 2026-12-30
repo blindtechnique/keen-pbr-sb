@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from build_scripts.check_docs import check_examples, check_links, check_licenses
+from build_scripts.check_docs import check_examples, check_links, check_licenses, check_stable_commands
 
 
 class CheckDocsTest(unittest.TestCase):
@@ -39,6 +39,14 @@ class CheckDocsTest(unittest.TestCase):
                 self.assertTrue(check(examples.replace(stale, "obsolete")))
         self.assertEqual(check('# keen-pbr-sb\nmipsel-3.4\n'
                                'https://github.com/blindtechnique/keen-pbr-sb/releases/latest/download/install.sh'), [])
+
+    def test_stable_download_url_is_not_a_raw_branch(self):
+        text = ("   ```sh\n   curl https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh\n   ```\n"
+                "```sh\ncurl https://github.com/blindtechnique/keen-pbr-sb/releases/latest/download/install.sh\n```\n")
+        self.assertEqual(list(check_stable_commands(text, "test")), [])
+        for bad in (text.replace("github.com", "raw.githubusercontent.com"),
+                    text.replace(" | sh", " | sh -s -- --alpha"), text.replace("https:", "http:")):
+            self.assertTrue(list(check_stable_commands(bad, "test")))
 
     def test_untracked_component_is_not_silently_accepted(self):
         with tempfile.TemporaryDirectory() as tmp:

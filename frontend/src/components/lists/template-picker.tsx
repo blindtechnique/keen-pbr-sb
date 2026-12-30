@@ -46,7 +46,7 @@ export function TemplatePicker({
   onOpenChange,
 }: {
   onSelect: (template: ListTemplate) => void
-  onOpenCatalog: (presetId: string) => boolean
+  onOpenCatalog?: (presetId: string) => boolean
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
@@ -77,7 +77,11 @@ export function TemplatePicker({
         <DialogHeader>
           <DialogTitle>{t("pages.listUpsert.templates.title")}</DialogTitle>
           <DialogDescription>
-            {t("pages.listUpsert.templates.description")}
+            {t(
+              onOpenCatalog
+                ? "pages.listUpsert.templates.description"
+                : "pages.listUpsert.templates.editDescription"
+            )}
           </DialogDescription>
         </DialogHeader>
 
@@ -103,7 +107,7 @@ export function TemplatePicker({
                     className="flex w-full items-start gap-3 p-2.5 text-left hover:bg-muted/50"
                     key={template.id}
                     onClick={() => {
-                      if (template.catalogPresetId) {
+                      if (onOpenCatalog && template.catalogPresetId) {
                         if (onOpenCatalog(template.catalogPresetId)) {
                           onOpenChange(false)
                         }
@@ -123,12 +127,12 @@ export function TemplatePicker({
                           {getListTemplateDescription(template, language)}
                         </div>
                       ) : null}
-                      {template.catalogPresetId ? (
+                      {onOpenCatalog && template.catalogPresetId ? (
                         <div className="text-xs font-medium text-primary">
                           {t("pages.listUpsert.templates.catalogManaged")}
                         </div>
                       ) : null}
-                      {!template.catalogPresetId ? (
+                      {!onOpenCatalog || !template.catalogPresetId ? (
                         <div className="truncate font-mono text-[11px] text-muted-foreground/80">
                           {template.url}
                         </div>

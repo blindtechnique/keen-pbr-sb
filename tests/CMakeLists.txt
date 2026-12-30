@@ -2367,6 +2367,11 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_L
   target_link_libraries(keen-pbr-tunnel-probe-review-tests PRIVATE stdc++fs)
 endif()
 add_test(NAME keen-pbr-tunnel-probe-review-tests COMMAND keen-pbr-tunnel-probe-review-tests)
+if(TARGET PkgConfig::PROBE_CRYPTO)
+  target_sources(keen-pbr-tunnel-probe-review-tests PRIVATE ../src/log/notification_state.cpp)
+  add_test(NAME keen-pbr-probe-ip-handoff COMMAND ${Python3_EXECUTABLE} -B
+    ${CMAKE_CURRENT_SOURCE_DIR}/run_probe_ip_fixture.py $<TARGET_FILE:keen-pbr-tunnel-probe-review-tests>)
+endif()
 
 # Keep tmpfs DNS observation log maintenance independently buildable. This
 # target verifies the same-inode truncate contract used with dnsmasq's live
@@ -2764,6 +2769,9 @@ foreach(_test IN LISTS _keen_pbr_tests)
     set_tests_properties(${_test} PROPERTIES LABELS "package-dns" TIMEOUT 180)
   endif()
 endforeach()
+if(TEST keen-pbr-probe-ip-handoff)
+  set_tests_properties(keen-pbr-probe-ip-handoff PROPERTIES LABELS native TIMEOUT 90)
+endif()
 set_tests_properties(
   keen-pbr-netfilter-hook-signals
   keen-pbr-service-start-environment
