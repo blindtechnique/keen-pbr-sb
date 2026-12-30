@@ -3246,6 +3246,8 @@ TEST_CASE("runtime firewall START retry keeps exact lifecycle policy") {
 }
 
 TEST_CASE("runtime firewall owner runs auxiliary tail only for its active context") {
+    // The owner joins the executor on teardown, even if the wait times out.
+    std::atomic<std::size_t> calls{0U};
     OwnerHarness harness;
     harness.create_owner();
     const auto domain = std::make_shared<TestDomainState>();
@@ -3260,7 +3262,6 @@ TEST_CASE("runtime firewall owner runs auxiliary tail only for its active contex
     const auto context = harness.owner->active_context();
     REQUIRE(context);
 
-    std::atomic<std::size_t> calls{0U};
     REQUIRE(harness.owner->enqueue_auxiliary(
         context,
         "test-lifecycle-tail",
@@ -3803,13 +3804,13 @@ TEST_CASE("runtime firewall background retries never inherit completed publicati
 }
 
 TEST_CASE("runtime firewall operation owner watchdog pumps a worker checkpoint") {
+    int checkpoint_pumps = 0;
     OwnerHarness harness;
     harness.create_owner();
     harness.owner->schedule(0U, 77U, {}, {});
     const auto context = harness.owner->active_context();
     REQUIRE(context);
 
-    int checkpoint_pumps = 0;
     context->pump_worker_checkpoint = [&checkpoint_pumps]() {
         ++checkpoint_pumps;
     };
@@ -3824,13 +3825,14 @@ TEST_CASE("runtime firewall operation owner watchdog pumps a worker checkpoint")
 }
 
 TEST_CASE("runtime firewall operation owner cancels a worker checkpoint from control shutdown drain") {
+    // An active context can be cancelled again by the owner's destructor.
+    int checkpoint_cancels = 0;
     OwnerHarness harness;
     harness.create_owner();
     harness.owner->schedule(0U, 77U, {}, {});
     const auto context = harness.owner->active_context();
     REQUIRE(context);
 
-    int checkpoint_cancels = 0;
     context->cancel_worker_checkpoint = [&checkpoint_cancels]() {
         ++checkpoint_cancels;
     };
