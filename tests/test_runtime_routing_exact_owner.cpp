@@ -341,13 +341,19 @@ TEST_CASE("exact routing owner retains its journal before the first write") {
     RuntimeRoutingOperationOwner owner(netlink, netlink);
     const auto request = exact_owner_request(1U, 101U, 1U, 11U, 151U);
     bool journal_was_visible_before_write = false;
-    netlink.before_write = [&]() {
+    netlink.before_write = [&owner, &journal_was_visible_before_write]() {
         const auto journal = owner.exact_journal();
         REQUIRE(static_cast<bool>(journal));
         CHECK(journal->identity.operation_serial == 1U);
         CHECK(journal->mutation_started.load(std::memory_order_relaxed));
         journal_was_visible_before_write = true;
     };
+    // Owner teardown also writes. Detach before either capture expires,
+    // including when a REQUIRE aborts the test.
+    struct DetachWriteObserver {
+        ExactOwnerNetlink& netlink;
+        ~DetachWriteObserver() { netlink.before_write = nullptr; }
+    } detach{netlink};
 
     const auto result = run_exact(owner, request, 0U);
 
