@@ -40,7 +40,7 @@ CLANG_FEATURE_CMAKE_FLAGS := -DWITH_API=ON -DUSE_KEENETIC_API=ON
         check-nfqws-tcp-reply-native \
         check-nfqws-autohostlist-native \
         check-nfqws-tcp-fake-kernel \
-        sanitize fuzz \
+        sanitize sanitize-build sanitize-run fuzz \
         cross-setup cross-build cross-deploy \
         help
 
@@ -143,10 +143,15 @@ check-nfqws-autohostlist-native: ## Test late TCP auto detection with the suppli
 	python3 build_scripts/tests/nfqws_autohostlist_native.py --upstream "$(NFQWS_UPSTREAM)" --output "$(NFQWS_AUTO_OUTPUT)"
 
 # Отдельный каталог сборки: санитайзеры не должны попасть в router/IPK binary.
-sanitize: ## Build and run the unit suite under AddressSanitizer + UndefinedBehaviorSanitizer
+sanitize: sanitize-build ## Build and run the unit suite under AddressSanitizer + UndefinedBehaviorSanitizer
+
+sanitize-build: ## Compile the ASan/UBSan unit suite without running it
 	cmake -S . -B build/cmake-sanitize -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTS=ON \
 		-DWITH_API=ON -DUSE_KEENETIC_API=ON -DKEEN_PBR_SANITIZE=ON
 	cmake --build build/cmake-sanitize --parallel $(BUILD_JOBS) --target keen-pbr-tests
+
+# CI runs the same recipe in a separate step after a successful build.
+sanitize sanitize-run:
 	ASAN_OPTIONS=detect_leaks=1:print_stacktrace=1 \
 	UBSAN_OPTIONS=print_stacktrace=1 \
 		build/cmake-sanitize/tests/keen-pbr-tests

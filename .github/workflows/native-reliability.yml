@@ -13,6 +13,11 @@ on:
   schedule:
     - cron: "27 2 * * 1"
   workflow_dispatch:
+    inputs:
+      sanitize_only:
+        description: "Run ASan/UBSan only (skip parser fuzzing)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,11 +29,11 @@ concurrency:
 jobs:
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.check == 'sanitize' && 180 || 90 }}
     strategy:
       fail-fast: false
       matrix:
-        check: [sanitize, fuzz]
+        check: ${{ fromJSON(inputs.sanitize_only && '["sanitize"]' || '["sanitize","fuzz"]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -38,8 +43,35 @@ jobs:
       - name: Install native build dependencies
         run: >-
           sh build_scripts/ci-install-ubuntu-deps.sh
-          clang libclang-rt-dev ninja-build libcurl4-openssl-dev libssl-dev
+          clang libclang-rt-dev ninja-build ccache libcurl4-openssl-dev libssl-dev
           libsodium-dev libcrypt-dev libnl-3-dev libnl-route-3-dev libunwind-dev
           busybox-static lua5.3 libxtables-dev pkg-config zlib1g-dev
-      - name: Run existing ASan/UBSan or bounded parser checks
-        run: make ${{ matrix.check }} BUILD_JOBS=2 FUZZ_TIME=30
+      - name: Restore ASan/UBSan compiler cache
+        if: matrix.check == 'sanitize'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: .cache/ccache/sanitize
+          key: ${{ runner.os }}-${{ runner.arch }}-sanitize-clang-v1-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-sanitize-clang-v1-
+      - name: Build ASan/UBSan test executable
+        if: matrix.check == 'sanitize'
+        env:
+          CC: clang
+          CXX: clang++
+          CMAKE_GENERATOR: Ninja
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: ${{ github.workspace }}/.cache/ccache/sanitize
+          CCACHE_BASEDIR: "" # Keep absolute __FILE__ paths for test fixtures.
+          CCACHE_COMPILERCHECK: content
+          CCACHE_MAXSIZE: 2G
+        run: |
+          python3 build_scripts/check-compiler-cache.py --compiler clang++
+          make sanitize-build BUILD_JOBS=4
+          ccache --show-stats
+      - name: Run ASan/UBSan unit suite
+        if: matrix.check == 'sanitize'
+        run: make sanitize-run
+      - name: Run bounded parser checks
+        if: matrix.check == 'fuzz'
+        run: make fuzz BUILD_JOBS=2 FUZZ_TIME=30
