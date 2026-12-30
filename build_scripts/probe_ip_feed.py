@@ -226,11 +226,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def get(url):
+def get(url, *, method="GET"):
     headers = {"User-Agent": "keen-pbr-sb/1 (+https://github.com/blindtechnique/keen-pbr-sb)"}
     if url == SOURCE:
         headers["Accept-Encoding"] = "gzip"
-    request = urllib.request.Request(url, headers=headers)
+    request = urllib.request.Request(url, headers=headers, method=method)
     response = urllib.request.build_opener(NoRedirect).open(request, timeout=50)
     if response.status != 200 or response.url != url:
         response.close()
@@ -316,6 +316,24 @@ def verify_signed(blob, public):
     return validate(data, int(time.time()))
 
 
+def already_published(public):
+    """Retries must not re-read a GiB or re-date a previously signed snapshot."""
+    try:
+        with get(SOURCE, method="HEAD") as source:
+            stamp = int(email.utils.parsedate_to_datetime(source.headers["Last-Modified"]).timestamp())
+        with get(PUBLISHED) as response:
+            blob = response.read(LIMIT + 1)
+    except (OSError, EOFError, http.client.IncompleteRead, TypeError, ValueError):
+        # A first publication, HEAD unsupported, or temporary outage:
+        # run the original collector with all freshness and counter checks.
+        return False
+    if len(blob) < HEADER.size or HEADER.unpack_from(blob)[1] != stamp:
+        return False
+    # A matching timestamp alone is not sufficient. In particular a bad
+    # signature or an expired snapshot must not turn a retry green.
+    return verify_signed(blob, public) == stamp
+
+
 def check_published(public):
     if not public:
         print("::warning::PROBE_IP_PUBLIC_KEY missing: package will not include automatic IP registry")
@@ -364,10 +382,14 @@ if __name__ == "__main__":
     action = cli.add_mutually_exclusive_group()
     action.add_argument("--sign", type=Path, help="unsigned index from the read-only collector")
     action.add_argument("--check-published", action="store_true", help="check the router download with only the package public key")
+    action.add_argument("--if-needed", action="store_true", help="skip an identical verified publication")
     cli.add_argument("--output", type=Path, help="omit for a live check without file writes")
     args = cli.parse_args()
     if args.check_published:
         check_published(os.environ.get("PROBE_IP_PUBLIC_KEY", ""))
+        raise SystemExit(0)
+    if args.if_needed and already_published(os.environ["PROBE_IP_PUBLIC_KEY"]):
+        print("Signed IP index is current; no snapshot download or new signature needed")
         raise SystemExit(0)
     if args.sign:
         with args.sign.open("rb") as f:

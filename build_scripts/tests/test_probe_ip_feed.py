@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from build_scripts import probe_ip_feed as feed
 
@@ -172,6 +172,24 @@ class FeedTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 feed.sign(payload, secret.decode(), "00"*32)
             blob = feed.sign(payload, secret.decode(), public)
+
+            def compare(stamp, data=blob):
+                headers = io.BytesIO()
+                headers.headers = {"Last-Modified": email.utils.formatdate(stamp, usegmt=True)}
+                with patch.object(feed, "get", side_effect=[headers, io.BytesIO(data)]) as get:
+                    result = feed.already_published(public)
+                    self.assertEqual(get.call_args_list, [call(feed.SOURCE, method="HEAD"), call(feed.PUBLISHED)])
+                    return result
+
+            self.assertTrue(compare(self.stamp))
+            self.assertFalse(compare(self.stamp + 1))
+            with self.assertRaises(ValueError):
+                compare(self.stamp, blob[:-1] + bytes([blob[-1] ^ 1]))
+            with patch.object(feed.time, "time", return_value=self.stamp + feed.DAY):
+                with self.assertRaises(ValueError):
+                    compare(self.stamp)
+            with patch.object(feed, "get", side_effect=TimeoutError()):
+                self.assertFalse(feed.already_published(public))
             with patch.object(feed, "get", return_value=io.BytesIO(blob)) as get:
                 feed.check_published(public)
                 get.assert_called_once_with(feed.PUBLISHED)
