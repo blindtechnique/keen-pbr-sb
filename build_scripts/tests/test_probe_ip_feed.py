@@ -1,4 +1,6 @@
 import datetime as dt
+import email.utils
+import urllib.error
 import io
 import json
 import os
@@ -44,16 +46,73 @@ class FeedTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "malformed|conflicting|address"):
                 feed.build([value], self.stamp, 1)
 
+    def test_snapshot_date_lag_in_utc_calendar_days(self):
+        stamp = int(dt.datetime(2027, 1, 2, 23, 59, tzinfo=dt.timezone.utc).timestamp())
+        for day in ("2027-01-02", "2026-12-31", "2026-12-29"):
+            stream = io.StringIO(json.dumps({day: [self.ip]}))
+            self.assertEqual(list(feed.records(stream, stamp)), [self.ip])
+        for day in ("2026-12-28", "2027-01-03"):
+            stream = io.StringIO(json.dumps({day: [self.ip]}))
+            with self.assertRaisesRegex(ValueError, "snapshot date"):
+                list(feed.records(stream, stamp))
+
+    def test_snapshot_publication_must_still_be_less_than_a_day_old(self):
+        for stamp in (self.stamp - feed.DAY, self.stamp + 1):
+            response = io.BytesIO()
+            response.headers = {"Last-Modified": email.utils.formatdate(stamp, usegmt=True)}
+            with patch.object(feed, "current_counter", return_value=32540), \
+                    patch.object(feed, "get", return_value=response), \
+                    patch.object(feed.time, "time", return_value=self.stamp):
+                with self.assertRaisesRegex(ValueError, "stale or future BlockedIn"):
+                    feed.fetch()
+
     def test_counter_needs_current_valid_sample(self):
         sample = {"x": self.stamp, "y": 32540}
-        self.assertEqual(feed.usher_count([sample, {"x": self.stamp-10, "y": 1}],
-                                         self.stamp, self.stamp), 32540)
+        points = [sample, {"x": self.stamp-10, "y": 1}]
+        with patch.object(feed, "read_counter", return_value=(points, None)) as get:
+            self.assertEqual(feed.current_counter(self.stamp), 32540)
+            get.assert_called_once_with(feed.COUNTER)
         for bad in [[], [dict(sample, y=True)], [sample, sample],
                     [dict(sample, x=self.stamp + 1)], [dict(sample, x=self.stamp-feed.DAY)]]:
-            with self.assertRaises(ValueError):
-                feed.usher_count(bad, self.stamp, self.stamp)
+            with patch.object(feed, "read_counter", return_value=(bad, None)):
+                with self.assertRaises(ValueError):
+                    feed.current_counter(self.stamp)
         self.assertTrue(feed.agree(32544, 32540))
         self.assertFalse(feed.agree(32573, 32540))
+
+    def test_delayed_counter_requires_two_fresh_matching_reports(self):
+        now = self.stamp
+        report_date = email.utils.formatdate(now - 300, usegmt=True)
+        for age in (feed.DAY, 40 * 3600, 96 * 3600):
+            sample = {"x": now - age, "y": 32540}
+            day = [sample], report_date
+            history = [sample, {"x": now - age - 300, "y": 32541}], report_date
+            with patch.object(feed, "read_counter", side_effect=[day, history]):
+                self.assertEqual(feed.current_counter(now), 32540)
+            for invalid in [([dict(sample, y=32539)], report_date),
+                            ([dict(sample, x=sample["x"] - 1)], report_date),
+                            ([sample], email.utils.formatdate(now - feed.DAY, usegmt=True)),
+                            ([sample], None)]:
+                with patch.object(feed, "read_counter", side_effect=[day, invalid]):
+                    with self.assertRaises(ValueError):
+                        feed.current_counter(now)
+        with patch.object(feed, "read_counter", return_value=(
+                [dict(sample, x=now-96*3600-1)], report_date)):
+            with self.assertRaisesRegex(ValueError, "stale"):
+                feed.current_counter(now)
+
+    def test_http_502_falls_back_only_to_a_recent_sample(self):
+        failure = urllib.error.HTTPError(feed.COUNTER, 502, "Bad Gateway", {}, None)
+        for age in (0, 2 * feed.DAY):
+            history = [{"x": self.stamp - age, "y": 32540}], None
+            with patch.object(feed, "read_counter", side_effect=[failure, history]) as get:
+                if not age:
+                    self.assertEqual(feed.current_counter(self.stamp), 32540)
+                else:
+                    with self.assertRaises(urllib.error.HTTPError):
+                        feed.current_counter(self.stamp)
+                self.assertEqual([x.args[0] for x in get.call_args_list],
+                                 [feed.COUNTER, feed.COUNTER_HISTORY])
 
     def test_only_exact_active_ips_and_no_cdn_or_dns(self):
         include = ["8.8.8.8", "8.8.8.8", "9.9.9.9/32", "2607:f8b0::1234",

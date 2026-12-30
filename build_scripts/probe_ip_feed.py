@@ -19,12 +19,15 @@ import urllib.request
 
 SOURCE = "https://blockedin.org/api/v3/snapshot/"
 COUNTER = "https://usher2.club/d1_ipblock.json"
+COUNTER_HISTORY = "https://usher2.club/d15_ipblock.json"
 PUBLISHED = "https://raw.githubusercontent.com/blindtechnique/keen-pbr-sb/probe-ip-data/exact-v1.bin"
 HEADER = struct.Struct("!8sQIIII")
 MAGIC = b"KPBRIP01"
 LIMIT = 65536
 MIN_RECORDS = 1_000_000
 DAY = 86400
+MAX_COUNTER_AGE = 4 * DAY
+MAX_SNAPSHOT_DATE_LAG = 4  # UTC calendar days, not the lifetime of the downloaded index
 # Do not route a shared proxy just because it has an IP-only register entry.
 # https://www.cloudflare.com/ips-v4 and https://www.cloudflare.com/ips-v6
 SHARED = tuple(map(ipaddress.ip_network, """
@@ -89,8 +92,9 @@ def records(stream, stamp):
     if peek() != '"':
         raise ValueError("missing snapshot date")
     day = dt.date.fromisoformat(value())
-    if not 0 <= (dt.datetime.fromtimestamp(stamp, dt.timezone.utc).date() - day).days <= 1:
-        raise ValueError("snapshot date disagrees with Last-Modified")
+    published = dt.datetime.fromtimestamp(stamp, dt.timezone.utc).date()
+    if not 0 <= (published - day).days <= MAX_SNAPSHOT_DATE_LAG:
+        raise ValueError(f"snapshot date {day} disagrees with Last-Modified {published}")
     expect(":")
     expect("[")
     while True:
@@ -106,20 +110,18 @@ def records(stream, stamp):
         raise ValueError("trailing data")
 
 
-def usher_count(points, now, stamp):
+def latest_sample(points, now):
     if not isinstance(points, list) or not points:
         raise ValueError("missing Usher II data")
     values = {}
     for point in points:
         x, y = point["x"], point["y"]
         if (type(x) is not int or type(y) is not int or not 0 < y <= 2**32
-                or x > now or x in values):
+                or not 0 < x <= now or x in values):
             raise ValueError("invalid Usher II data")
         values[x] = y
     latest = max(values)
-    if now - latest >= DAY or abs(stamp - latest) >= DAY:
-        raise ValueError("stale Usher II counter")
-    return values[latest]
+    return latest, values[latest]
 
 
 def agree(total, reference):
@@ -236,17 +238,56 @@ def get(url):
     return response
 
 
+def read_counter(url):
+    with get(url) as response:
+        raw = response.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("oversized Usher II response")
+        points = json.loads(raw, object_pairs_hook=distinct_keys)
+        return points, response.headers.get("Last-Modified")
+
+
+def current_counter(now):
+    # Both files are Usher II, not two independent IP registries. A single
+    # fresh observation is sufficient; a delayed one needs corroboration.
+    try:
+        daily, modified = read_counter(COUNTER)
+    except (OSError, EOFError, http.client.IncompleteRead) as error:
+        print(f"Usher II daily unavailable ({error}); checking 15-day series", flush=True)
+        history, _ = read_counter(COUNTER_HISTORY)
+        # A stale fallback alone cannot confirm the daily value. Keep the
+        # primary transport failure retryable; never treat it as agreement.
+        latest, value = latest_sample(history, now)
+        if now - latest >= DAY:
+            raise
+        return value
+
+    latest, value = latest_sample(daily, now)
+    if now - latest < DAY:
+        return value
+    if now - latest > MAX_COUNTER_AGE:
+        raise ValueError("stale Usher II counter")
+    history, history_modified = read_counter(COUNTER_HISTORY)
+    if latest_sample(history, now) != (latest, value):
+        raise ValueError("Usher II latest samples disagree")
+    for date in (modified, history_modified):
+        if not date:
+            raise ValueError("missing Usher II report date")
+        when = email.utils.parsedate_to_datetime(date)
+        if when.tzinfo is None or not 0 <= now - when.timestamp() < DAY:
+            raise ValueError("stale Usher II report")
+    print(f"Usher II: both current reports agree, sample age {(now-latest)/3600:.1f}h")
+    return value
+
+
 def fetch():
+    # Resolve the small upstreams before opening a ~1 GiB snapshot.
+    reference = current_counter(int(time.time()))
     with get(SOURCE) as response:
         stamp = int(email.utils.parsedate_to_datetime(response.headers["Last-Modified"]).timestamp())
         now = int(time.time())
         if not 0 <= now - stamp < DAY:
             raise ValueError("stale or future BlockedIn snapshot")
-        with get(COUNTER) as counter:
-            points = json.loads(counter.read(65537), object_pairs_hook=distinct_keys)
-            if counter.read(1):
-                raise ValueError("oversized Usher II response")
-        reference = usher_count(points, now, stamp)
         encoding = response.headers.get("Content-Encoding", "identity")
         if encoding not in ("gzip", "identity"):
             raise ValueError("unexpected compression")
