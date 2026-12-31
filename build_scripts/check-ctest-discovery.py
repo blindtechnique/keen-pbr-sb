@@ -18,9 +18,16 @@ LIFECYCLE_FIXTURES = {
 
 
 DOH_SUITE = "keen-pbr-doh-tests"
+PROBE_SUITE = "keen-pbr-tunnel-probe-review-tests"
+PROBE_HANDOFF = "keen-pbr-probe-ip-handoff"
 
 
 def validate_discovery(document, expected_native, source_root, build_root, *, doh_python=None):
+    # make test builds WITH_API=ON, so the signed handoff is mandatory. It
+    # runs the review binary a second time; it is not a second build target.
+    expected_tests = set(expected_native)
+    if PROBE_SUITE in expected_tests:
+        expected_tests.add(PROBE_HANDOFF)
     tests = document.get("tests", [])
     if not tests:
         raise ValueError("CTest discovered no tests; check root enable_testing()")
@@ -49,10 +56,14 @@ def validate_discovery(document, expected_native, source_root, build_root, *, do
         if labels == ["native"]:
             native.add(name)
             expected = [str(build_root / "tests" / name)]
-            if name == DOH_SUITE:
+            if name in (DOH_SUITE, PROBE_HANDOFF):
                 if not doh_python or not Path(doh_python).is_absolute():
                     raise ValueError(f"{name}: missing absolute path to the configured Python interpreter")
-                expected = [doh_python, str(source_root / "tests/run_doh_tls_fixture.py"), *expected]
+                if name == DOH_SUITE:
+                    expected = [doh_python, str(source_root / "tests/run_doh_tls_fixture.py"), *expected]
+                else:
+                    expected = [doh_python, "-B", str(source_root / "tests/run_probe_ip_fixture.py"),
+                                str(build_root / "tests" / PROBE_SUITE)]
             if command != expected:
                 raise ValueError(f"{name}: CTest does not run the expected test executable")
         elif labels == ["package-lifecycle"]:
@@ -61,9 +72,9 @@ def validate_discovery(document, expected_native, source_root, build_root, *, do
             if (script is None or len(command) < 3 or command[0] != "/bin/sh"
                     or command[1] != str(source_root / "tests/package_it" / script)):
                 raise ValueError(f"{name}: CTest does not run the expected lifecycle fixture")
-    if native != set(expected_native):
-        raise ValueError(f"CTest/native differs from make test: missing={sorted(set(expected_native) - native)}, "
-                         f"unexpected={sorted(native - set(expected_native))}")
+    if native != expected_tests:
+        raise ValueError(f"CTest/native differs from make test: missing={sorted(expected_tests - native)}, "
+                         f"unexpected={sorted(native - expected_tests)}")
     if lifecycle != set(LIFECYCLE_FIXTURES):
         raise ValueError(f"CTest lifecycle fixtures missing: {sorted(set(LIFECYCLE_FIXTURES) - lifecycle)}")
 
@@ -82,7 +93,8 @@ def main():
         )
         document = json.loads(result.stdout)
         doh_python = None
-        if DOH_SUITE in args.native_targets:
+        if DOH_SUITE in args.native_targets or PROBE_SUITE in args.native_targets:
+            # Both fixtures use the same Python3_EXECUTABLE selected by CMake.
             doh_python = (build_root / "tests/doh-fixture-python.txt").read_text(encoding="utf-8").rstrip("\r\n")
         validate_discovery(document, args.native_targets, source_root, build_root, doh_python=doh_python)
         for target in args.native_targets:
@@ -91,7 +103,8 @@ def main():
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         print(f"CTest discovery failed: {error}", file=sys.stderr)
         return 1
-    print(f"CTest discovery verified: {len(args.native_targets)} native suites, "
+    print(f"CTest discovery verified: {len(args.native_targets)} native binaries, "
+          f"{int(PROBE_SUITE in args.native_targets)} signed IP handoff, "
           f"{len(LIFECYCLE_FIXTURES)} lifecycle fixtures")
     return 0
 

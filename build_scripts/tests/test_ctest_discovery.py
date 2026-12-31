@@ -43,6 +43,30 @@ class CTestDiscoveryTests(unittest.TestCase):
     def test_valid_discovery(self):
         self.validate()
 
+    def test_signed_handoff_requires_both_the_review_suite_and_its_fixture(self):
+        suite = "keen-pbr-tunnel-probe-review-tests"
+        fixture = "keen-pbr-probe-ip-handoff"
+        binary = str(self.build / "tests" / suite)
+        self.native.append(suite)
+        self.add(suite, "native", [binary])
+        with self.assertRaisesRegex(ValueError, fixture):
+            self.validate()
+        script = str(self.source / "tests/run_probe_ip_fixture.py")
+        command = [self.doh_python, "-B", script, binary]
+        self.add(fixture, "native", command)
+        self.validate()
+        for wrong in ([binary], [self.doh_python, script, binary],
+                      ["/other/python", *command[1:]], [*command[:2], "/wrong.py", binary],
+                      [*command[:-1], "/wrong/binary"], [*command, "--list-test-cases"]):
+            with self.subTest(command=wrong):
+                self.document["tests"][-1]["command"] = wrong
+                with self.assertRaisesRegex(ValueError, fixture):
+                    self.validate()
+        self.document["tests"][-1]["command"] = command
+        self.document["tests"].pop(-2)
+        with self.assertRaisesRegex(ValueError, suite):
+            self.validate()
+
     def test_doh_fixture_requires_the_exact_interpreter_script_and_binary(self):
         doh = next(t for t in self.document["tests"] if t["name"] == self.doh)
         python, fixture, binary = self.doh_command
