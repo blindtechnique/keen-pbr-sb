@@ -2,11 +2,11 @@
   <a id="начало" href="https://blindtechnique.github.io/keen-pbr-sb/"><img src="logo2.png" alt="Сайт keen-pbr-sb" width="72"></a>
 </p>
 
-<h1 align="center">keen-pbr-sb 3.5.0 · Alpha</h1>
+<h1 align="center">keen-pbr-sb</h1>
 
 **VPN только там, где он нужен.** Панель для домашних роутеров Keenetic и Netcraze.
 
-**[Установка](#установка-alpha)** · [Модели](#подойдёт-ли-мой-роутер) · [Первый запуск](#быстрый-старт) · [Схема](#как-это-работает) · [Примеры](#настройка-на-примерах) · [Скриншоты](#как-выглядит-панель) · [Обновление](#обновление-и-удаление) · [English](README.en.md)
+**[Установка](#установка)** · [Модели](#подойдёт-ли-мой-роутер) · [Первый запуск](#быстрый-старт) · [Схема](#как-это-работает) · [Примеры](#настройка-на-примерах) · [Скриншоты](#как-выглядит-панель) · [Обновление](#обновление-и-удаление) · [English](README.en.md)
 
 Кино на телевизоре — через VPN, игры и банк — напрямую. Вы один раз выбираете сайты и устройства в панели роутера. Устанавливать VPN на каждый телефон и телевизор не нужно.
 
@@ -19,11 +19,7 @@
 - **[Каскад VPN](#каскад-vpn)** — с телефона до дома по IKEv2, дальше в офис по WireGuard. На телефоне один профиль.
 - **[Расписание и статистика](docs/guide.ru.md#правила-по-времени-и-трафик-за-день)** — включите правило для телевизора только вечером и посмотрите, сколько данных передано за день.
 
-<a id="установка"></a>
-
-## Установка Alpha
-
-Это тестовый канал. Для обычной установки используйте [стабильную версию](https://github.com/blindtechnique/keen-pbr-sb/blob/main/README.md#установка).
+## Установка
 
 **Один установщик** ставит панель и, по вашему выбору, **nfqws2** и **sing-box**. Уже настроенный VPN роутера можно использовать сразу. Для нового VPN или прокси нужен свой профиль или подписка.
 
@@ -37,10 +33,10 @@
    opkg install curl ca-certificates openssl-util
    ```
 
-3. Запустите установщик **Alpha**:
+3. Запустите установщик **Stable**:
 
    ```sh
-   curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh -s -- --alpha
+   curl -fsSL https://blindtechnique.github.io/keen-pbr-sb/install.sh | sh
    ```
 
 4. Выберите способ входа и компоненты. Для прокси и подписок добавьте **sing-box**, для прямого доступа со стратегиями — **nfqws2**.
@@ -54,10 +50,10 @@
 ```sh
 (
   set -e
-  installer=$(mktemp /tmp/keen-pbr-alpha.XXXXXX)
+  installer=$(mktemp /tmp/keen-pbr-stable.XXXXXX)
   trap 'rm -f "$installer"' 0
-  curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o "$installer" https://raw.githubusercontent.com/blindtechnique/keen-pbr-sb/alpha/install.sh
-  TMPDIR=/tmp KEEN_PBR_INSTALL_LANGUAGE=ru KEEN_PBR_UPDATE_RELEASE_TAG= sh "$installer" --alpha
+  curl -fL --connect-timeout 15 --max-time 120 --retry 2 -o "$installer" https://github.com/blindtechnique/keen-pbr-sb/releases/latest/download/install.sh
+  TMPDIR=/tmp KEEN_PBR_INSTALL_LANGUAGE=ru KEEN_PBR_UPDATE_RELEASE_TAG= sh "$installer"
 )
 ```
 
@@ -199,7 +195,7 @@
 
 ## Обновление и удаление
 
-Чтобы обновиться, в **Настройки → Обслуживание → Обновление keen-pbr-sb** скачайте резервную копию, выберите **Alpha** и подтвердите выпуск. Смена канала сама по себе ничего не устанавливает. sing-box и nfqws2 обновляются отдельно.
+Чтобы обновиться, в **Настройки → Обслуживание → Обновление keen-pbr-sb** скачайте резервную копию, выберите **Stable** и подтвердите выпуск. Смена канала сама по себе ничего не устанавливает. sing-box и nfqws2 обновляются отдельно.
 
 [Последний стабильный выпуск](https://github.com/blindtechnique/keen-pbr-sb/releases/latest) · [Обновление по SSH](docs/advanced-use.ru.md#обновление)
 

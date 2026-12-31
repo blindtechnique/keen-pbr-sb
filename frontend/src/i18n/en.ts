@@ -844,7 +844,7 @@ export const enTranslation = {
         loading: "Loading observations…",
         error: "Observations unavailable. The panel will retry automatically.",
         trial: "A manual trial is active. Its test connections are excluded.",
-        empty: "No connections observed yet. Just use YouTube as usual.",
+        empty: "No video connections yet. Devices appear when nfqws2 sees YouTube traffic. Video routed through a VPN may not appear here.",
         all: "All devices",
         device: "Device",
         only: "Problems only",
@@ -864,6 +864,7 @@ export const enTranslation = {
           "TCP: under 4 KiB in 4 s with outbound activity. Still observing.",
         zero: "No incoming bytes counted",
         little: "Only small replies: below 16 KiB in at least 6 s",
+        slowStart: "Slow start: under 32 KiB in 4 s with continuous requests",
         stall: "Transfer nearly stopped after an initial burst",
         other: "Data was received over {{protocol}} on this IP.",
         later:

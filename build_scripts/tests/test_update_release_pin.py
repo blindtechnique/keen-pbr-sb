@@ -29,10 +29,10 @@ def function(text: str, name: str, next_name: str) -> str:
 
 @unittest.skipUnless(shutil.which("sh"), "POSIX shell is required")
 class UpdateReleasePinTest(unittest.TestCase):
-    def test_alpha_channel_marker_is_package_owned_and_shared_by_both_update_paths(self):
+    def test_stable_channel_marker_is_package_owned_and_shared_by_both_update_paths(self):
         marker = "opt/usr/lib/keen-pbr/update-channel"
         package = ROOT / "packages/keenetic/keen-pbr"
-        self.assertEqual((package / "files" / marker).read_text().strip(), "alpha")
+        self.assertEqual((package / "files" / marker).read_text().strip(), "stable")
         makefile = (package / "Makefile").read_text()
         self.assertIn(f"files/{marker} $(1)/{marker}", makefile)
         conffiles = makefile.split("define Package/keen-pbr/conffiles", 1)[1].split("endef", 1)[0]

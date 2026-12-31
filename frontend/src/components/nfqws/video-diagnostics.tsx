@@ -51,16 +51,17 @@ export function VideoDiagnostics({
   failed: boolean
 }) {
   const { t } = useTranslation()
-  const [client, setClient] = useState("")
+  const [selection, setClient] = useState("")
   const [issuesOnly, setIssuesOnly] = useState(false)
   if (failed) return <p role="alert">{t("nfqws.studio.video.error")}</p>
   if (report === undefined) return <p>{t("nfqws.studio.video.loading")}</p>
   if (!report?.observations) return <p>{t("nfqws.studio.video.unavailable")}</p>
 
   const flows = report.observations
-  const devices = [
-    ...new Set(flows.map((f) => f.client).concat(client ? [client] : [])),
-  ].sort()
+  const devices = [...new Set(flows.map((f) => f.client))].sort()
+  // The rolling window can lose a client while the panel stays open.
+  const client = devices.includes(selection) ? selection : ""
+  if (selection !== client) setClient("")
   const groups = videoGroups(flows, client)
   const shown = groups.filter((g) => !issuesOnly || g.failures)
   const total = groups.reduce((n, g) => n + g.flows.length, 0)
@@ -81,6 +82,7 @@ export function VideoDiagnostics({
     tls_timeout: t("nfqws.studio.cdnTls"),
     tls_retry: t("nfqws.studio.cdnTlsRetry"),
     small_replies: t("nfqws.studio.video.little"),
+    slow_start: t("nfqws.studio.video.slowStart"),
     no_rx: t("nfqws.studio.video.zero"),
     stalled: t("nfqws.studio.video.stall"),
     trickle: t("nfqws.studio.video.trickle"),
@@ -112,34 +114,42 @@ export function VideoDiagnostics({
         </dl>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <Select
-          value={client || "all"}
-          onValueChange={(v) => setClient(!v || v === "all" ? "" : v)}
-        >
-          <SelectTrigger
-            aria-label={t("nfqws.studio.video.device")}
-            className="min-h-11 w-full min-w-0 sm:min-h-10 sm:w-auto"
+        {devices.length > 1 ? (
+          <Select
+            value={client || "all"}
+            onValueChange={(v) => setClient(!v || v === "all" ? "" : v)}
           >
-            <SelectValue className="truncate">
-              {client || t("nfqws.studio.video.all")}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">{t("nfqws.studio.video.all")}</SelectItem>
-            {devices.map((c) => (
-              <SelectItem key={c} value={c}>
-                {c}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <label className="flex min-h-11 cursor-pointer items-center gap-2 sm:min-h-10">
-          <Checkbox
-            checked={issuesOnly}
-            onCheckedChange={(v) => setIssuesOnly(!!v)}
-          />
-          {t("nfqws.studio.video.only")}
-        </label>
+            <SelectTrigger
+              aria-label={t("nfqws.studio.video.device")}
+              className="min-h-11 w-full min-w-0 sm:min-h-10 sm:w-auto"
+            >
+              <SelectValue className="truncate">
+                {client || t("nfqws.studio.video.all")}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t("nfqws.studio.video.all")}</SelectItem>
+              {devices.map((c) => (
+                <SelectItem key={c} value={c}>
+                  {c}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : devices.length === 1 ? (
+          <span>
+            {t("nfqws.studio.video.device")}: {devices[0]}
+          </span>
+        ) : null}
+        {!!devices.length && (
+          <label className="flex min-h-11 cursor-pointer items-center gap-2 sm:min-h-10">
+            <Checkbox
+              checked={issuesOnly}
+              onCheckedChange={(v) => setIssuesOnly(!!v)}
+            />
+            {t("nfqws.studio.video.only")}
+          </label>
+        )}
         <span className="text-(--status-neutral-foreground) tabular-nums sm:ml-auto">
           {t("nfqws.studio.video.when")}: {clock(report.time)}
         </span>
@@ -167,13 +177,16 @@ export function VideoDiagnostics({
             parallel,
             later,
           }) => {
-            const verdict = failures
-              ? growth
-                ? t("nfqws.studio.video.mixed")
-                : failures >= 2
-                  ? t("nfqws.studio.video.repeat")
-                  : t("nfqws.studio.video.single")
-              : describe(last)
+            const verdict =
+              failures === 1 && failure?.reason === "slow_start" && !growth
+                ? describe(failure)
+                : failures
+                  ? growth
+                    ? t("nfqws.studio.video.mixed")
+                    : failures >= 2
+                      ? t("nfqws.studio.video.repeat")
+                      : t("nfqws.studio.video.single")
+                  : describe(last)
             const { Icon, color } = failures
               ? statuses.issue
               : last.reason === "growth"

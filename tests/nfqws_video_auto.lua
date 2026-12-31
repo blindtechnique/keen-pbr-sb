@@ -172,6 +172,31 @@ local gap=start("198.51.100.18")
 tick(1,gap,1,70000); tick(1,gap,2,70001)
 tick(3,gap,8,70101); tick(1,gap,9,70201)
 assert(start(gap.server).slot==1,"missing counters counted as continuous demand")
+-- Four seconds of slow, but steadily growing traffic previously scored as
+-- success as soon as the first large chunks arrived (often 7-10s later).
+for i,pool in ipairs({"gv_tcp","quic_general"}) do
+    local slow=start("198.51.100."..(80+i),pool)
+    for s=0,3 do tick(1,slow,10+s,2048+5000*s) end
+    assert(not automate_conn_record(slow).nocheck,"slow start scored too early")
+    tick(1,slow,14,22048)
+    assert(logged(slow.server..(pool=="gv_tcp" and " tcp" or " udp").." 1 2 slow_start"),read(root.."/activity"))
+    tick(4) -- the UI history is published every four seconds, not per event
+    assert(read(root.."/video-history-v1"):find(" slow_start\n",1,true))
+    local fresh=start(slow.server,pool)
+    assert(fresh.slot==2,"slow transfer did not advance next connection")
+    growth(slow)
+    growth(fresh)
+    assert(start(slow.server,pool).slot==2,"late growth overrode recovery")
+end
+local function no_penalty(ip,tx,rx,step)
+    local d=start(ip,"gv_tcp")
+    for s=0,4 do tick(step or 1,d,10+s*tx,rx+5000*s) end
+    assert(start(ip,"gv_tcp").slot==1,"false slow start on "..ip)
+end
+no_penalty("198.51.100.83",0,2000) -- idle client
+no_penalty("198.51.100.84",1,100000) -- data before sampling
+no_penalty("198.51.100.85",1,12768) -- at the 32 KiB boundary
+no_penalty("198.51.100.86",1,2000,2) -- missing samples
 local idle=start(b)
 for i=0,15 do tick(1,idle,3,70000) end
 assert(start(b).slot==1,"idle buffer mistaken for a stalled connection")

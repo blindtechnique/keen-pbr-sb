@@ -216,6 +216,17 @@ async function run() {
       await panel.getByText("По этим данным сбоев не видно.").waitFor()
       assert.deepEqual(await counts(), ["1", "0", "0", "1"])
       assert.equal(await panel.getByText(/TCP без ответа на SYN/).count(), 0)
+      // The selected device ages out, then the whole history expires.
+      // No one-option popup should remain over the empty state.
+      passive.observations = [{ ...observed, reason: "slow_start" }]
+      await verdict("Медленный старт").waitFor({ timeout: 9000 })
+      assert.equal(await panel.getByRole("combobox").count(), 0)
+      await panel.getByText("Устройство: 192.168.1.44", { exact: true }).first().waitFor()
+      passive.observations = []
+      passive.tcp_context.pending = []
+      await panel.getByText(/Видеосоединений пока нет/).waitFor({ timeout: 9000 })
+      assert.equal(await panel.getByRole("combobox").count(), 0)
+      assert.equal(await panel.getByRole("checkbox").count(), 0)
       assert.deepEqual(commands, [])
       assert.deepEqual(writes, [])
       await observer.click()

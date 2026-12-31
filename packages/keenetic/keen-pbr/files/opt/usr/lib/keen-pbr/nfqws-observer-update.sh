@@ -50,6 +50,101 @@ kpbr_observer_wait() {
     done
 }
 
+# Append, don't replace, the exact SHA256 of each released primary template.
+# Bare rollback profiles, ver8, names and comments are NOT proof of ownership.
+kpbr_stock_name() {
+    case "$1" in
+        b7725583bf0a54c3d6bf095c3ebef5118e5f1dc0eb8195aaaa20bb065f25aea8) echo '1.5.2 01 safe' ;;
+        0f35b1c3e7535ec94366bc1d39ecc26c3056141c26006cd5d3ba85d5f9a2f0fe|\
+        4391e653431d2484d6f46adbc54d05fe09f06e943068fec5d45718ccda456c45) echo '1.5.2 02 balanced' ;;
+        7ece871ffce99f4c6d9b8f0ea3c59f2e98988341eb380a4e12be66d7a961a07e|\
+        c40ba19142607c3473a650a67faf0e00a9d730a26d00e615eb949a8b8eb83df9) echo '1.5.2 03 max' ;;
+        *) return 1 ;;
+    esac
+}
+
+# Normalize only fields rendered by the panel or the firmware, in place.
+# An extra line, duplicate key, edited argument or shell expansion won't match.
+kpbr_stock_digest() {
+    LC_ALL=C sed -e 's/^ISP_INTERFACE="[a-zA-Z0-9._:-][a-zA-Z0-9._: -]*"$/ISP_INTERFACE="eth3"/' \
+        -e 's/^IPV6_ENABLED=[01]$/IPV6_ENABLED=0/' \
+        -e 's/^CONFIG_VERSION=[0-9][0-9]*$/CONFIG_VERSION=1/' "$1" |
+        sha256sum | cut -d ' ' -f1
+}
+
+# Only interpret a private byte-for-byte copy of a pinned package template.
+# Never source nfqws2.conf, the rendered candidate or an operator override.
+kpbr_stock_check() (
+    set -f
+    engine="$nf_root/opt/usr/bin/nfqws2"
+    [ -x "$engine" ] || exit 1
+    digest=$(sha256sum < "$nf_work/stock") || exit 1
+    [ "$(kpbr_stock_name "${digest%% *}")" = "$nf_name" ] || exit 1
+    # shellcheck disable=SC1090
+    . "$nf_work/stock"
+    [ "$NFQUEUE_NUM" = "$nf_queue" ] || exit 1
+    set -- --dry-run "--qnum=$nf_queue"
+    tr '\000' '\n' < "$nf_root/proc/${nf_before%%-*}/cmdline" > "$nf_work/argv" || exit 1
+    while IFS= read -r arg; do
+        case "$arg" in --uid=*|--user=*|--fastpath-workaround=*) set -- "$@" "$arg" ;; esac
+    done < "$nf_work/argv"
+    # As in the panel's dry-run, don't allow the test process to publish
+    # telemetry over the real observer. Word splitting is intentional here.
+    for arg in $NFQWS_BASE_ARGS; do
+        [ "$arg" = --writable=/var/run/keen-pbr-nfqws ] || set -- "$@" "$arg"
+    done
+    # shellcheck disable=SC2086
+    set -- "$@" $NFQWS_ARGS_CUSTOM --new $NFQWS_ARGS_UDP \
+        --new '--hostlist-domains=@&()' --hostlist=/opt/etc/nfqws2/lists/exclude.list \
+        --new $NFQWS_ARGS_QUIC $NFQWS_ARGS_IPSET --ipset-ip=0.0.0.0 \
+        --new $NFQWS_ARGS_QUIC $NFQWS_EXTRA_ARGS \
+        --new $NFQWS_ARGS $NFQWS_ARGS_IPSET --ipset-ip=0.0.0.0 \
+        --new $NFQWS_ARGS $NFQWS_EXTRA_ARGS
+    "$engine" "$@" >/dev/null 2>&1
+)
+
+kpbr_stock_refresh() {
+    local old template user marker hash backup
+    [ -f "$nf_config" ] && [ ! -L "$nf_config" ] || return 0
+    marker="$nf_root/var/run/keen-pbr-nfqws-pending"
+    if [ -f "$marker" ] && grep -Fq " ${nf_before% *} " "$marker"; then return 0; fi
+    old=$(kpbr_stock_digest "$nf_config") || return 0
+    nf_name=$(kpbr_stock_name "$old") || return 0
+    template="$nf_root/opt/usr/share/keen-pbr/nfqws-strategies/$nf_name/nfqws2.conf"
+    user="$nf_root/opt/etc/keen-pbr/nfqws-strategies"
+    [ -f "$template" ] && [ ! -L "$template" ] && [ ! -L "$user" ] &&
+        [ ! -e "$user/.deleted/$nf_name" ] && [ ! -L "$user/.deleted/$nf_name" ] &&
+        [ ! -e "$user/$nf_name.conf" ] && [ ! -L "$user/$nf_name.conf" ] || return 0
+    [ "$(kpbr_stock_digest "$template")" != "$old" ] || return 0
+    nf_work=$(mktemp -d "$nf_config.update.XXXXXX") || return 1
+    cp -p "$nf_config" "$nf_work/original" && cp "$template" "$nf_work/stock" || return 1
+    [ "$(kpbr_stock_digest "$nf_work/original")" = "$old" ] || return 0
+    if ! kpbr_stock_check; then
+        echo "Keeping the current nfqws2 profile: cannot validate $nf_name on this engine." >&2
+        return 0
+    fi
+    awk -F= '
+        NR==FNR { if ($1 ~ /^(ISP_INTERFACE|IPV6_ENABLED|CONFIG_VERSION)$/) runtime[$1]=$0; next }
+        { if ($1 in runtime) print runtime[$1]; else print }
+    ' "$nf_work/original" "$nf_work/stock" > "$nf_work/new" || return 1
+    [ "$(kpbr_stock_digest "$nf_work/new")" = "$(kpbr_stock_digest "$nf_work/stock")" ] || return 1
+    chmod 0644 "$nf_work/new" || return 1
+    hash=$(sha256sum < "$nf_work/original" | cut -c1-16) || return 1
+    [ "${#hash}" = 16 ] || return 1
+    backup="$user/before-edit-$hash.conf"
+    mkdir -p "$user" || return 1
+    if [ ! -e "$backup" ] && [ ! -L "$backup" ]; then
+        cp "$nf_work/original" "$nf_work/snapshot" && chmod 0600 "$nf_work/snapshot" &&
+            ln "$nf_work/snapshot" "$backup" || return 1
+    fi
+    [ -f "$backup" ] && [ ! -L "$backup" ] && cmp -s "$nf_work/original" "$backup" || return 1
+    [ "$(kpbr_observer_identity)" = "$nf_before" ] && [ ! -L "$nf_config" ] &&
+        cmp -s "$nf_work/original" "$nf_config" || return 0
+    nf_updated=$(sha256sum < "$nf_work/new") || return 1
+    mv -f "$nf_work/new" "$nf_config" || return 1
+    echo "Updated built-in nfqws2 profile: $nf_name. Previous profile: before-edit-$hash"
+}
+
 # Run the replacement exactly once. A rescue operation can install a package
 # whose own postinst handles reload, or an older one which only copies Lua.
 kpbr_observer_replace() (
@@ -64,24 +159,40 @@ kpbr_observer_replace() (
     fi
     nf_queue=${nf_before#* }
     nf_saved=$(mktemp "$nf_live.previous.XXXXXX") || exit 1
-    trap 'rm -f "$nf_saved"' EXIT
+    nf_config="$nf_root/opt/etc/nfqws2/nfqws2.conf"
+    nf_work=
+    nf_updated=
+    trap 'rm -f "$nf_saved"
+        if [ -n "$nf_work" ]; then
+            rm -f "$nf_work/stock" "$nf_work/original" "$nf_work/new" "$nf_work/argv" "$nf_work/snapshot"
+            rmdir "$nf_work"
+        fi' EXIT
     cp -p "$nf_live" "$nf_saved" || exit 1
     "$@" || exit $?
     [ -f "$nf_live" ] && [ ! -L "$nf_live" ] || exit 1
-    cmp -s "$nf_saved" "$nf_live" && exit 0
     # Another postinst or the operator has already restarted/stopped it.
+    [ "$(kpbr_observer_identity)" = "$nf_before" ] || exit 0
+    if ! kpbr_stock_refresh; then
+        echo "Could not safely save the previous nfqws2 profile." >&2
+        mv -f "$nf_saved" "$nf_live" || exit 1
+        exit 1
+    fi
+    if [ -z "$nf_updated" ] && cmp -s "$nf_saved" "$nf_live"; then exit 0; fi
     [ "$(kpbr_observer_identity)" = "$nf_before" ] || exit 0
     nf_expect_video=0
     if grep -Fqx -- '-- keen-pbr:idle-video-v1' "$nf_live"; then
         nf_expect_video=1
     fi
-    echo "Reloading the updated keen-pbr Lua module in nfqws2..."
+    echo "Reloading updated keen-pbr files in nfqws2..."
     if "$nf_init" restart >/dev/null 2>&1 && kpbr_observer_wait; then
         exit 0
     fi
-    echo "nfqws2 failed to load the updated module; restoring the previous Lua." >&2
+    echo "nfqws2 failed to load the update; restoring previous files." >&2
     mv -f "$nf_saved" "$nf_live" || exit 1
-    trap - EXIT
+    if [ -n "$nf_updated" ] && [ -f "$nf_config" ] && [ ! -L "$nf_config" ] &&
+       [ "$(sha256sum < "$nf_config")" = "$nf_updated" ]; then
+        mv -f "$nf_work/original" "$nf_config" || exit 1
+    fi
     nf_expect_video=0
     if kpbr_observer_identity >/dev/null; then
         "$nf_init" restart >/dev/null 2>&1 || exit 1

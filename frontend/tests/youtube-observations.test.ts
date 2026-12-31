@@ -30,6 +30,13 @@ test("a fast TLS retry alone is not evidence that a video server failed", () => 
   expect(group.failure).toBeUndefined()
 })
 
+test("slow starts are filterable without counting an ordinary burst as recovery", () => {
+  const [group] = videoGroups([attempt(1, { reason: "slow_start" })], "")
+  expect(group.failures).toBe(1)
+  expect(group.failure?.reason).toBe("slow_start")
+  expect(group.growth).toBe(0)
+})
+
 test("one device, address and transport per group; polls do not multiply sockets", () => {
   const flows = [
     attempt(1),

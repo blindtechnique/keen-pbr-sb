@@ -1462,7 +1462,7 @@ do
         if w.session or w.id<e.success then return end
         if reason=="growth" then
             e.failures,e.until_time,e.success=0,0,w.id
-        elseif reason=="small_replies" or reason=="tls_timeout" or reason=="stalled" then
+        elseif reason=="small_replies" or reason=="tls_timeout" or reason=="stalled" or reason=="slow_start" then
             if e.failures==0 or now-e.first_failure>120 then
                 e.first_failure,e.failures=now,0
             end
@@ -1900,8 +1900,19 @@ local function slow_start(w, now, packets, bytes)
     if bytes>=16384 and slow and replies>=3 then w.trickle=now end
     -- Require demand in every interval. A missed sample or a paused player
     -- cannot establish a continuous stall on a single socket.
-    w.demand=slow and requests>=stall_seconds
+    local active=now-first.time>=stall_seconds and requests>=stall_seconds
+    w.demand=slow and active
     if bytes>=16384 and w.demand then return "stalled" end
+    -- A trickle of several KiB/s can escape both the stall and tiny-reply
+    -- tests, then look like a win when the buffer finally fills. Only score
+    -- an observed media startup with demand in every one-second interval.
+    -- Use total RX here: a large first sample is already a useful buffer.
+    -- Do not reset the socket or teach the IP registry about a slow link.
+    if active and not slow and bytes<32768 and w.endpoint and w.name and
+        w.connection and not w.session and not w.closed and w.endpoint.latest==w.id and
+        w.first>=w.since and w.first-w.since<=2 and now-w.first==stall_seconds and current_slot(w) then
+        return "slow_start"
+    end
 end
 
 local function observe(w, now, packets, bytes)
@@ -1948,11 +1959,11 @@ finish_video = function(w, reason)
         if h.kpbr_testing then reason="auto_recovered" end
         h.kpbr_good,h.kpbr_testing,h.kpbr_pause,h.kpbr_steps=w.slot,nil,nil,nil
         h.kpbr_epoch = w.epoch + 1
-    elseif reason == "small_replies" or reason == "stalled" or reason=="tls_timeout" or reason=="tls_retry" then
+    elseif reason == "small_replies" or reason == "stalled" or reason=="slow_start" or reason=="tls_timeout" or reason=="tls_retry" then
         c.nocheck = true
         -- A sustained stall with fresh demand or repeated unanswered TLS
         -- hellos is sufficient. Keep two strikes for weaker evidence.
-        local strong=w.endpoint and (w.demand or reason=="tls_timeout" or reason=="tls_retry")
+        local strong=w.endpoint and (w.demand or reason=="slow_start" or reason=="tls_timeout" or reason=="tls_retry")
         if not h.kpbr_pause and h.ctstrategy>1 and
             automate_failure_counter(h,c,strong and 1 or 2,300) then
             h.kpbr_steps=(h.kpbr_steps or 0)+1

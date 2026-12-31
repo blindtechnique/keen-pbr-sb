@@ -151,6 +151,7 @@ export function CdnLab({ children }: { children?: ReactNode }) {
     sampling: t("nfqws.studio.cdnSampling"),
     growth: t("nfqws.studio.growth"),
     small_replies: t("nfqws.studio.small"),
+    slow_start: t("nfqws.studio.video.slowStart"),
     stalled: t("nfqws.studio.cdnStalled"),
     unknown: t("nfqws.studio.unknown"),
     tls_timeout: t("nfqws.studio.cdnTls"),

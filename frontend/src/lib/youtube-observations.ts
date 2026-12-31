@@ -31,7 +31,13 @@ export type VideoGroup = {
 }
 
 export function videoIssue(reason: string) {
-  return ["no_rx", "small_replies", "stalled", "tls_timeout"].includes(reason)
+  return [
+    "no_rx",
+    "small_replies",
+    "slow_start",
+    "stalled",
+    "tls_timeout",
+  ].includes(reason)
 }
 
 // One row per client / exact server / transport, never per subnet or DNS suffix.

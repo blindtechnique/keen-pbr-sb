@@ -130,6 +130,7 @@ export function ActivityPanel({ events = [] }: { events?: Activity[] }) {
     attempt: t("nfqws.studio.attempt"),
     growth: t("nfqws.studio.growth"),
     small_replies: t("nfqws.studio.small"),
+    slow_start: t("nfqws.studio.video.slowStart"),
     unknown: t("nfqws.studio.unknown"),
     failure: t("nfqws.studio.failure"),
     detector_success: t("nfqws.studio.success"),
