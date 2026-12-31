@@ -50,14 +50,18 @@ For [support](https://github.com/blindtechnique/keen-pbr-sb/issues/new/choose), 
 
 - **One TV, all apps:** reserve its IPv4 address, assign a VPN or group, then set the rule to block direct access if the VPN fails. This does not cover IPv6.
 - **Only certain sites:** choose a service in the catalog and assign a route. Clients should use DNS through the router. Per-device DNS and DoH still feed domain rules; an app using its own encrypted DNS may bypass them.
-- **Missing images:** the probe compares direct access with the rule's active tunnel. By default it adds a domain only if the tunnel helps and the domain appears in Antifilter. IPs require separate evidence. Observation alone does not change routes.
-- **YouTube and Shorts:** start with Balanced. Profiles with auto-selection can try another variant on a new connection without switching profiles or keeping the panel open.
+- **Missing images:** the probe compares direct access with the rule's active tunnel. By default it adds a domain only if the tunnel helps and the domain appears in Antifilter. IP checks are opt-in. Strict mode downloads a signed index automatically and requires both an exact IP match and two comparisons in favor of the tunnel. Observation alone does not change routes.
+- **YouTube and Shorts:** start with Balanced. If a download stalls or starts slowly, auto-selection can try another variant on the next connection, even with the panel closed. The router measures data transfer, not time to the first video frame.
 - **Evening routing:** schedule a rule in a fixed UTC offset. Outside that interval, subsequent rules apply. The dashboard shows observed traffic since router-local midnight, not a provider bill.
 - **While away:** connect to your home VPN server. Outbound VPNs can use a different protocol if the router exposes them as routes.
 
+## Updating
+
+Download a backup, then choose Stable under **Settings → Maintenance** and confirm the update. If the panel recognizes an unmodified built-in nfqws2 profile, it installs the new revision of the same profile and keeps the previous file for rollback. Custom profiles and manual edits are preserved. The nfqws2 package is updated separately.
+
 ## Screenshots
 
-[Stable 3.5.0-20261228071908](https://github.com/blindtechnique/keen-pbr-sb/releases/tag/v3.5.0-20261228071908) with sample data.
+Captured on [Stable 3.5.0-20261228071908](https://github.com/blindtechnique/keen-pbr-sb/releases/tag/v3.5.0-20261228071908) with sample data.
 
 [![Dashboard](docs/images/dashboard.webp)](https://blindtechnique.github.io/keen-pbr-sb/#p1)
 
