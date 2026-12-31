@@ -69,14 +69,12 @@
       const items = changes(typeof release.body === 'string' ? release.body : '').map(entry);
       const link = document.getElementById('release-link');
       const time = document.getElementById('release-date');
-      // Меняем номер и список вместе: старые пункты не должны попасть под новый тег.
+      // Меняем ссылку и список вместе: старые пункты не должны попасть под новый тег.
       notes.replaceChildren(...items);
       notes.hidden = !items.length;
       link.href = github + '/releases/tag/' + tag;
-      link.textContent = tag.slice(1);
       time.dateTime = date.toISOString();
       time.textContent = formatted;
-      document.getElementById('stable-badge').textContent = 'Stable · ' + tag.slice(1).split('-')[0];
       document.getElementById('release-source').textContent = items.length
         ? 'Источник: описание текущего выпуска Latest на GitHub.'
         : 'Подробности этого выпуска доступны на GitHub по ссылке Latest.';

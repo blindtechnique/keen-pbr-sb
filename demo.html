@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <title>Демонстрация маршрутизации · keen-pbr-sb</title>
+  <link rel="stylesheet" href="demo.css">
+  <script defer src="demo.js"></script>
+</head>
+<body>
+  <header>
+    <strong>KEEN-PBR<span>-SB</span></strong>
+    <span>Демо</span>
+    <button id="theme" type="button" aria-pressed="false">Тёмная тема</button>
+  </header>
+  <main>
+    <h1>Правила маршрутизации</h1>
+    <p>Проверьте, почему на телефоне и телевизоре один сайт открывается по-разному. Данные вымышлены. Демо не подключается к роутеру и сбрасывается при перезагрузке.</p>
+    <noscript>Чтобы менять правила в демо, включите JavaScript в браузере.</noscript>
+    <div class="columns">
+      <section>
+        <h2>Порядок правил</h2>
+        <p>Срабатывает первое совпадение. Измените маршрут и нажмите «Применить».</p>
+        <label for="tv">1. Телевизор · все сайты</label>
+        <select id="tv">
+          <option value="skip">Правило выключено</option>
+          <option value="wan">Напрямую</option>
+          <option value="group">Группа VPN</option>
+        </select>
+        <label for="video">2. Список «Видео» · все устройства</label>
+        <select id="video">
+          <option value="group">Группа VPN</option>
+          <option value="wan">Напрямую</option>
+          <option value="skip">Правило выключено</option>
+        </select>
+        <label class="toggle"><input id="evening" type="checkbox"> Для «Видео» только с 19:00 до 01:00 ежедневно</label>
+        <p>Вне расписания действует следующее подходящее правило. Здесь это прямой выход.</p>
+        <div class="actions">
+          <button type="button" id="reset">Сбросить демо</button>
+          <button type="button" id="apply" disabled>Применить</button>
+        </div>
+      </section>
+      <section>
+        <h2>Куда пойдёт этот трафик?</h2>
+        <label for="device">Устройство</label>
+        <select id="device">
+          <option value="tv">Телевизор</option>
+          <option value="mobile">Телефон</option>
+        </select>
+        <label for="domain">Адрес</label>
+        <select id="domain">
+          <option value="video">video.example · список «Видео»</option>
+          <option value="news">news.example</option>
+        </select>
+        <label for="time">Время в часовом поясе правила (UTC+3)</label>
+        <select id="time">
+          <option value="20:00">20:00 · вечер</option>
+          <option value="00:30">00:30 · после полуночи</option>
+          <option value="01:00">01:00 · конец интервала</option>
+          <option value="12:00">12:00 · день</option>
+          <option value="19:00">19:00 · начало интервала</option>
+        </select>
+        <label class="toggle"><input id="down" type="checkbox"> Имитировать отказ основного VPN</label>
+        <output aria-live="polite">
+          <b id="route"></b>
+          <span id="reason"></span>
+          <span id="draft"></span>
+        </output>
+      </section>
+    </div>
+    <details>
+      <summary>Как проверить приоритет правил?</summary>
+      <p>Для телевизора выберите «Напрямую» и примените. Сайт video.example пойдёт через обычное подключение. Переключите проверку на телефон: для него сработает правило списка. Теперь имитируйте отказ VPN — в группе будет выбран резервный туннель.</p>
+      <p>Чтобы проверить расписание, включите ограничение для «Видео» и примените. На телефоне сравните 00:30 и 01:00. В час ночи правило уже не действует.</p>
+    </details>
+    <p><a href="./index.html#shots">Посмотреть панель</a> · <a href="./install.html#prepare">Как установить</a></p>
+  </main>
+</body>
+</html>
