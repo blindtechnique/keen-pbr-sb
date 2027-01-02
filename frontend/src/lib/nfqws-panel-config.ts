@@ -4,6 +4,7 @@ import { provisionTunnelProbe } from "@/lib/tunnel-probe-provisioning"
 export function draftOf(config: ConfigObject) {
   return {
     ttlBypassEnabled: config.daemon?.ttl_bypass_enabled ?? true,
+    quicVideoPriority: config.daemon?.quic_video_priority ?? false,
     requireRegistryConfirmation:
       config.tunnel_probe?.require_registry_confirmation ?? true,
     tunnelProbeEnabled: config.tunnel_probe?.enabled ?? false,
@@ -22,7 +23,15 @@ export function updateNfqwsPanelConfig(
   if (section === "ttl")
     return {
       ...config,
-      daemon: { ...config.daemon, ttl_bypass_enabled: draft.ttlBypassEnabled },
+      daemon: {
+        ...config.daemon,
+        ...(draft.ttlBypassEnabled !== (config.daemon?.ttl_bypass_enabled ?? true)
+          ? { ttl_bypass_enabled: draft.ttlBypassEnabled }
+          : {}),
+        ...(draft.quicVideoPriority !== (config.daemon?.quic_video_priority ?? false)
+          ? { quic_video_priority: draft.quicVideoPriority }
+          : {}),
+      },
     }
   const before = draftOf(config)
   const selection =

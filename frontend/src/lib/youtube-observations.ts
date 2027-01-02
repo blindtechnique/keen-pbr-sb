@@ -14,6 +14,14 @@ export type VideoFlow = {
   packets: number
   retries: number
   first32: number
+  resumes?: number
+  resume_ms?: number
+  resume_stalls?: number
+  fill128_ms?: number
+  fill256_ms?: number
+  fill512_ms?: number
+  slow_fills?: number
+  paced_runs?: number
   reason: string
 }
 
@@ -35,9 +43,23 @@ export function videoIssue(reason: string) {
     "no_rx",
     "small_replies",
     "slow_start",
+    "late_growth",
+    "retry_series",
     "stalled",
     "tls_timeout",
   ].includes(reason)
+}
+
+// These are upper bounds for the same sampled burst, not player timings.
+export function videoFillTimes(flow: VideoFlow) {
+  if (!flow.fill128_ms || flow.fill128_ms < 0) return
+  return [flow.fill128_ms, flow.fill256_ms, flow.fill512_ms]
+    .map((ms) => (ms != null && ms > 0 ? "≤" + ms.toLocaleString() : "—"))
+    .join(" / ")
+}
+
+function cleanTransfer(flow: VideoFlow) {
+  return flow.reason === "growth" && !flow.resume_stalls && !flow.slow_fills
 }
 
 // One row per client / exact server / transport, never per subnet or DNS suffix.
@@ -65,11 +87,10 @@ export function videoGroups(
       otherFailed: false,
     }
     group.flows.push(flow)
-    if (videoIssue(flow.reason)) group.failures++
-    if (flow.reason === "growth") {
-      group.growth++
-      transfers.push(flow)
-    }
+    if (videoIssue(flow.reason) || flow.resume_stalls) group.failures++
+    // A large chunk is useful traffic, not proof another request recovered.
+    else if (flow.reason === "growth" || flow.reason === "buffered") group.growth++
+    if (cleanTransfer(flow)) transfers.push(flow)
     groups.set(key, group)
   }
   transfers.sort((a, b) => a.started - b.started || a.id - b.id)
@@ -82,7 +103,7 @@ export function videoGroups(
     // Overlapping sockets can finish in a different order than they start.
     for (const flow of group.flows) {
       if (
-        videoIssue(flow.reason) &&
+        (videoIssue(flow.reason) || flow.resume_stalls) &&
         (!group.failure || flow.seen > group.failure.seen)
       )
         group.failure = flow
@@ -95,8 +116,8 @@ export function videoGroups(
       const nearby = alternate?.flows.filter(
         (flow) => flow.seen >= failure.started && flow.started <= until
       )
-      group.otherGrew = !!nearby?.some((flow) => flow.reason === "growth")
-      group.otherFailed = !!nearby?.some((flow) => videoIssue(flow.reason))
+      group.otherGrew = !!nearby?.some(cleanTransfer)
+      group.otherFailed = !!nearby?.some((flow) => videoIssue(flow.reason) || flow.resume_stalls)
       // Overlapping start windows, not a claim that the same video was retried.
       group.parallel = transfers.find(
         (flow) =>

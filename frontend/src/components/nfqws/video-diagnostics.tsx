@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { videoGroups, type VideoFlow } from "@/lib/youtube-observations"
+import { videoFillTimes, videoGroups, type VideoFlow } from "@/lib/youtube-observations"
 import { cn } from "@/lib/utils"
 import type { CdnReport } from "./cdn-lab"
 
@@ -79,6 +79,9 @@ export function VideoDiagnostics({
     sampling: t("nfqws.studio.cdnSampling"),
     waiting: t("nfqws.studio.cdnWaiting"),
     growth: t("nfqws.studio.video.growing"),
+    late_growth: t("nfqws.studio.video.lateGrowth"),
+    retry_series: t("nfqws.studio.retrySeries"),
+    buffered: t("nfqws.studio.video.buffered"),
     tls_timeout: t("nfqws.studio.cdnTls"),
     tls_retry: t("nfqws.studio.cdnTlsRetry"),
     small_replies: t("nfqws.studio.video.little"),
@@ -88,7 +91,11 @@ export function VideoDiagnostics({
     trickle: t("nfqws.studio.video.trickle"),
   }
   const describe = (f: VideoFlow) =>
-    reasons[f.reason] ?? t("nfqws.studio.unknown")
+    f.resume_stalls
+      ? t("nfqws.studio.video.resumeStalls", { stalls: f.resume_stalls })
+      : f.slow_fills
+        ? t("nfqws.studio.video.slowFills", { slow: f.slow_fills })
+        : reasons[f.reason] ?? t("nfqws.studio.unknown")
 
   return (
     <div className="min-w-0 space-y-3 [overflow-wrap:anywhere]">
@@ -189,7 +196,7 @@ export function VideoDiagnostics({
                   : describe(last)
             const { Icon, color } = failures
               ? statuses.issue
-              : last.reason === "growth"
+              : !last.slow_fills && (last.reason === "growth" || last.reason === "buffered")
                 ? statuses.growth
                 : statuses.pending
             return (
@@ -269,8 +276,10 @@ export function VideoDiagnostics({
                           {t("nfqws.studio.video.duration", {
                             seconds: f.seen - f.started,
                           })}
-                          {f.first32 >= 0 &&
-                            " · " +
+                          {f.base >= 32768
+                            ? " · " + t("nfqws.studio.video.earlyData")
+                            : f.first32 >= 0 &&
+                              " · " +
                               t("nfqws.studio.video.first", {
                                 seconds: f.first32,
                               })}
@@ -284,6 +293,24 @@ export function VideoDiagnostics({
                               })
                             : t("nfqws.studio.video.nocounter")}
                         </p>
+                        {!!f.resumes && (
+                          <p>
+                            {t("nfqws.studio.video.resumes", { bursts: f.resumes })}
+                            {f.resume_ms != null && f.resume_ms > 0 &&
+                              " · " + t("nfqws.studio.video.resumeTime", {
+                                ms: f.resume_ms.toLocaleString(),
+                              })}
+                          </p>
+                        )}
+                        {!!f.fill128_ms && (
+                          <p>
+                            {t("nfqws.studio.video.fillTime", { times: videoFillTimes(f) })}
+                            {!!f.paced_runs &&
+                              " · " + t("nfqws.studio.video.paced", { runs: f.paced_runs })}
+                            {!!f.resume_stalls && !!f.slow_fills &&
+                              " · " + t("nfqws.studio.video.slowFills", { slow: f.slow_fills })}
+                          </p>
+                        )}
                         {f.retries > 0 && (
                           <p>
                             {t("nfqws.studio.video.retry", {

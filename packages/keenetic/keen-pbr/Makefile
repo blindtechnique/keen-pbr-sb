@@ -26,6 +26,7 @@ KEEN_PBR_OBJCOPY ?= $(if $(TARGET_CROSS),$(TARGET_CROSS)objcopy,objcopy)
 KEEN_PBR_DEBUG_ARTIFACT_DIR ?= $(PKG_BUILD_DIR)/debug-artifacts/$(BUILD_VARIANT)
 KEEN_PBR_STAGED_BIN ?= $(PKG_INSTALL_DIR)/$(KEEN_PBR_STAGED_BINDIR)/keen-pbr
 KEEN_PBR_TRANSPORT_MANAGER_BIN ?=
+KEEN_PBR_KEENFLOW_BIN ?=
 KEEN_PBR_COMMIT ?= unknown
 
 define KeenPbr/EmitDebugSymbol
@@ -122,6 +123,8 @@ define Package/keen-pbr/install
 	$(INSTALL_BIN) $(PKG_INSTALL_DIR)/$(KEEN_PBR_STAGED_BINDIR)/keen-pbr $(1)/opt/usr/bin/keen-pbr
 	@test -f "$(KEEN_PBR_TRANSPORT_MANAGER_BIN)" || (echo "Missing transport-manager binary: $(KEEN_PBR_TRANSPORT_MANAGER_BIN)"; false)
 	$(INSTALL_BIN) $(KEEN_PBR_TRANSPORT_MANAGER_BIN) $(1)/opt/usr/bin/transport-manager
+	@test -f "$(KEEN_PBR_KEENFLOW_BIN)" || (echo "Missing KeenFlow binary"; false)
+	$(INSTALL_BIN) $(KEEN_PBR_KEENFLOW_BIN) $(1)/opt/usr/bin/keenflow-watch
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/keenetic/keen-pbr/files/opt/etc/init.d/S80keen-pbr $(1)/opt/etc/init.d/S80keen-pbr
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/keenetic/keen-pbr/files/opt/etc/init.d/S79transport-manager $(1)/opt/etc/init.d/S79transport-manager
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/packages/keenetic/keen-pbr/files/opt/etc/init.d/S52keen-pbr-ssh-guard $(1)/opt/etc/init.d/S52keen-pbr-ssh-guard

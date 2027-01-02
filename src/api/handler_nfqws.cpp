@@ -1965,6 +1965,21 @@ std::string run_nfqws_service_command(const std::string& command, int& status) {
     if (command != "start" && command != "stop" && command != "restart")
         throw ApiError("unsupported nfqws service command", 400);
 
+    // Installing/upgrading nfqws2 in the panel can change the worker UID
+    // after our own postinst. Repair only its two private files before start.
+    constexpr const char* observer = "/opt/usr/lib/keen-pbr/nfqws-observer-update.sh";
+    const auto config_path = fs::path(kConfigDir) / "nfqws2.conf";
+    std::error_code file_error;
+    if (command != "stop" && ::access(observer, X_OK) == 0 &&
+        fs::is_regular_file(fs::symlink_status(config_path, file_error)) &&
+        nfqws_config_has_owned_rotator_telemetry(read_file(config_path))) {
+        const auto result = safe_exec_capture({observer, "rotator-slots"}, true, 512,
+            false, false, SafeExecFailureLog::Suppressed,
+            SafeExecTimeouts{std::chrono::seconds{5}, std::chrono::seconds{1}});
+        if (result.timed_out || result.exit_code != 0)
+            throw ApiError("cannot prepare private nfqws2 learned state", 500);
+    }
+
     // Optional extension of the vendor's TCP observation window. Remove our
     // late reply hooks before vendor stop/start can recreate its early hook;
     // rebuild after every service action, including update/rollback, without making

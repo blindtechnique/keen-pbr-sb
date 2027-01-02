@@ -1,0 +1,15 @@
+[package]
+name = "keenflow"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "Offline, metadata-only connection observer for Keenetic replay"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+
+[lints.rust]
+unsafe_code = "forbid"

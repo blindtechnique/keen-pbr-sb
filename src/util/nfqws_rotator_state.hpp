@@ -11,9 +11,9 @@
 
 namespace keen_pbr3 {
 
+struct VideoSamples;
 std::string sample_video_counters(std::istream& requests, std::istream& conntrack,
-                                  std::int64_t now);
-void publish_video_counters() noexcept;
+                                  std::int64_t now, VideoSamples* samples = nullptr);
 std::string read_rotator_activity(const std::string& directory);
 std::string read_cdn_publication(const std::string& directory);
 std::string read_video_history(const std::string& directory);

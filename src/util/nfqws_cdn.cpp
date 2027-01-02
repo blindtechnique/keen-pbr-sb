@@ -128,18 +128,47 @@ Json parse_video_history(const std::string& text, const std::string& generation,
         int variant{}, retries{}, first{};
         if (!(row >> id >> client >> server >> proto >> pool >> variant >> name >>
               start >> seen >> sample >> base >> rx >> tx >> retries >> first >> reason) ||
-            row >> extra || id <= 0 || id > max_safe || rows.size() >= 128 ||
+            id <= 0 || id > max_safe || rows.size() >= 128 ||
             !ids.insert(id).second || !endpoint(client,server,proto,pool) ||
             !video_host(name) || variant < 1 || variant > 64 ||
-            start <= 0 || start > seen || seen-start > 95 || seen > stamp || stamp-seen >= 900 ||
+            start <= 0 || start > seen || seen > stamp || stamp-seen >= 900 ||
             (sample && (sample < start || sample > seen)) || base < 0 || base > rx ||
             rx > max_safe || tx < 0 || tx > max_safe || retries < 0 ||
             first < -1 || (first >= 0 && (first > sample-start || rx-base < 32768)) ||
             (!sample && (rx || tx)) || !token(reason)) return nullptr;
+        // Only confirmed media continuations can outlive the startup window.
+        // They report the last real sample, not the age of the publication.
+        const auto duration = seen-start;
+        if (duration > 95 && (reason != "growth" || sample != seen ||
+            first < 0 || first > 90 || rx-base < 2*32768)) return nullptr;
+        // T is emitted only after TCP capability negotiation, never by
+        // generic HTTPS watches. It carries no QUIC-only timing fields.
+        if (duration>95 && proto=="tcp" && (pool!="gv_tcp" || !(row>>extra) || extra!="T")) return nullptr;
         rows.push_back({{"id",id},{"client",client},{"server",server},{"protocol",proto},
             {"pool",pool},{"variant",variant},{"hostname",name},{"started",start},
             {"seen",seen},{"sample",sample},{"base",base},{"bytes",rx},{"packets",tx},
             {"retries",retries},{"first32",first},{"reason",reason}});
+        bool more = static_cast<bool>(row >> extra);
+        if (more && extra == "R") {
+            int bursts{}, longest{}, stalls{};
+            if (proto != "udp" || reason != "growth" || !sample ||
+                !(row >> bursts >> longest >> stalls) ||
+                bursts < 1 || bursts > std::max<std::int64_t>(90,duration) || stalls < 0 || stalls > bursts ||
+                longest < -1 || longest > 95000) return nullptr;
+            rows.back().update({{"resumes",bursts},{"resume_ms",longest},{"resume_stalls",stalls}});
+            more = static_cast<bool>(row >> extra);
+        }
+        if (more) {
+            int a{}, b{}, c{}, slow{}, cycles{};
+            if (extra != "Q" || proto != "udp" || reason != "growth" || !sample ||
+                !(row >> a >> b >> c >> slow >> cycles) || row >> extra ||
+                a <= 0 || a > 95000 || (b != -1 && (b < a || b > 95000)) ||
+                (c != -1 && (b == -1 || c < b || c > 95000)) ||
+                rx < (c>0 ? 512 : b>0 ? 256 : 128)*1024 ||
+                slow < 0 || slow > duration || cycles < 0 || cycles > duration) return nullptr;
+            rows.back().update({{"fill128_ms",a},{"fill256_ms",b},{"fill512_ms",c},
+                                {"slow_fills",slow},{"paced_runs",cycles}});
+        }
     }
     return rows;
 }

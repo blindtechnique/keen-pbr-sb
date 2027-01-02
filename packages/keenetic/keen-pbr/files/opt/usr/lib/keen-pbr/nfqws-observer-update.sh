@@ -1,4 +1,51 @@
 #!/bin/sh
+
+# Use the same identity contract as installed_nfqws_startup. The daemon
+# may be stopped, or not yet installed when keen-pbr's postinst runs.
+kpbr_rotator_owner() (
+    init=/opt/etc/init.d/S51nfqws2
+    [ -f "$init" ] || init=/opt/etc/init.d/.S51nfqws2.kpbr-held
+    if [ -x /bin/ndmc ] && [ -f "$init" ] &&
+       grep -Fq -- '--uid=$RAW_SOCKET_UID:' "$init" &&
+       uid=$(/opt/bin/busybox id -u nfqws2 2>/dev/null) &&
+       gid=$(/opt/bin/busybox id -g nfqws2 2>/dev/null); then
+        case "$uid" in ''|0*|65534|*[!0-9]*) ;; *)
+            case "$gid" in ''|*[!0-9]*) ;; *) echo "$uid"; exit 0 ;; esac
+        esac
+    fi
+    id -u nobody
+)
+
+kpbr_rotator_slots() (
+    umask 077
+    dir=/opt/var/lib/keen-pbr
+    prefix=$dir/nfqws-rotator-learned-v1
+    for parent in /opt/var /opt/var/lib "$dir"; do
+        [ -d "$parent" ] && [ ! -L "$parent" ] || exit 1
+    done
+    # Also called outside postinst, e.g. after installing nfqws2 later.
+    # Only root may create or replace names in the state directory.
+    ls -ldn "$dir" | awk 'NR==1 && $3==0 && $1 ~ /^d....-..-./ {ok=1} END{exit !ok}' || exit 1
+    owner=$(kpbr_rotator_owner) || exit 1
+    case "$owner" in ''|0*|*[!0-9]*) exit 1 ;; esac
+    # Validate both paths before touching either. Never follow an alias,
+    # truncate a generation, or give the worker write access to its parent.
+    for f in "$prefix.0" "$prefix.1"; do
+        [ ! -L "$f" ] || exit 1
+        [ -e "$f" ] || continue
+        [ -f "$f" ] && [ "$(ls -ln "$f" | awk 'NR==1 {print $2}')" = 1 ] || exit 1
+    done
+    for f in "$prefix.0" "$prefix.1"; do
+        [ -e "$f" ] || (set -C; : > "$f") || exit 1
+        [ "$(ls -ln "$f" | awk 'NR==1 {print $1,$3,$4}')" = "-rw------- $owner 0" ] && continue
+        chmod 0600 "$f" && chown "$owner:root" "$f" || exit 1
+    done
+)
+
+if [ "${0##*/}" = nfqws-observer-update.sh ] && [ "${1:-}" = rotator-slots ]; then
+    kpbr_rotator_slots
+    exit $?
+fi
 # Sourced by the full package and by rescue while the current files still
 # exist. Never source the operator's nfqws2 config or trust a pidfile alone.
 kpbr_observer_identity() {

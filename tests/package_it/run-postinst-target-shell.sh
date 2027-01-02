@@ -136,6 +136,41 @@ case "$VARIANT" in
             "600:$(id -u nobody):$(id -g root)" ]
         [ "$(cat "$learned_zero")" = 'preserve learned slot zero' ]
         [ ! -s "$learned_one" ]
+        # A first install can add the dedicated account after postinst.
+        # Exercise the actual helper in the container, including a held init.
+        helper=/opt/usr/lib/keen-pbr/nfqws-observer-update.sh
+        init=/opt/etc/init.d/S51nfqws2
+        printf '%s\n' 'identity="--uid=$RAW_SOCKET_UID:$NFQWS_GID"' > "$init"
+        if [ ! -e /bin/ndmc ]; then
+            touch /bin/ndmc
+            chmod 0755 /bin/ndmc
+        fi
+        printf '%s\n' '#!/bin/sh' 'case "$*" in' \
+            '  "id -u nfqws2") echo "${TEST_UID:-21984}" ;;' \
+            '  "id -g nfqws2") echo 21984 ;;' \
+            '  *) exit 127 ;;' 'esac' > /opt/bin/busybox
+        printf '%s\n' 'preserve learned slot one' > "$learned_one"
+        "$helper" rotator-slots
+        mv "$init" /opt/etc/init.d/.S51nfqws2.kpbr-held
+        "$helper" rotator-slots
+        for f in "$learned_zero" "$learned_one"; do
+            [ "$(stat -c '%a:%u:%g' "$f")" = "600:21984:0" ]
+        done
+        [ "$(cat "$learned_zero")" = 'preserve learned slot zero' ]
+        [ "$(cat "$learned_one")" = 'preserve learned slot one' ]
+        TEST_UID=0 "$helper" rotator-slots
+        [ "$(stat -c '%u' "$learned_zero")" = "$(id -u nobody)" ]
+        chmod 0775 /opt/var/lib/keen-pbr
+        if "$helper" rotator-slots; then exit 1; fi
+        chmod 0755 /opt/var/lib/keen-pbr
+        ln "$learned_one" "$learned_one.hard"
+        if "$helper" rotator-slots; then exit 1; fi
+        rm "$learned_one.hard"
+        mv "$learned_one" "$learned_one.saved"
+        ln -s "$learned_one.saved" "$learned_one"
+        if "$helper" rotator-slots; then exit 1; fi
+        [ "$(stat -c '%u' "$learned_zero")" = "$(id -u nobody)" ]
+        [ "$(cat "$learned_one.saved")" = 'preserve learned slot one' ]
         rm -f /opt/usr/share/keen-pbr/nfqws-lua/rotator-telemetry.lua
         cmp "$reporter_source" "$reporter_live"
         [ "$(grep -c 'S79transport-manager start' \

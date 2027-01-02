@@ -4080,7 +4080,59 @@ void IptablesFirewall::reconcile_hooks(bool ipv6) const {
     }
 }
 
-void IptablesFirewall::reconcile_ttl_bypass() const {
+bool IptablesFirewall::reconcile_video_priority_locked() {
+    using video_priority::Mode;
+    using video_priority::Pair;
+    // Independent of the optional all-QUIC PPE policy. This pair does
+    // nothing until a measured miss admits one exact, expiring tuple.
+    const bool capable =
+        read_enabled_sysctl("/proc/sys/net/hwnat/ppe_enabled")==PpeCapabilityState::available &&
+        xtables_inventory_capability("/proc/net/ip_tables_targets","PPE")==PpeCapabilityState::available;
+    const auto reconcile=[capable](VideoHooks& hooks, std::atomic<Mode>& mode,
+                                    Pair mark, Pair ppe, const char* proto) {
+        const auto previous=mode.load();
+        bool attached=false;
+        const bool ready=video_priority::install(run_iptables_control,hooks.priority,&attached,mark);
+        const bool cpu=ready && capable && video_priority::install(run_iptables_control,hooks.cpu,nullptr,ppe);
+        // A mangle rewrite alone does not mean PPE is unavailable.
+        if (ready && !capable && hooks.cpu)
+            video_priority::remove(run_iptables_control,hooks.cpu,ppe);
+        mode.store(!ready ? Mode::unavailable : cpu ? Mode::with_ppe : Mode::ready);
+        if (!ready && previous!=Mode::unavailable)
+            Logger::instance().warn("{} priority: POSTROUTING rule unavailable; will retry",proto);
+        else if (attached && previous!=Mode::off)
+            Logger::instance().info("{} priority: restored missing POSTROUTING rule and verified it",proto);
+        else if (ready && previous==Mode::unavailable)
+            Logger::instance().info("{} priority: POSTROUTING rule verified again",proto);
+        return ready && (!capable || cpu);
+    };
+    const bool quic=reconcile(video_quic_,video_priority_mode_,Pair::priority,Pair::cpu,"QUIC");
+    const bool tcp=reconcile(video_tcp_,video_tcp_mode_,Pair::tcp_priority,Pair::tcp_cpu,"YouTube TCP");
+    return quic && tcp;
+}
+
+void IptablesFirewall::remove_video_priority_locked(bool inspect_all) {
+    using video_priority::Pair;
+    video_tcp_mode_.store(video_priority::Mode::off);
+    video_priority_mode_.store(video_priority::Mode::off);
+    const auto remove=[inspect_all](bool& owned,Pair pair) {
+        if (owned || inspect_all) video_priority::remove(run_iptables_control,owned,pair);
+    };
+    remove(video_quic_.priority,Pair::priority);
+    remove(video_quic_.cpu,Pair::cpu);
+    remove(video_tcp_.priority,Pair::tcp_priority);
+    remove(video_tcp_.cpu,Pair::tcp_cpu);
+}
+
+bool IptablesFirewall::refresh_quic_video_priority() {
+    std::unique_lock<std::mutex> lock(pair_state_mutex_, std::try_to_lock);
+    // A queued check must not recreate anything after disable or STOP.
+    if (!lock) return false;
+    if (quic_video_priority() == video_priority::Mode::off) return true;
+    return reconcile_video_priority_locked();
+}
+
+void IptablesFirewall::reconcile_ttl_bypass(bool& video_tag_seen) const {
     TtlBypassInputs inputs;
     inputs.enabled = ttl_bypass_enabled();
 
@@ -4140,6 +4192,9 @@ void IptablesFirewall::reconcile_ttl_bypass() const {
     if (classify_iptables_command(mangle) ==
         IptablesCommandOutcome::Success) {
         inputs.nfqws_processed_mark_observed = true;
+        // Reuse the inventory for cleanup after a daemon restart. A tag
+        // warrants a check, never ownership of the set by itself.
+        video_tag_seen = video_priority::any_tag(mangle.stdout_output);
         std::istringstream lines{mangle.stdout_output};
         std::string line;
         constexpr std::string_view kExactMark =
@@ -6686,7 +6741,8 @@ void IptablesFirewall::apply(FirewallApplyMode mode) {
     // Inside the same serialized apply on purpose. A separate writer for this
     // one rule is exactly what roadmap item 3 rules out, and it would also
     // race the restores above.
-    reconcile_ttl_bypass();
+    bool video_tag_seen = false;
+    reconcile_ttl_bypass(video_tag_seen);
 
     // The kernel is the source of truth. Do not report success until both
     // stable dispatchers and their builtin hooks point at the target slot.
@@ -6766,6 +6822,12 @@ void IptablesFirewall::apply(FirewallApplyMode mode) {
     // degraded health internally; its own graph is compensated separately.
     reconcile_ppe_deoffload();
 
+    if (video_priority_enabled_) {
+        reconcile_video_priority_locked();
+    } else {
+        remove_video_priority_locked(video_tag_seen);
+    }
+
     // Pending declarations become live authority only after rules, hooks, and
     // the independent NAT contract have all converged successfully.
     published_udp_peer_classifiers_ = candidate_udp_peer_classifiers;
@@ -6808,6 +6870,8 @@ void IptablesFirewall::cleanup_rules_impl(bool sweep_live_state) {
     // that rule stranded in firmware state.
     remove_ttl_bypass();
 
+    remove_video_priority_locked();
+
     // PPE has two tagged parent hooks and one owned chain. Teardown is strict:
     // stop/uninstall may not claim success until their exact absence is
     // observed. This also sweeps verified crash residue after daemon restart.
@@ -6823,6 +6887,7 @@ void IptablesFirewall::cleanup_rules_impl(bool sweep_live_state) {
             {"iptables", "-t", "mangle", "-S"});
         if (classify_iptables_command(inventory) ==
             IptablesCommandOutcome::Success) {
+            remove_video_priority_locked(video_priority::any_tag(inventory.stdout_output));
             std::istringstream lines{inventory.stdout_output};
             std::string line;
             std::size_t removed = 0U;
@@ -7463,6 +7528,13 @@ IptablesFirewall::cleanup_and_inspect_owned() {
         };
     }
 
+    // The short-lived tuple set is deliberately outside the general
+    // routing-set namespace. Do not lose a pending cleanup on strict STOP.
+    if (inspection.verified_absent() && (video_quic_.priority || video_quic_.cpu ||
+                                         video_tcp_.priority || video_tcp_.cpu)) {
+        inspection = {FirewallOwnedCleanupState::observation_failed,
+                      "Video priority cleanup not verified"};
+    }
     if (inspection.verified_absent()) {
         clear_cleanup_state_after_verified_absence();
         return inspection;

@@ -440,7 +440,11 @@ private:
     // Keeps our single tagged RETURN first in the firmware's TTL chain, when
     // that chain exists and the kernel has the matches. Never creates,
     // flushes or deletes the chain, and never touches a rule without our tag.
-    void reconcile_ttl_bypass() const;
+    void reconcile_ttl_bypass(bool& video_tag_seen) const;
+    struct VideoHooks { bool priority{}, cpu{}; };
+    VideoHooks video_quic_, video_tcp_;
+    void remove_video_priority_locked(bool inspect_all=false);
+    bool reconcile_video_priority_locked();
     // Takes our rule back out of the firmware chain on teardown.
     void remove_ttl_bypass() const;
 
@@ -453,6 +457,7 @@ public:
     PpeDeoffloadSnapshot ppe_deoffload_snapshot() const override;
     PpeObservationRefreshResult
     refresh_ppe_deoffload_observation() noexcept override;
+    bool refresh_quic_video_priority() override;
 #ifdef KEEN_PBR3_TESTING
     void remove_ttl_bypass_for_test() const;
     void reconcile_ppe_deoffload_for_test();

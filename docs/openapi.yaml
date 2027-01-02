@@ -6761,6 +6761,10 @@ components:
             Whether firewall prefilter rules should bypass packets that already carry
             a fwmark. Defaults to `true` when omitted or set to `null`.
           example: true
+        quic_video_priority:
+          type: boolean
+          nullable: true
+          description: "Opt in to short AF41 downlink markings on delayed YouTube video flows over QUIC or TCP (IPv4, iptables). Off by default."
         ttl_bypass_enabled:
           type: boolean
           nullable: true

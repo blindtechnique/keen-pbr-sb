@@ -320,6 +320,7 @@ class BuildIdentityTest(unittest.TestCase):
             keenetic_env = pipeline_environment(fake_bin, keenetic_trace, commit)
             keenetic_env["KEEN_PBR_FRONTEND_DIST"] = str(keenetic_dist)
             keenetic_env["KEEN_PBR_TRANSPORT_MANAGER_BIN"] = str(transport)
+            keenetic_env["KEEN_PBR_KEENFLOW_BIN"] = str(root / "keenflow-watch")
             keenetic_env["KEEN_PBR_JOBS"] = "1"
             keenetic_env["NINJA_TRACE"] = str(ninja_trace)
             keenetic = run(

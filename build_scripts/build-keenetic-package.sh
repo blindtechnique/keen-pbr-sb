@@ -18,6 +18,7 @@ FRONTEND_DIST="${KEEN_PBR_FRONTEND_DIST:-$WORKSPACE/frontend/dist}"
 KEEN_PBR_RELEASE="$(bash "$WORKSPACE/build_scripts/resolve-version.sh" release "$WORKSPACE")"
 KEEN_PBR_COMMIT="$(bash "$WORKSPACE/build_scripts/resolve-version.sh" commit "$WORKSPACE")"
 : "${KEEN_PBR_TRANSPORT_MANAGER_BIN:?KEEN_PBR_TRANSPORT_MANAGER_BIN is required}"
+: "${KEEN_PBR_KEENFLOW_BIN:?KEEN_PBR_KEENFLOW_BIN is required}"
 KEEN_PBR_JOBS="${KEEN_PBR_JOBS:-2}"
 NINJA_BIN="$ENTWARE_DIR/staging_dir/host/bin/ninja"
 NINJA_WRAPPER="$ENTWARE_DIR/staging_dir/host/bin/keen-pbr-ninja"
@@ -90,5 +91,6 @@ make package/keen-pbr/compile V=s "-j$KEEN_PBR_JOBS" \
     KEEN_PBR_SRC="$WORKSPACE" \
     KEEN_PBR_FRONTEND_DIST="$FRONTEND_DIST" \
     KEEN_PBR_TRANSPORT_MANAGER_BIN="$KEEN_PBR_TRANSPORT_MANAGER_BIN" \
+    KEEN_PBR_KEENFLOW_BIN="$KEEN_PBR_KEENFLOW_BIN" \
     KEEN_PBR_RELEASE="$KEEN_PBR_RELEASE" \
     KEEN_PBR_COMMIT="$KEEN_PBR_COMMIT"

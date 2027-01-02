@@ -8,7 +8,6 @@ DNSMASQ_BACKUP="/opt/etc/dnsmasq.conf.backup-pre-keen-pbr"
 METADATA_HELPER="/opt/usr/lib/keen-pbr/portable-stat.sh"
 NFQWS_ROTATOR_REPORTER_SOURCE="/opt/usr/share/keen-pbr/nfqws-lua/rotator-telemetry.lua"
 NFQWS_ROTATOR_REPORTER="/opt/var/lib/keen-pbr/nfqws-rotator-telemetry-v1.lua"
-NFQWS_ROTATOR_LEARNED_PREFIX="/opt/var/lib/keen-pbr/nfqws-rotator-learned-v1"
 
 echo "keen-pbr installation"
 echo "------------------------"
@@ -70,7 +69,7 @@ fi
 }
 mkdir -p /opt/var/lib/keen-pbr || exit 1
 # Older first installs created missing shared ancestors under umask 077.
-# nfqws opens this public Lua companion AFTER dropping to nobody: mode 0644
+# nfqws opens this public Lua companion AFTER dropping privileges: mode 0644
 # on the file and 0755 on keen-pbr are not enough with /opt/var/lib at 0700.
 # Add traversal only to these two shared directories, never recursively and
 # never to rescue/configuration files or other private subdirectories.
@@ -88,19 +87,8 @@ runtime_data_owner="$(keen_pbr_stat_value '%u' /opt/var/lib/keen-pbr)" ||
     exit 1
 }
 chmod 0755 /opt/var/lib/keen-pbr || exit 1
-for learned_slot in 0 1; do
-    learned_file="${NFQWS_ROTATOR_LEARNED_PREFIX}.${learned_slot}"
-    [ ! -L "$learned_file" ] &&
-        { [ ! -e "$learned_file" ] || [ -f "$learned_file" ]; } || {
-        echo "Unsafe durable nfqws rotator learned-state path" >&2
-        exit 1
-    }
-    if [ ! -e "$learned_file" ]; then
-        : > "$learned_file" || exit 1
-    fi
-    chown nobody:root "$learned_file" || exit 1
-    chmod 0600 "$learned_file" || exit 1
-done
+. /opt/usr/lib/keen-pbr/nfqws-observer-update.sh || exit 1
+kpbr_rotator_slots || { echo "Cannot prepare private nfqws2 learned state" >&2; exit 1; }
 [ ! -L "$NFQWS_ROTATOR_REPORTER" ] &&
     { [ ! -e "$NFQWS_ROTATOR_REPORTER" ] ||
       [ -f "$NFQWS_ROTATOR_REPORTER" ]; } || {
@@ -196,7 +184,7 @@ fi
 chmod 600 "$TRANSPORT_CONFIG" 2>/dev/null || true
 
 # Older keen-pbr-sb builds could atomically replace nfqws2 files with mode
-# 0600. nfqws2 drops privileges to nobody, so repair read/traverse access on
+# 0600. nfqws2 drops privileges, so repair read/traverse access on
 # upgrade without changing file contents.
 if [ -d /opt/etc/nfqws2 ]; then
     chmod 0755 /opt/etc/nfqws2 2>/dev/null || true
@@ -211,7 +199,6 @@ fi
 if [ -x /opt/usr/lib/keen-pbr/dnsmasq-package.sh ]; then
     /opt/usr/lib/keen-pbr/dnsmasq-package.sh restore || exit 1
 fi
-. /opt/usr/lib/keen-pbr/nfqws-observer-update.sh || exit 1
 kpbr_observer_replace "" install_atomic_data \
     "$NFQWS_ROTATOR_REPORTER_SOURCE" \
     "$NFQWS_ROTATOR_REPORTER" || exit 1

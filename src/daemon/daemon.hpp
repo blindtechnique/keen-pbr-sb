@@ -520,6 +520,11 @@ private:
     // Signal handlers
     void handle_sigusr1();
     void handle_sigusr2();
+#ifdef WITH_API
+    void schedule_video_priority_check(bool urgent=true, unsigned retry=0) noexcept;
+    void finish_video_priority_check(const video_priority::Recovery::Ticket&, bool verified) noexcept;
+    video_priority::Recovery video_priority_check_;
+#endif
     void schedule_netfilter_runtime_refresh(
         NetfilterRefreshReason reason) noexcept;
     void reconcile_pending_netfilter_runtime_refresh() noexcept;
@@ -1401,6 +1406,11 @@ private:
     std::shared_ptr<RuntimeFirewallOperationOwner>
         runtime_firewall_owner_;
     BlockingExecutor blocking_executor_{2, 64};
+#ifdef WITH_API
+    // URLTEST can occupy both bulk workers for the full probe timeout.
+    // Keep the 1 Hz sample and its optional midpoint on one bounded lane.
+    BlockingExecutor video_counter_executor_{1, 1};
+#endif
     // A slow manual probe, URLTEST batch or domain/list download must not
     // starve regular interface health and age every neighbour to unknown.
     // The existing single-flight gate admits one round plus one trailing

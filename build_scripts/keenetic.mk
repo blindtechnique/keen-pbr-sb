@@ -15,9 +15,19 @@ define _require_nonempty
 $(if $(strip $($1)),,$(error $1 is required for target '$2'))
 endef
 
-.PHONY: keenetic-packages
+.PHONY: keenetic-packages keenflow-build
 
-keenetic-packages: transport-manager-build ## Build Keenetic packages inside Entware Docker container
+keenflow-build:
+	@case "$(KEENETIC_TRANSPORT_ARCH)" in \
+	  aarch64) tools=arm ;; mips|mipsel) tools=mips ;; \
+	  *) echo "Unsupported KeenFlow architecture: $(KEENETIC_CONFIG)" >&2; exit 1 ;; \
+	esac; \
+	docker build --target export --build-arg TOOLCHAIN="$$tools" \
+	  --build-arg ARCH="$(KEENETIC_TRANSPORT_ARCH)" \
+	  --output "type=local,dest=build/dist/keenflow/$(KEENETIC_TRANSPORT_ARCH)" \
+	  -f KeenFlow/Dockerfile KeenFlow
+
+keenetic-packages: transport-manager-build keenflow-build ## Build Keenetic packages inside Entware Docker container
 	$(call _require_nonempty,KEENETIC_CONFIG,$@)
 	$(call _require_nonempty,KEENETIC_VERSION,$@)
 	@test -n "$(KEENETIC_TRANSPORT_ARCH)" || { echo "Unsupported transport-manager architecture for $(KEENETIC_CONFIG)"; exit 1; }
@@ -30,6 +40,7 @@ keenetic-packages: transport-manager-build ## Build Keenetic packages inside Ent
 	  -e KEEN_PBR_JOBS="$(KEENETIC_BUILD_JOBS)" \
 	  -e PROBE_IP_PUBLIC_KEY \
 	  -e KEEN_PBR_TRANSPORT_MANAGER_BIN="/workspace/build/dist/transport-manager/transport-manager-$(KEENETIC_TRANSPORT_ARCH)" \
+	  -e KEEN_PBR_KEENFLOW_BIN="/workspace/build/dist/keenflow/$(KEENETIC_TRANSPORT_ARCH)/keenflow-watch" \
 	  -v "$(abspath .):/workspace" \
 	  "$(KEENETIC_DOCKER_IMAGE)" \
 	  -lc 'set -e; \

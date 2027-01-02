@@ -13,6 +13,16 @@ const config: ConfigObject = {
   },
 }
 
+test("QUIC priority is opt-in and independent from TTL, probes and routes", () => {
+  const saved = { ...config, daemon: { ipv6_enabled: true } }
+  const draft = draftOf(saved)
+  expect(draft.quicVideoPriority).toBe(false)
+  const enabled = updateNfqwsPanelConfig(saved, { ...draft, quicVideoPriority: true }, "ttl")
+  expect(enabled).toEqual({ ...saved, daemon: { ipv6_enabled: true, quic_video_priority: true } })
+  expect(updateNfqwsPanelConfig(enabled, draft, "probe").daemon).toBe(enabled.daemon)
+  expect(updateNfqwsPanelConfig(enabled, draft, "ttl").daemon?.quic_video_priority).toBe(false)
+})
+
 test("IP observation changes only IP flags, even for an incomplete domain rule", () => {
   const draft = draftOf(config)
   expect(draft.ipEnabled).toBe(false)

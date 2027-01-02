@@ -27,6 +27,7 @@ ELF_MACHINES = {
 REQUIRED_EXECUTABLES = {
     "opt/usr/bin/keen-pbr",
     "opt/usr/bin/transport-manager",
+    "opt/usr/bin/keenflow-watch",
     "opt/etc/init.d/S79transport-manager",
     "opt/etc/init.d/S80keen-pbr",
     "opt/etc/init.d/S52keen-pbr-ssh-guard",
@@ -390,6 +391,7 @@ def validate(path: Path, arch: str, expected_commit: str | None = None,
                 raise ValidationError(f"{name} is not executable")
 
         for binary in ("opt/usr/bin/keen-pbr", "opt/usr/bin/transport-manager",
+                       "opt/usr/bin/keenflow-watch",
                        "opt/usr/lib/keen-pbr/libkeen-pbr-connndmmark.so"):
             stream = data_tar.extractfile(entries[binary])
             if stream is None:

@@ -403,6 +403,7 @@ namespace api {
         std::optional<std::string> pid_file;
         std::optional<PpeDeoffloadMode> ppe_deoffload_mode;
         std::optional<bool> ppe_deoffload_quic_enabled;
+        std::optional<bool> quic_video_priority;
         std::optional<std::vector<std::string>> reconnect_owned_flows_on_routing_change_lists;
         std::optional<bool> reconnect_unmarked_flows_on_routing_change;
         std::optional<bool> reuse_static_sets_on_runtime_refresh;
@@ -4814,7 +4815,7 @@ namespace api {
         x._config_unknown_fields = nullptr;
         if (j.is_object()) {
             for (auto it = j.begin(); it != j.end(); ++it) {
-                if (it.key() == "cache_dir" || it.key() == "clear_dynamic_sets_on_apply" || it.key() == "firewall_backend" || it.key() == "firewall_verify_max_bytes" || it.key() == "ipset_hashsize" || it.key() == "ipset_maxelem" || it.key() == "ipv6_enabled" || it.key() == "max_file_size_bytes" || it.key() == "meta_udp443_policy" || it.key() == "pid_file" || it.key() == "ppe_deoffload_mode" || it.key() == "ppe_deoffload_quic_enabled" || it.key() == "reconnect_owned_flows_on_routing_change_lists" || it.key() == "reconnect_unmarked_flows_on_routing_change" || it.key() == "reuse_static_sets_on_runtime_refresh" || it.key() == "skip_marked_packets" || it.key() == "strict_enforcement" || it.key() == "ttl_bypass_enabled") continue;
+                if (it.key() == "cache_dir" || it.key() == "clear_dynamic_sets_on_apply" || it.key() == "firewall_backend" || it.key() == "firewall_verify_max_bytes" || it.key() == "ipset_hashsize" || it.key() == "ipset_maxelem" || it.key() == "ipv6_enabled" || it.key() == "max_file_size_bytes" || it.key() == "meta_udp443_policy" || it.key() == "pid_file" || it.key() == "ppe_deoffload_mode" || it.key() == "ppe_deoffload_quic_enabled" || it.key() == "quic_video_priority" || it.key() == "reconnect_owned_flows_on_routing_change_lists" || it.key() == "reconnect_unmarked_flows_on_routing_change" || it.key() == "reuse_static_sets_on_runtime_refresh" || it.key() == "skip_marked_packets" || it.key() == "strict_enforcement" || it.key() == "ttl_bypass_enabled") continue;
                 if (x._config_unknown_fields.is_null()) x._config_unknown_fields = json::object();
                 x._config_unknown_fields[it.key()] = it.value();
             }
@@ -4831,6 +4832,7 @@ namespace api {
         x.pid_file = get_stack_optional<std::string>(j, "pid_file");
         x.ppe_deoffload_mode = get_stack_optional<PpeDeoffloadMode>(j, "ppe_deoffload_mode");
         x.ppe_deoffload_quic_enabled = get_stack_optional<bool>(j, "ppe_deoffload_quic_enabled");
+        x.quic_video_priority = get_stack_optional<bool>(j, "quic_video_priority");
         x.reconnect_owned_flows_on_routing_change_lists = get_stack_optional<std::vector<std::string>>(j, "reconnect_owned_flows_on_routing_change_lists");
         x.reconnect_unmarked_flows_on_routing_change = get_stack_optional<bool>(j, "reconnect_unmarked_flows_on_routing_change");
         x.reuse_static_sets_on_runtime_refresh = get_stack_optional<bool>(j, "reuse_static_sets_on_runtime_refresh");
@@ -4853,6 +4855,7 @@ namespace api {
         j["pid_file"] = x.pid_file;
         j["ppe_deoffload_mode"] = x.ppe_deoffload_mode;
         j["ppe_deoffload_quic_enabled"] = x.ppe_deoffload_quic_enabled;
+        j["quic_video_priority"] = x.quic_video_priority;
         j["reconnect_owned_flows_on_routing_change_lists"] = x.reconnect_owned_flows_on_routing_change_lists;
         j["reconnect_unmarked_flows_on_routing_change"] = x.reconnect_unmarked_flows_on_routing_change;
         j["reuse_static_sets_on_runtime_refresh"] = x.reuse_static_sets_on_runtime_refresh;
@@ -12930,6 +12933,9 @@ namespace api {
         }
         if (auto it = j.find("ppe_deoffload_quic_enabled"); it != j.end()) {
             if (prune_config_json_for_persistence(*it, x.ppe_deoffload_quic_enabled)) j.erase(it);
+        }
+        if (auto it = j.find("quic_video_priority"); it != j.end()) {
+            if (prune_config_json_for_persistence(*it, x.quic_video_priority)) j.erase(it);
         }
         if (auto it = j.find("reconnect_owned_flows_on_routing_change_lists"); it != j.end()) {
             if (prune_config_json_for_persistence(*it, x.reconnect_owned_flows_on_routing_change_lists)) j.erase(it);

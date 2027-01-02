@@ -466,6 +466,7 @@ static StagedRuntimeFirewall stage_runtime_firewall_with_streamer(
             : std::nullopt);
     firewall.set_ttl_bypass_enabled(
         daemon_config.ttl_bypass_enabled.value_or(true));
+    firewall.set_quic_video_priority(daemon_config.quic_video_priority.value_or(false));
     firewall.set_ppe_deoffload_desired(
         observe_ppe_deoffload_desired(config));
     static const std::vector<Outbound> empty_outbounds;

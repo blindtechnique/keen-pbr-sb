@@ -146,6 +146,7 @@ export function summarizeConfigEffects(
       ppe_deoffload_quic_enabled: daemon?.ppe_deoffload_quic_enabled ?? false,
       skip_marked_packets: daemon?.skip_marked_packets ?? true,
       ttl_bypass_enabled: daemon?.ttl_bypass_enabled ?? true,
+      quic_video_priority: daemon?.quic_video_priority ?? false,
       clear_dynamic_sets_on_apply: daemon?.clear_dynamic_sets_on_apply ?? true,
       ipset_hashsize: daemon?.ipset_hashsize ?? undefined,
       ipset_maxelem: daemon?.ipset_maxelem ?? undefined,

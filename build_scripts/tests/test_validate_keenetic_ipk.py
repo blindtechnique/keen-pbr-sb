@@ -150,6 +150,7 @@ def bundled_catalog() -> bytes:
 def make_ipk(
     path: Path,
     transport_binary: bytes | None = None,
+    keenflow_binary: bytes | None = None,
     outer_tar: bool = False,
     data_root_name: str | None = None,
     control_depends: str = "conntrack, dnsmasq, openssl-util",
@@ -190,6 +191,10 @@ def make_ipk(
     )
     files["opt/usr/bin/transport-manager"] = (
         transport_binary if transport_binary is not None else elf(),
+        executable,
+    )
+    files["opt/usr/bin/keenflow-watch"] = (
+        keenflow_binary if keenflow_binary is not None else elf(),
         executable,
     )
     if frontend_version is None:
@@ -593,6 +598,13 @@ class ValidateKeeneticIpkTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory) / "keen-pbr.ipk"
             make_ipk(package, transport_binary=elf(machine=62))
+            with self.assertRaisesRegex(VALIDATOR.ValidationError, "incompatible ELF"):
+                VALIDATOR.validate(package, "aarch64")
+
+    def test_rejects_wrong_keenflow_architecture(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / "keen-pbr.ipk"
+            make_ipk(package, keenflow_binary=elf(machine=8))
             with self.assertRaisesRegex(VALIDATOR.ValidationError, "incompatible ELF"):
                 VALIDATOR.validate(package, "aarch64")
 

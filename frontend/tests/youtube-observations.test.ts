@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { videoGroups, type VideoFlow } from "../src/lib/youtube-observations"
+import { videoFillTimes, videoGroups, type VideoFlow } from "../src/lib/youtube-observations"
 
 const attempt = (id: number, patch: Partial<VideoFlow> = {}): VideoFlow => ({
   id,
@@ -20,6 +20,28 @@ const attempt = (id: number, patch: Partial<VideoFlow> = {}): VideoFlow => ({
   reason: "stalled",
   ...patch,
 })
+test("reused QUIC sockets with repeated stalls only count once in the failure filter", () => {
+  const delayed = attempt(1, { reason: "growth", resumes: 5, resume_stalls: 2 })
+  const [group] = videoGroups([delayed, delayed, attempt(2, {
+    reason: "growth", resumes: 2, resume_ms: 356, resume_stalls: 0,
+  })], "")
+  expect(group.flows).toHaveLength(2)
+  expect(group.growth).toBe(1)
+  expect(group.failures).toBe(1)
+  expect(group.failure).toBe(delayed)
+  expect(group.later).toBeUndefined()
+})
+test("paced and slow transfers are measurable but are not outages or clean recovery", () => {
+  const slow = attempt(2, { reason: "growth", fill128_ms: 500, fill256_ms: 800,
+    fill512_ms: -1, slow_fills: 2, paced_runs: 3, started: 106, seen: 115 })
+  expect(videoFillTimes(slow)).toBe("≤500 / ≤800 / —")
+  expect(videoFillTimes(attempt(1))).toBeUndefined()
+  const [group] = videoGroups([attempt(1), slow, slow], "")
+  expect(group.failures).toBe(1)
+  expect(group.growth).toBe(1)
+  expect(group.later).toBeUndefined()
+  expect(videoGroups([slow], "")[0].failure).toBeUndefined()
+})
 test("a fast TLS retry alone is not evidence that a video server failed", () => {
   const [group] = videoGroups(
     [attempt(1, { protocol: "tcp", pool: "gv_tcp", reason: "tls_retry" })],
@@ -35,6 +57,48 @@ test("slow starts are filterable without counting an ordinary burst as recovery"
   expect(group.failures).toBe(1)
   expect(group.failure?.reason).toBe("slow_start")
   expect(group.growth).toBe(0)
+})
+
+test("the two unanswered TCP sockets are visible as one affected endpoint", () => {
+  const rows = [1, 2].map(id => attempt(id, {
+    protocol: "tcp", pool: "gv_tcp", reason: "retry_series",
+    bytes: 60, base: 60, retries: 1,
+  }))
+  const groups = videoGroups(rows, "")
+  expect(groups).toHaveLength(1)
+  expect(groups[0].failure?.reason).toBe("retry_series")
+  expect(groups[0].growth).toBe(0)
+})
+
+test("late data is visible in the issues filter, not an instant recovery", () => {
+  const [group] = videoGroups(
+    [attempt(6, { base: 5416, bytes: 133440, first32: 25, reason: "late_growth" })],
+    ""
+  )
+  expect(group.failures).toBe(1)
+  expect(group.growth).toBe(0)
+  expect(group.later).toBeUndefined()
+})
+
+test("a large chunk counts as data, not a confirmed recovery on another IP", () => {
+  const [failed, received] = videoGroups(
+    [
+      attempt(1),
+      attempt(2, {
+        started: 106,
+        seen: 126,
+        sample: 126,
+        server: "198.51.100.49",
+        protocol: "tcp",
+        pool: "gv_tcp",
+        bytes: 777110,
+        reason: "buffered",
+      }),
+    ],
+    ""
+  )
+  expect(received).toMatchObject({ failures: 0, growth: 1 })
+  expect(failed.later).toBeUndefined()
 })
 
 test("one device, address and transport per group; polls do not multiply sockets", () => {

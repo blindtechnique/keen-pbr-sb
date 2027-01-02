@@ -51,8 +51,8 @@
 #include "../log/apply_timings.hpp"
 #include "../log/file_sink.hpp"
 #include "../log/nfqws_log_maintenance.hpp"
-#include "../util/nfqws_rotator_state.hpp"
 #ifdef WITH_API
+#include "video_counter_task.hpp"
 #include "../config/subscription_refresh.hpp"
 #include "../api/handler_transports.hpp"
 #include "../api/handler_test_routing.hpp"
@@ -846,6 +846,9 @@ Daemon::~Daemon() {
     cleanup_step("discard queued blocking work", [this] {
         runtime_firewall_owner_->cancel_pending_work();
         runtime_firewall_owner_->pump_terminal_for_shutdown();
+#ifdef WITH_API
+        video_counter_executor_.cancel_pending();
+#endif
         interface_probe_executor_.cancel_pending();
         blocking_executor_.cancel_pending();
     });
@@ -898,6 +901,11 @@ Daemon::~Daemon() {
     cleanup_step("stop routing test executor", [this] {
         routing_test_executor_.cancel_pending_and_shutdown();
     });
+#ifdef WITH_API
+    cleanup_step("stop video counter executor", [this] {
+        video_counter_executor_.cancel_pending_and_shutdown();
+    });
+#endif
     cleanup_step("stop interface probe executor", [this] {
         interface_probe_executor_.cancel_pending_and_shutdown();
     });
@@ -2328,8 +2336,48 @@ void Daemon::handle_signal() {
 void Daemon::handle_sigusr1() {
     auto& log = Logger::instance();
     log.info("SIGUSR1: scheduling full firewall refresh...");
+#ifdef WITH_API
+    // NDM may already have removed the mangle hooks. A three-second
+    // lease cannot wait for debouncing, a route snapshot and its retries.
+    schedule_video_priority_check();
+#endif
     schedule_netfilter_runtime_refresh(NetfilterRefreshReason::full);
 }
+
+#ifdef WITH_API
+void Daemon::schedule_video_priority_check(bool urgent, unsigned retry) noexcept {
+    video_priority::Recovery::Ticket job;
+    try {
+        if (!routing_runtime_active() || !firewall_ ||
+            firewall_->backend() != FirewallBackend::iptables ||
+            firewall_->quic_video_priority() == video_priority::Mode::off) return;
+        job=video_priority_check_.begin(urgent,retry);
+        if (!job) return;
+        if (blocking_executor_.try_post("quic-priority-check",
+            [this,fw = firewall_.get(),job] {
+                bool verified=false;
+                try { verified=fw->refresh_quic_video_priority(); } catch (...) {}
+                post_control_task([this,job,verified] {
+                    finish_video_priority_check(job,verified);
+                }, "video-priority-result");
+            })) return;
+    } catch (...) {}
+    if (job) finish_video_priority_check(job,false);
+}
+
+void Daemon::finish_video_priority_check(
+    const video_priority::Recovery::Ticket& job,bool verified) noexcept {
+    try {
+        const auto delay=video_priority_check_.finish(job,verified);
+        if (delay) scheduler_->schedule_oneshot(std::chrono::milliseconds{delay},[this,job] {
+            if (video_priority_check_.take_retry(job))
+                schedule_video_priority_check(true,job->retry);
+        },"video-priority-recheck");
+    } catch (...) {
+        // The independent periodic check remains armed.
+    }
+}
+#endif
 
 void Daemon::handle_sigusr2() {
     auto& log = Logger::instance();
@@ -14979,17 +15027,20 @@ void Daemon::run() {
     try {
         const auto maintenance_pending = std::make_shared<std::atomic<bool>>(false);
 #ifdef WITH_API
-        const auto video_busy = std::make_shared<std::atomic<bool>>(false);
-        scheduler_->schedule_repeating(std::chrono::seconds{1}, [this, video_busy]() {
-            struct stat watch{};
-            if (::lstat("/var/run/keen-pbr-nfqws/video-watch", &watch) != 0 ||
-                !S_ISREG(watch.st_mode) || std::time(nullptr) - watch.st_mtime > 5 ||
-                video_busy->exchange(true)) return;
-            if (!blocking_executor_.try_post("nfqws-video-sample", [video_busy]() {
-                publish_video_counters();
-                video_busy->store(false);
-            })) video_busy->store(false);
-        }, "nfqws-video-sample");
+        std::make_shared<VideoCounterTask>(*scheduler_, video_counter_executor_, [this](TaskCallback task) {
+            post_control_task(std::move(task), "nfqws-video-progress");
+        }, [this] {
+            return routing_runtime_active() && firewall_ ? firewall_->video_priorities()
+                                                         : video_priority::Modes{};
+        }, [this] { schedule_video_priority_check(); })->start();
+        // A firmware mangle rebuild can leave the set but lose POSTROUTING
+        // without a routing change. Verify independently of traffic and of
+        // the 500 ms sampler. Never queue a full rules/DNS refresh for QoS.
+        if (firewall_ && firewall_->backend() == FirewallBackend::iptables) {
+            scheduler_->schedule_repeating(std::chrono::seconds{4}, [this] {
+                schedule_video_priority_check(false);
+            }, "quic-priority-check");
+        }
 #endif
         scheduler_->schedule_repeating(
             DNS_QUERY_LOG_MAINTENANCE_INTERVAL,
@@ -15140,6 +15191,9 @@ void Daemon::run() {
         // first would force this startup exception path back to unowned
         // direct kernel writes.
         runtime_firewall_owner_->prepare_for_process_cleanup();
+#ifdef WITH_API
+        video_counter_executor_.cancel_pending();
+#endif
         interface_probe_executor_.cancel_pending();
         blocking_executor_.cancel_pending();
         quiesce_resolver_stream_recovery();
@@ -15191,6 +15245,9 @@ void Daemon::run() {
             RemoteAccessRemovalMode::expected_teardown);
 #endif
         routing_test_executor_.cancel_pending_and_shutdown();
+#ifdef WITH_API
+        video_counter_executor_.cancel_pending_and_shutdown();
+#endif
         interface_probe_executor_.cancel_pending_and_shutdown();
         blocking_executor_.cancel_pending_and_shutdown();
         try {
@@ -15265,6 +15322,9 @@ void Daemon::run() {
     // unclaimed blocking work, then drain every admitted/background owner
     // while its executor, watchdog scheduler and resolver IPC remain alive.
     runtime_firewall_owner_->prepare_for_process_cleanup();
+#ifdef WITH_API
+    video_counter_executor_.cancel_pending();
+#endif
     interface_probe_executor_.cancel_pending();
     blocking_executor_.cancel_pending();
     // Admission is closed before quiescence, so new HTTP/SIGHUP writers are
@@ -15325,6 +15385,9 @@ void Daemon::run() {
     resolver_io_executor_.cancel_pending_and_shutdown();
     dns_proxy_runtime_.stop();
     routing_test_executor_.cancel_pending_and_shutdown();
+#ifdef WITH_API
+    video_counter_executor_.cancel_pending_and_shutdown();
+#endif
     interface_probe_executor_.cancel_pending_and_shutdown();
     blocking_executor_.cancel_pending_and_shutdown();
 

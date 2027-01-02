@@ -40,6 +40,7 @@ const TUNNEL_PROBE_LIST_AUTO = "__auto__"
 
 const names = {
   ttlBypassEnabled: "ttlBypassEnabled",
+  quicVideoPriority: "quicVideoPriority",
   tunnelProbeEnabled: "tunnelProbeEnabled",
   requireRegistryConfirmation: "requireRegistryConfirmation",
   tunnelProbeList: "tunnelProbeList",
@@ -146,6 +147,27 @@ function Editor({
   return (
     <fieldset disabled={mutation.isPending} className="min-w-0 space-y-4">
       <FieldGroup>
+        {section === "ttl" && (
+          <form.Field name={names.quicVideoPriority}>
+            {(field) => (
+              <Field width="short">
+                <FieldContent>
+                  <div className="flex items-center space-x-3">
+                    <Checkbox
+                      id="quic-video-priority"
+                      checked={field.state.value}
+                      onCheckedChange={(checked) => field.handleChange(checked === true)}
+                    />
+                    <FieldLabel className="cursor-pointer" htmlFor="quic-video-priority">
+                      {t("nfqws.studio.quicPriority")}
+                    </FieldLabel>
+                  </div>
+                  <FieldHint description={t("nfqws.studio.quicPriorityHint")} />
+                </FieldContent>
+              </Field>
+            )}
+          </form.Field>
+        )}
         {section === "ttl" ? (
           <form.Field name={names.ttlBypassEnabled}>
             {(field) => (

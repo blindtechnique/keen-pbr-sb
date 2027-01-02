@@ -136,6 +136,44 @@ export function ActivityPanel({ events = [] }: { events?: Activity[] }) {
     detector_success: t("nfqws.studio.success"),
     tls_timeout: t("nfqws.studio.cdnTls"),
     tls_retry: t("nfqws.studio.cdnTlsRetry"),
+    retry_series: t("nfqws.studio.retrySeries"),
+    resume_late: t("nfqws.studio.resumeLate"),
+    resume_delayed: t("nfqws.studio.resumeDelayed"),
+    resume_same: t("nfqws.studio.resumeSame"),
+    resume_restored: t("nfqws.studio.resumeRestored"),
+    resume_failed: t("nfqws.studio.resumeFailed"),
+    resume_retry: t("nfqws.studio.resumeRetry"),
+    upload_wait: t("nfqws.studio.uploadWait"),
+    priority_applied: t("nfqws.studio.priorityApplied"),
+    priority_requested: t("nfqws.studio.priorityApplied"),
+    priority_idle: t("nfqws.studio.priorityIdle"),
+    priority_unmarked: t("nfqws.studio.priorityUnmarked"),
+    priority_classified: t("nfqws.studio.priorityClassified"),
+    priority_cpu_request: t("nfqws.studio.priorityCpuRequest"),
+    priority_cpu_failed: t("nfqws.studio.priorityCpuFailed"),
+    priority_rule_active: t("nfqws.studio.priorityRuleActive"),
+    priority_partial: t("nfqws.studio.priorityPartial"),
+    priority_unknown: t("nfqws.studio.priorityUnknown"),
+    priority_unavailable: t("nfqws.studio.priorityUnavailable"),
+    upload_queued: t("nfqws.studio.uploadQueued"),
+    fill_queued: t("nfqws.studio.fillQueued"),
+    fill_recovered: t("nfqws.studio.fillRecovered"),
+    fill_retry: t("nfqws.studio.fillRetry"),
+    resume_return: t("nfqws.studio.resumeReturn"),
+    late_growth: t("nfqws.studio.video.lateGrowth"),
+    late_series: t("nfqws.studio.lateSeries"),
+    buffered: t("nfqws.studio.video.buffered"),
+    tls_answered: t("nfqws.studio.tlsAnswered"),
+    tls_closed: t("nfqws.studio.tlsClosed"),
+    tls_cooldown: t("nfqws.studio.tlsCooldown"),
+    tls_decided: t("nfqws.studio.tlsDecided"),
+    tls_held: t("nfqws.studio.tlsHeld"),
+    tls_late: t("nfqws.studio.tlsLate"),
+    tls_newer: t("nfqws.studio.tlsNewer"),
+    tls_not_initial: t("nfqws.studio.tlsNotInitial"),
+    tls_pause: t("nfqws.studio.tlsPause"),
+    tls_send_failed: t("nfqws.studio.tlsSendFailed"),
+    tls_unavailable: t("nfqws.studio.tlsUnavailable"),
     auto_recovered: t("nfqws.studio.autoRecovered"),
     auto_recheck: t("nfqws.studio.autoRecheck"),
     auto_pause: t("nfqws.studio.autoPause"),
@@ -151,8 +189,12 @@ export function ActivityPanel({ events = [] }: { events?: Activity[] }) {
             <time>{new Date(e.time * 1000).toLocaleString()}</time> · {e.pool} ·{" "}
             {e.protocol.toUpperCase()} · {e.server}
             <div>
-              <strong className={e.reason === "auto_recovered" ? "text-success" : undefined}>
-                {e.slot !== e.next && e.reason !== "auto_pause"
+              <strong
+                className={
+                  e.reason === "auto_recovered" ? "text-success" : undefined
+                }
+              >
+                {e.slot !== e.next && !["auto_pause", "fill_retry", "resume_retry", "resume_return"].includes(e.reason)
                   ? t("nfqws.studio.autoSwitched") + " "
                   : ""}
                 #{e.slot}

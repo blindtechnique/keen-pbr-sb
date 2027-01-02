@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ppe_deoffload.hpp"
+#include "video_priority.hpp"
 #include "port_spec_util.hpp"
 #include "interception.hpp"
 #include "../config/dns_clients.hpp"
@@ -677,6 +678,26 @@ public:
         return ttl_bypass_enabled_;
     }
 
+    void set_quic_video_priority(bool enabled) {
+        video_priority_enabled_ = enabled;
+        // Staging is not publication. A refresh may still fail or be retried
+        // while the previously committed iptables rule is serving traffic.
+        if (backend() != FirewallBackend::iptables) {
+            video_priority_mode_.store(enabled ? video_priority::Mode::unavailable : video_priority::Mode::off);
+            video_tcp_mode_.store(video_priority_mode_.load());
+        }
+    }
+
+    video_priority::Mode quic_video_priority() const {
+        return video_priority_mode_.load();
+    }
+    video_priority::Modes video_priorities() const {
+        return {quic_video_priority(),video_tcp_mode_.load()};
+    }
+
+    // False means the check lost a lock or failed to verify an enabled hook.
+    virtual bool refresh_quic_video_priority() { return true; }
+
     // The active-runtime observer supplies validated ports and process/queue
     // state. The backend still performs live kernel/userspace capability
     // checks inside its serialized apply before it mutates the PPE graph.
@@ -775,6 +796,9 @@ protected:
     std::optional<uint32_t> ipset_hashsize_;
     std::optional<uint32_t> ipset_maxelem_;
     bool ttl_bypass_enabled_{true};
+    bool video_priority_enabled_{false};
+    std::atomic<video_priority::Mode> video_priority_mode_{video_priority::Mode::off};
+    std::atomic<video_priority::Mode> video_tcp_mode_{video_priority::Mode::off};
     mutable std::mutex ppe_deoffload_desired_mutex_;
     PpeDeoffloadDesired ppe_deoffload_desired_;
 

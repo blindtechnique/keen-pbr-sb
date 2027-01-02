@@ -1,13 +1,16 @@
 #include "nfqws_rotator_state.hpp"
+#include "nfqws_video_sampler.hpp"
 
 #include <algorithm>
 #include <arpa/inet.h>
 #include <ctime>
+#include <cstdlib>
 #include <fstream>
 #include <cstdio>
 #include <array>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <fcntl.h>
 #include <limits>
 #include <set>
@@ -439,14 +442,24 @@ bool decimal_counter(const std::string& s) {
 // Original tuple only: the reply destination can be the router after SNAT.
 // Never infer progress from missing accounting, duplicated zones or a partial scan.
 std::string sample_video_counters(std::istream& requests, std::istream& conntrack,
-                                  std::int64_t now) {
+                                  std::int64_t now, VideoSamples* samples) {
+    if (samples) *samples = {};
     std::int64_t stamp = 0;
     std::string generation;
     if (!(requests >> stamp >> generation) || stamp < now - 4 || stamp > now + 1 ||
         generation.empty() || generation.size() > 64 ||
         generation.find_first_not_of("0123456789-") != std::string::npos) return {};
-    struct Watch { std::string id, counters; unsigned matches{}; };
+    struct Watch {
+        std::string id, counters;
+        bool continued;
+        unsigned matches{};
+        VideoSamples::Counters point{};
+        std::string sent_bytes{};
+        std::string priority{}, member{};
+        bool fastnat{}, tcp{};
+    };
     std::map<std::string, Watch> wanted;
+    std::set<std::string, std::less<>> ports;
     std::set<std::string> ids;
     std::string id, client, port, server;
     std::string line;
@@ -455,16 +468,25 @@ std::string sample_video_counters(std::istream& requests, std::istream& conntrac
         // Older reporters send four fields (UDP). Never join TCP and UDP
         // counters even when both sockets happen to have the same tuple.
         std::istringstream fields(line);
-        std::string protocol, extra;
+        std::string protocol, priority, extra;
         if (!(fields >> id >> client >> port >> server)) return {};
-        if (!(fields >> protocol)) protocol = "udp";
-        if ((protocol != "tcp" && protocol != "udp") || (fields >> extra)) return {};
+        const bool explicit_protocol = static_cast<bool>(fields >> protocol);
+        if (!explicit_protocol) protocol = "udp";
+        if (protocol != "tcp" && protocol != "udp") return {};
+        if (fields >> priority) {
+            if (fields >> extra) return {};
+            if (protocol=="tcp" ? priority!="video" : priority!="live" && priority!="slow") return {};
+        }
         client = canonical_ip(client);
         server = canonical_ip(server);
         if (client.empty() || server.empty() || !decimal_counter(id) || !decimal_counter(port) ||
             port.size() > 5 || ids.size() >= 64 || !ids.insert(id).second) return {};
         const auto key = protocol + " " + client + " " + port + " " + server;
-        const auto inserted = wanted.emplace(key, Watch{id, {}, 0});
+        ports.insert(port);
+        const auto inserted = wanted.emplace(key, Watch{id, {}, explicit_protocol &&
+            (protocol=="udp" || priority=="video")});
+        inserted.first->second.priority=priority;
+        inserted.first->second.tcp=protocol=="tcp";
         // Reused source port: neither observation can own these counters.
         // Keep sampling unrelated endpoints in this publication.
         if (!inserted.second) inserted.first->second.matches = 2;
@@ -474,11 +496,20 @@ std::string sample_video_counters(std::istream& requests, std::istream& conntrac
     while (std::getline(conntrack, line)) {
         if (++lines > 32768 || line.size() > 4096) return {};
         if (line.find(" dport=443 ") == std::string::npos) continue;
+        // Most HTTPS flows are unrelated to the few observed sockets.
+        // Reject unrelated original ports before allocating a parser and
+        // canonicalising three addresses. Still validate the entire tuple
+        // for every possible match (including duplicates and IPv6).
+        const auto pos = line.find("sport=");
+        if (pos == std::string::npos) continue;
+        const auto rest = std::string_view(line).substr(pos + 6);
+        const auto source_port = rest.substr(0, rest.find_first_of(" \t\r\n"));
+        if (!ports.count(source_port)) continue;
         const std::string protocol = line.find(" udp ") != std::string::npos ? "udp" :
             line.find(" tcp ") != std::string::npos ? "tcp" : "";
         if (protocol.empty()) continue;
         std::istringstream row(line);
-        std::string word, src, dst, sport, dport, packets, bytes, reply;
+        std::string word, src, dst, sport, dport, packets, bytes, reply, sent, reply_port;
         int direction = 0;
         while (row >> word) {
             if (word.compare(0, 4, "src=") == 0) {
@@ -490,43 +521,286 @@ std::string sample_video_counters(std::istream& requests, std::istream& conntrac
                 if (word.compare(0, 6, "sport=") == 0) sport = word.substr(6);
                 if (word.compare(0, 6, "dport=") == 0) dport = word.substr(6);
                 if (word.compare(0, 8, "packets=") == 0) packets = word.substr(8);
+                if (samples && word.compare(0, 6, "bytes=") == 0)
+                    sent = word.substr(6);
             } else if (direction == 2 && word.compare(0, 6, "bytes=") == 0) bytes = word.substr(6);
+            else if (direction == 2 && word.compare(0, 6, "sport=") == 0) reply_port = word.substr(6);
         }
         if (direction != 2 || dport != "443" || dst != reply) continue;
         const auto it = wanted.find(protocol + " " + src + " " + sport + " " + dst);
         if (it == wanted.end()) continue;
         auto& watch = it->second;
         ++watch.matches;
-        if (decimal_counter(packets) && decimal_counter(bytes))
+        if (decimal_counter(packets) && decimal_counter(bytes)) {
             watch.counters = watch.id + " " + packets + " " + bytes + "\n";
+            if (samples && (!watch.tcp || watch.priority=="video")) {
+                if (decimal_counter(sent)) watch.sent_bytes = std::move(sent);
+                // The validated fields contain at most 15 decimal digits.
+                std::from_chars(packets.data(), packets.data()+packets.size(), watch.point.tx);
+                std::from_chars(bytes.data(), bytes.data()+bytes.size(), watch.point.rx);
+                // Before "udp live", remember only the exact tuple and
+                // counters. Only an explicit, ASSURED watch can act.
+                if (reply_port=="443" && stamp<=now && now-stamp<=2 && !watch.sent_bytes.empty() &&
+                    (!watch.tcp || line.find(" ESTABLISHED ")!=std::string::npos) &&
+                    (watch.priority.empty() || line.find("[ASSURED]")!=std::string::npos)) {
+                    watch.member=video_priority::member(src,sport,dst,watch.tcp);
+                    watch.fastnat=line.find(" [FASTNAT]")!=std::string::npos;
+                }
+            }
+        }
     }
     if (!conntrack.eof() || conntrack.bad()) return {};
     std::string output = generation + " " + std::to_string(now) + "\n";
-    for (const auto& entry : wanted)
-        if (entry.second.matches == 1) output += entry.second.counters;
+    if (samples) samples->generation = generation;
+    for (const auto& entry : wanted) {
+        const auto& w = entry.second;
+        if (w.matches != 1 || w.counters.empty()) {
+            if (samples && w.matches) samples->ambiguous=true;
+            if (samples && !w.matches && !w.tcp && !w.priority.empty() && stamp<=now && now-stamp<=2)
+                samples->missing_live.push_back(w.id);
+            continue;
+        }
+        output += w.counters;
+        if (samples && w.continued) samples->continued.emplace(w.id, w.point);
+        if (samples && !w.member.empty()) {
+            std::uint64_t upload{};
+            std::from_chars(w.sent_bytes.data(),w.sent_bytes.data()+w.sent_bytes.size(),upload);
+            video_priority::Point p{w.member,w.point.tx,upload,w.point.rx,w.priority=="slow",w.fastnat,w.tcp};
+            if (!w.priority.empty()) samples->eligible.emplace(w.id,std::move(p));
+            else if (video_priority::opening(p)) samples->openings.emplace(w.id,std::move(p));
+        }
+    }
+    // Optional original-direction totals. Never infer a zero from missing
+    // accounting. Reserve room in the 8 KiB snapshot for M + 64 P/F rows.
+    if (samples) {
+        output += "Q 1\n";
+        for (const auto& entry : wanted) {
+            const auto& w = entry.second;
+            if (w.matches != 1 || w.sent_bytes.empty()) continue;
+            if (output.size()+w.id.size()+w.sent_bytes.size()+4 > 4608) break;
+            output += "U " + w.id + " " + w.sent_bytes + "\n";
+        }
+    }
     return output;
 }
 
-void publish_video_counters() noexcept {
+bool VideoSamples::recovers(const VideoSamples& first, const VideoSamples& prior) const {
+    if (generation!=first.generation || generation!=prior.generation ||
+        first.ambiguous || ambiguous || first.missing_live.empty())
+        return false;
+    for (const auto& [id,old] : first.continued) {
+        const auto it=continued.find(id);
+        if (it==continued.end() || it->second.tx<old.tx || it->second.rx<old.rx) return false;
+    }
+    for (const auto& [id,old] : first.eligible) {
+        const auto it=eligible.find(id);
+        if (it==eligible.end() || it->second.member!=old.member || it->second.up<old.up) return false;
+    }
+    bool recovered=false;
+    for (const auto& id : first.missing_live) {
+        const auto old=prior.continued.find(id);
+        const auto cur=eligible.find(id);
+        if (old==prior.continued.end() || !old->second.video_upload || cur==eligible.end()) continue;
+        if (cur->second.tx<old->second.tx || cur->second.rx<old->second.rx ||
+            cur->second.up<old->second.video_upload) return false;
+        recovered=true;
+    }
+    return recovered;
+}
+
+bool VideoSampler::retry_missing(const VideoSamples& first, std::int64_t ms, std::int64_t cost_ms) {
+    if (lite_ || first.ambiguous || cost_ms<0 || cost_ms>=10 || first.generation!=previous_.generation ||
+        ms<=sampled_ || ms-sampled_>1500 || (last_retry_ && ms-last_retry_<4000) ||
+        (last_extra_ && ms-last_extra_<1500)) return false;
+    for (const auto& id : first.missing_live) {
+        const auto it=previous_.continued.find(id);
+        if (it!=previous_.continued.end() && it->second.video_upload &&
+            (it->second.rx>=1024*1024 || !last_extra_ || ms-last_extra_>=4000)) {
+            // A midpoint for a different port 2 s ago must not suppress a
+            // missing established stream. Still at most one retry per 4 s.
+            last_retry_=last_extra_=ms;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool VideoSampler::observe(VideoSamples current, std::int64_t ms, std::int64_t cost_ms,
+                           std::string& publication) {
+    publication += "M " + std::to_string(ms) + "\n";
+    if (lite_) return false;
+    waiting_.clear();
+    baseline_.clear();
+    const bool consecutive = current.generation == previous_.generation &&
+                             ms > sampled_ && ms - sampled_ <= 1500;
+    // Share a single follow-up across all viewers. A distinct request
+    // burst gets priority over weak signals. On a moderately busy table
+    // allow one extra scan per 4 s only for a proven video upload; never
+    // double the regular scan rate or rescan a costly table.
+    const bool cheap = cost_ms >= 0 && cost_ms < 10;
+    if (consecutive) {
+        for (const auto& [id, point] : current.continued) {
+            const auto prior = previous_.continued.find(id);
+            if (prior == previous_.continued.end() || point.tx < prior->second.tx ||
+                point.rx < prior->second.rx) continue;
+            const auto detail = midpoint_.find(id);
+            if (detail != midpoint_.end() && extra_stamp_ > sampled_ && extra_stamp_ < ms &&
+                detail->second.tx <= point.tx && detail->second.rx <= point.rx)
+                publication += "P " + id + " " + std::to_string(extra_stamp_) + " " +
+                               std::to_string(detail->second.rx) + "\n";
+            const auto sent = point.tx - prior->second.tx;
+            const auto before=prior->second.video_upload;
+            const bool demand=cost_ms>=10 && cost_ms<25 && before && point.video_upload>=before &&
+                prior->second.rx>=128*1024 && sent>=3 && point.video_upload-before>=2048+128*sent;
+            const auto spacing = cheap && sent >= 3 ? 1500 : 4000;
+            if ((cheap || demand) && sent && point.rx - prior->second.rx < 4096 &&
+                (!last_extra_ || ms - last_extra_ >= spacing))
+                waiting_.emplace(id, point.rx);
+        }
+    }
+    previous_ = std::move(current);
+    sampled_ = ms;
+    midpoint_.clear();
+    if (!waiting_.empty()) {
+        last_extra_ = ms;
+        baseline_ = publication;
+    }
+    return !waiting_.empty();
+}
+
+bool VideoSampler::due(std::int64_t ms) const noexcept {
+    return !waiting_.empty() && ms > sampled_ && ms - sampled_ <= 750;
+}
+
+std::string VideoSampler::supplement(const VideoSamples& current, std::int64_t ms) {
+    if (!due(ms) || current.generation != previous_.generation) return {};
+    std::string points;
+    for (const auto& [id, base] : waiting_) {
+        const auto it = current.continued.find(id);
+        if (it == current.continued.end() || it->second.rx < base ||
+            it->second.tx < previous_.continued.at(id).tx) continue;
+        // Do not advance the primary stamp or duplicate the regular sample.
+        // Old readers ignore F; new ones can see a reply before the next tick.
+        points += "F " + id + " " + std::to_string(ms) + " " +
+                  std::to_string(it->second.rx) + "\n";
+        // Lua's 1 Hz tick may miss F. Carry this exact observation to the
+        // next primary, only if both counters are still consistent then.
+        midpoint_.emplace(id, it->second);
+    }
+    waiting_.clear();
+    extra_stamp_ = ms;
+    if (points.empty() || baseline_.size()+points.size()>8192) return {};
+    return baseline_ + points;
+}
+
+bool VideoSampler::collect(bool supplemental, video_priority::Modes modes,
+                           PriorityWriter writer, video_priority::Live::ReadMarks read_marks,
+                           const video_priority::Live::Retry& retry) noexcept {
     try {
+        const auto clock_ms = [] {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        };
+        const auto start = clock_ms();
+        if (supplemental && !due(start)) return false;
         const auto requests = read_publications("/var/run/keen-pbr-nfqws", {"video-watch"});
-        if (requests.empty()) return;
+        if (requests.empty()) return false;
         std::istringstream watch(requests.front());
         std::ifstream table("/proc/net/nf_conntrack");
-        if (!table) return;
-        const auto result = sample_video_counters(watch, table, std::time(nullptr));
-        if (result.empty()) return;
+        if (!table) return false;
+        VideoSamples samples;
+        const auto stamp=std::time(nullptr);
+        auto result = sample_video_counters(watch, table, stamp, lite_ ? nullptr : &samples);
+        if (result.empty()) return false;
+        const bool available = video_priority::Modes::ready(modes.quic) && !lite_ && writer;
+        const bool tcp = video_priority::Modes::ready(modes.tcp) && !lite_ && writer;
+        auto end = clock_ms();
+        std::vector<std::string> retried;
+        if (!supplemental && available && retry_missing(samples,end,end-start)) {
+            retried=samples.missing_live;
+            // /proc can miss a tuple during a single walk. Never splice in
+            // previous counters or join rows from two different walks.
+            std::ifstream again("/proc/net/nf_conntrack");
+            if (again) {
+                std::istringstream same_watch(requests.front());
+                VideoSamples retry;
+                auto second=sample_video_counters(same_watch,again,stamp,&retry);
+                const auto second_end=clock_ms();
+                if (!second.empty() && second_end-start<25 && retry.recovers(samples,previous_)) {
+                    end=second_end;
+                    samples=std::move(retry);
+                    result=std::move(second);
+                }
+            }
+        }
+        std::string action;
+        // A late optional scan cannot invalidate the normal worker's
+        // history, outstanding grants or receipts for unrelated sockets.
+        if (supplemental && (!due(end) || end-start>=100 || samples.generation!=previous_.generation))
+            return false;
+        if ((available || tcp) && end-start<100) {
+            // Stale flags from a previous publication cannot arm a
+            // transport whose own hooks are missing or disabled.
+            if (!available || !tcp) {
+                for (auto it=samples.eligible.begin(); it!=samples.eligible.end();) {
+                    if (it->second.tcp ? !tcp : !available) it=samples.eligible.erase(it);
+                    else ++it;
+                }
+            }
+            if (!supplemental && available) {
+                for (const auto& [id,p] : samples.eligible) {
+                    if (p.tcp) continue;
+                    auto it=samples.continued.find(id);
+                    if (it!=samples.continued.end()) it->second.video_upload=p.up;
+                }
+            }
+            action=live_.sample(samples.generation,samples.eligible,end,supplemental,writer,read_marks,
+                                modes.quic==video_priority::Mode::with_ppe,samples.openings,
+                                modes.tcp==video_priority::Mode::with_ppe,
+                                video_priority::read_keenflow_vote(samples.generation),samples.ambiguous,retry);
+        } else live_={};
+        // Optional capture metadata, not a priority receipt or a verdict.
+        // A dropped/slow retry must not shift the first snapshot's clock.
+        std::string recovery;
+        for (const auto& id : retried)
+            recovery+="R "+id+(samples.eligible.count(id) ? " 1\n" : " 0\n");
+        samples.eligible.clear();
+        samples.openings.clear();
+        if (!supplemental) {
+            if (modes.quic!=video_priority::Mode::off) result+=available ? "J 1\n" : "J 0\n";
+            if (modes.tcp!=video_priority::Mode::off) result+=tcp ? "T 1\n" : "T 0\n";
+            result+=action;
+        }
+        bool extra = false;
+        if (supplemental) {
+            result = supplement(samples, end);
+            if (result.empty()) return false;
+        } else {
+            extra = observe(std::move(samples), end, end - start, result);
+            if (result.size()+recovery.size()<=8192) result+=recovery;
+            // Optional, like recovery metadata: do not displace a receipt
+            // or trigger an extra rule read when KeenFlow is enabled.
+            if (const auto* client=std::getenv("KEEN_PBR_KEENFLOW_CLIENT"); client && *client) {
+                const auto marks=live_.take_rule_sample();
+                if (result.size()+marks.size()<=8192) result+=marks;
+            }
+        }
+        if (result.size()>8192) return false;
         // Never write as root inside the nfqws-owned directory. Only opaque
         // request ids and counters are published; no LAN or server addresses.
         char path[] = "/var/run/keen-pbr-video.XXXXXX";
         const int fd = ::mkstemp(path);
-        if (fd < 0) return;
+        if (fd < 0) return false;
         const bool written = ::write(fd, result.data(), result.size()) ==
             static_cast<ssize_t>(result.size()) && ::fchmod(fd, 0644) == 0;
-        if (::close(fd) != 0 || !written || ::rename(path, "/var/run/keen-pbr-video") != 0)
+        if (::close(fd) != 0 || !written || ::rename(path, "/var/run/keen-pbr-video") != 0) {
             ::unlink(path);
+            return false;
+        }
+        return extra;
     } catch (...) {
         // Observability must not affect forwarding.
+        return false;
     }
 }
 

@@ -1576,6 +1576,11 @@ configure_nfqws2() {
     else
         /opt/bin/opkg install nfqws2-keenetic || die "не удалось установить nfqws2" "could not install nfqws2"
     fi
+    # The optional worker account can appear *after* our package postinst.
+    if [ -x /opt/usr/lib/keen-pbr/nfqws-observer-update.sh ]; then
+        /opt/usr/lib/keen-pbr/nfqws-observer-update.sh rotator-slots ||
+            die "не удалось подготовить файлы памяти ротатора nfqws2" "could not prepare nfqws2 learned state"
+    fi
     if [ "$capture_default" = 1 ]; then
         remember_initial_nfqws_config ||
             say "nfqws2 установлен, но стандартную конфигурацию не удалось сохранить в списке стратегий. Активный конфиг не изменён." "nfqws2 is installed, but its standard configuration could not be saved in the strategy list. The active configuration is unchanged." >&2

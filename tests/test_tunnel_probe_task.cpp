@@ -907,6 +907,10 @@ TEST_CASE("video candidates need distinct failed variants or a real timeout, nev
     const auto count = [&](const auto& other) { return observed_video_targets({one,other}, 1000000).size(); };
     CHECK(count(one) == 0);
     CHECK(count(two) == 1);
+    auto pair = one;
+    pair["reason"] = "retry_series";
+    CHECK(observed_video_targets({pair,pair}, 1000000).empty());
+    CHECK(observed_video_targets({pair,two}, 1000000).size() == 1);
     CHECK(observed_video_targets({one,two}, 1200000).empty());
     SUBCASE("different client") { two["client"] = "192.168.10.3"; }
     SUBCASE("different hostname") { two["hostname"] = "r2.googlevideo.com"; }

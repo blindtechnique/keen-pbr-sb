@@ -46,6 +46,7 @@ export const configKnownFields = {
     "pid_file",
     "ppe_deoffload_mode",
     "ppe_deoffload_quic_enabled",
+    "quic_video_priority",
     "reconnect_owned_flows_on_routing_change_lists",
     "reconnect_unmarked_flows_on_routing_change",
     "reuse_static_sets_on_runtime_refresh",

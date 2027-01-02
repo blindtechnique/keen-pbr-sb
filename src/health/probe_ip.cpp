@@ -157,7 +157,8 @@ std::vector<IpProbeTarget> observed_video_targets(
                    ((reason == "no_rx" || reason == "small_replies" || reason == "stalled") &&
                     row.at("packets") >= 2)) {
             evidence.failure = std::max(evidence.failure, sample);
-        } else if (reason == "unknown" && growth == 0 && row.at("retries") >= 1 &&
+        } else if ((reason == "unknown" || reason == "retry_series") &&
+                   growth == 0 && row.at("retries") >= 1 &&
                    row.at("bytes") < 2048 && sample > row.at("started").get<std::int64_t>()) {
             // Parallel sockets on one variant are not independent retries.
             auto& last = evidence.silent[row.at("variant").get<int>()];
