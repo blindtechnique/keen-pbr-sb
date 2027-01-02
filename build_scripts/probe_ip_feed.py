@@ -201,13 +201,17 @@ def build(rows, stamp, counter):
     return data
 
 
+class ExpiredIndex(ValueError):
+    """Otherwise valid data that must not be used by a router or signer."""
+
+
 def validate(data, now):
     if not HEADER.size <= len(data) <= LIMIT - 64:
         raise ValueError("invalid index size")
     magic, stamp, n4, n6, total, counter = HEADER.unpack_from(data)
-    if (magic != MAGIC or not 0 <= now - stamp < DAY or not 1000 <= n4 <= total
+    if (magic != MAGIC or not 0 < stamp <= now or not 1000 <= n4 <= total
             or not agree(total, counter) or len(data) != HEADER.size + n4 * 4 + n6 * 16):
-        raise ValueError("invalid or stale IP index")
+        raise ValueError("invalid IP index")
     offset = HEADER.size
     for size, count in ((4, n4), (16, n6)):
         last = b""
@@ -218,6 +222,9 @@ def validate(data, now):
                 raise ValueError("invalid IP index contents")
             last = key
             offset += size
+    # Only a structurally valid index may be classified as merely expired.
+    if now - stamp >= DAY:
+        raise ExpiredIndex("stale IP index")
     return stamp
 
 
@@ -274,9 +281,9 @@ def current_counter(now):
         if not date:
             raise ValueError("missing Usher II report date")
         when = email.utils.parsedate_to_datetime(date)
-        if when.tzinfo is None or not 0 <= now - when.timestamp() < DAY:
+        if when.tzinfo is None or not 0 <= now - when.timestamp() <= MAX_COUNTER_AGE:
             raise ValueError("stale Usher II report")
-    print(f"Usher II: both current reports agree, sample age {(now-latest)/3600:.1f}h")
+    print(f"Usher II: both reports agree, sample age {(now-latest)/3600:.1f}h")
     return value
 
 
@@ -334,7 +341,7 @@ def already_published(public):
     return verify_signed(blob, public) == stamp
 
 
-def check_published(public):
+def check_published(public, *, for_release=False):
     if not public:
         print("::warning::PROBE_IP_PUBLIC_KEY missing: package will not include automatic IP registry")
         return
@@ -344,13 +351,20 @@ def check_published(public):
         with get(PUBLISHED) as response:
             data = response.read(LIMIT+1)
     except (OSError, http.client.IncompleteRead) as error:
-        # A missing data branch must be fixed; a transient raw host outage
-        # must not prevent a router bugfix. Never accept unverified bytes.
-        if getattr(error, "code", 500) < 500 and getattr(error, "code", None) not in (408, 429):
+        # A direct operator check still reports a missing publication.
+        code = getattr(error, "code", 500)
+        if code < 500 and code not in (408, 429) and not (for_release and 400 <= code < 500):
             raise
         print("::warning::IP registry unreachable: readiness not confirmed; router verification still required")
         return
-    stamp = verify_signed(data, public)
+    try:
+        stamp = verify_signed(data, public)
+    except ExpiredIndex:
+        if not for_release:
+            raise
+        print("::warning::Signed IP registry expired; packaging without using it. "
+              "The router requires a fresh signed index for new IP confirmations.")
+        return
     print(f"Verified published IP registry: source timestamp {stamp}")
 
 
@@ -382,11 +396,13 @@ if __name__ == "__main__":
     action = cli.add_mutually_exclusive_group()
     action.add_argument("--sign", type=Path, help="unsigned index from the read-only collector")
     action.add_argument("--check-published", action="store_true", help="check the router download with only the package public key")
+    action.add_argument("--check-published-for-release", action="store_true",
+                        help="allow missing or expired data, never ignore a bad signature or invalid contents")
     action.add_argument("--if-needed", action="store_true", help="skip an identical verified publication")
     cli.add_argument("--output", type=Path, help="omit for a live check without file writes")
     args = cli.parse_args()
-    if args.check_published:
-        check_published(os.environ.get("PROBE_IP_PUBLIC_KEY", ""))
+    if args.check_published or args.check_published_for_release:
+        check_published(os.environ.get("PROBE_IP_PUBLIC_KEY", ""), for_release=args.check_published_for_release)
         raise SystemExit(0)
     if args.if_needed and already_published(os.environ["PROBE_IP_PUBLIC_KEY"]):
         print("Signed IP index is current; no snapshot download or new signature needed")

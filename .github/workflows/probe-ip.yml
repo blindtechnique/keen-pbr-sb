@@ -7,6 +7,11 @@ on:
     - cron: '23 9 * * *'
     - cron: '47 1,5,9,10,13,17,21 * * *'
   workflow_dispatch:
+  # Trigger the independent collector as packaging starts, also on reruns.
+  # Its --if-needed check skips an already current, signed snapshot.
+  workflow_run:
+    workflows: ["Release Keenetic IPK"]
+    types: [in_progress]
 
 permissions:
   contents: read
@@ -17,7 +22,12 @@ concurrency:
 
 jobs:
   collect:
-    if: github.repository == 'blindtechnique/keen-pbr-sb' && github.ref == 'refs/heads/main'
+    # Never check out the triggering branch or consume release artifacts.
+    if: >-
+      github.repository == 'blindtechnique/keen-pbr-sb' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-latest
     timeout-minutes: 18
     outputs:

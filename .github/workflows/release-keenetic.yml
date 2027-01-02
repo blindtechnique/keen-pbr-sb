@@ -52,11 +52,11 @@ jobs:
             --release-tag="$REQUESTED_RELEASE_TAG" \
             --github-output "$GITHUB_OUTPUT"
 
-      - name: Check public IP registry readiness before packaging
+      - name: Check optional registry integrity while its independent refresh runs
         if: github.event_name != 'pull_request'
         env:
           PROBE_IP_PUBLIC_KEY: ${{ vars.PROBE_IP_PUBLIC_KEY }}
-        run: python3 -I build_scripts/probe_ip_feed.py --check-published
+        run: python3 -I build_scripts/probe_ip_feed.py --check-published-for-release
 
       - name: Test release source selection and workflow wiring
         run: >-

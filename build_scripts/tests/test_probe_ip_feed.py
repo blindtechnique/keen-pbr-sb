@@ -32,6 +32,20 @@ class FeedTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 feed.check_published("10"*32)
 
+    def test_optional_release_feed_distinguishes_outage_from_invalid_data(self):
+        public = "10"*32
+        missing = urllib.error.HTTPError(feed.PUBLISHED, 404, "Not Found", {}, None)
+        with patch.object(feed, "get", side_effect=missing), patch("builtins.print") as log:
+            with self.assertRaises(urllib.error.HTTPError):
+                feed.check_published(public)
+            feed.check_published(public, for_release=True)
+            self.assertIn("::warning::", log.call_args.args[0])
+        with patch.object(feed, "get", return_value=io.BytesIO(b"short")):
+            with self.assertRaises(ValueError):
+                feed.check_published(public, for_release=True)
+        with self.assertRaises(ValueError):
+            feed.check_published("bad-key", for_release=True)
+
     def test_strict_stream_schema_including_chunk_boundary(self):
         row = dict(self.ip, note='a"}b' * 80000)
         raw = json.dumps({self.date: [row, self.ip]}, indent=2)
@@ -80,10 +94,10 @@ class FeedTest(unittest.TestCase):
         self.assertTrue(feed.agree(32544, 32540))
         self.assertFalse(feed.agree(32573, 32540))
 
-    def test_delayed_counter_requires_two_fresh_matching_reports(self):
+    def test_delayed_counter_requires_two_matching_reports_no_older_than_96h(self):
         now = self.stamp
-        report_date = email.utils.formatdate(now - 300, usegmt=True)
         for age in (feed.DAY, 40 * 3600, 96 * 3600):
+            report_date = email.utils.formatdate(now - age, usegmt=True)
             sample = {"x": now - age, "y": 32540}
             day = [sample], report_date
             history = [sample, {"x": now - age - 300, "y": 32541}], report_date
@@ -91,11 +105,13 @@ class FeedTest(unittest.TestCase):
                 self.assertEqual(feed.current_counter(now), 32540)
             for invalid in [([dict(sample, y=32539)], report_date),
                             ([dict(sample, x=sample["x"] - 1)], report_date),
-                            ([sample], email.utils.formatdate(now - feed.DAY, usegmt=True)),
+                            ([sample], email.utils.formatdate(now - 96*3600 - 1, usegmt=True)),
+                            ([sample], email.utils.formatdate(now + 1, usegmt=True)),
                             ([sample], None)]:
-                with patch.object(feed, "read_counter", side_effect=[day, invalid]):
-                    with self.assertRaises(ValueError):
-                        feed.current_counter(now)
+                for reports in ([day, invalid], [invalid, history]):
+                    with patch.object(feed, "read_counter", side_effect=reports):
+                        with self.assertRaises(ValueError):
+                            feed.current_counter(now)
         with patch.object(feed, "read_counter", return_value=(
                 [dict(sample, x=now-96*3600-1)], report_date)):
             with self.assertRaisesRegex(ValueError, "stale"):
@@ -197,8 +213,21 @@ class FeedTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     feed.verify_signed(damaged, public)
             with patch.object(feed.time, "time", return_value=self.stamp + feed.DAY):
-                with self.assertRaises(ValueError):
+                with self.assertRaises(feed.ExpiredIndex):
                     feed.verify_signed(blob, public)
+                with patch.object(feed, "get", return_value=io.BytesIO(blob)):
+                    with self.assertRaises(feed.ExpiredIndex):
+                        feed.check_published(public)
+                with patch.object(feed, "get", return_value=io.BytesIO(blob)), patch("builtins.print") as log:
+                    feed.check_published(public, for_release=True)
+                    self.assertIn("::warning::Signed IP registry expired", log.call_args.args[0])
+                with patch.object(feed, "get", return_value=io.BytesIO(blob[:-1] + bytes([blob[-1] ^ 1]))):
+                    with self.assertRaisesRegex(ValueError, "signature"):
+                        feed.check_published(public, for_release=True)
+                with self.assertRaisesRegex(ValueError, "contents"):
+                    feed.validate(payload[:-4] + payload[-8:-4], self.stamp + feed.DAY)
+                with self.assertRaises(feed.ExpiredIndex):
+                    feed.sign(payload, secret.decode(), public)
             self.assertEqual(len(blob), len(payload)+64)
             self.assertEqual(blob[:-64], payload)
             files = [Path(work)/name for name in ("pub", "payload", "signature")]
